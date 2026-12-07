@@ -362,15 +362,17 @@ type RecordComponentData struct {
 	Annotations *NodeArray
 	Type        *Node
 	IsVarArgs   bool
-	Name        *Node
+	// See ParameterData.VarArgsAnnotations.
+	VarArgsAnnotations *NodeArray
+	Name               *Node
 }
 
 func (d *RecordComponentData) forEachChild(v Visitor) bool {
-	return visitNodes(v, d.Annotations) || visit(v, d.Type) || visit(v, d.Name)
+	return visitNodes(v, d.Annotations) || visit(v, d.Type) || visitNodes(v, d.VarArgsAnnotations) || visit(v, d.Name)
 }
 
-func (f *NodeFactory) NewRecordComponent(annotations *NodeArray, typ *Node, isVarArgs bool, name *Node) *Node {
-	return f.newNode(RecordComponent, &RecordComponentData{Annotations: annotations, Type: typ, IsVarArgs: isVarArgs, Name: name})
+func (f *NodeFactory) NewRecordComponent(annotations *NodeArray, typ *Node, isVarArgs bool, varArgsAnnotations *NodeArray, name *Node) *Node {
+	return f.newNode(RecordComponent, &RecordComponentData{Annotations: annotations, Type: typ, IsVarArgs: isVarArgs, VarArgsAnnotations: varArgsAnnotations, Name: name})
 }
 
 func (n *Node) AsRecordComponent() *RecordComponentData { return n.data.(*RecordComponentData) }

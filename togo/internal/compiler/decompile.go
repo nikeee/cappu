@@ -10555,7 +10555,30 @@ func generatedConstructor(classFile *ClassFile) *Member {
 			only = &classFile.Methods[i]
 		}
 	}
-	if count != 1 || only.Descriptor != "()V" {
+	if count != 1 {
+		return nil
+	}
+	// The one javac writes throws nothing: one that says it does is source's,
+	// and a caller compiles against it.
+	if len(ReadThrownExceptions(*only, classFile.Pool)) > 0 {
+		return nil
+	}
+	if isEnumDeclaration(classFile) {
+		return generatedEnumConstructor(classFile, only)
+	}
+	// Nor does it declare a type parameter, which is all a signature could
+	// say of a constructor without parameters. (An enum's always has one: it
+	// leaves out the two parameters javac adds.)
+	if SignatureOf(only.Attributes, classFile.Pool) != "" {
+		return nil
+	}
+	// Written nested, an inner class's constructor takes the instance it is
+	// created against, which is javac's parameter and not source's.
+	descriptor := "()V"
+	if classFile.DeclaredInner {
+		descriptor = "(L" + enclosingOf(classFile.ThisClass) + ";)V"
+	}
+	if only.Descriptor != descriptor {
 		return nil
 	}
 	const access = accPublic | accProtected | accPrivate
@@ -10571,7 +10594,20 @@ func generatedConstructor(classFile *ClassFile) *Member {
 		return nil
 	}
 	instructions, err := DecodeInstructions(classFile, code.Code)
-	if err != nil || len(instructions) != 3 {
+	if err != nil {
+		return nil
+	}
+	// javac's store of that instance comes first, where the class reads it.
+	if enclosing, ok := enclosingField(classFile); ok && classFile.DeclaredInner && len(instructions) == 6 &&
+		instructions[0].Mnemonic == "aload_0" && instructions[1].Mnemonic == "aload_1" &&
+		instructions[2].Mnemonic == "putfield" {
+		stored, ok := PoolMemberRef(classFile.Pool, uint16(instructions[2].Arg))
+		if !ok || stored.Owner != classFile.ThisClass || stored.Name != enclosing.Name {
+			return nil
+		}
+		instructions = instructions[3:]
+	}
+	if len(instructions) != 3 {
 		return nil
 	}
 	if instructions[0].Mnemonic != "aload_0" || instructions[1].Mnemonic != "invokespecial" ||
@@ -10584,6 +10620,33 @@ func generatedConstructor(classFile *ClassFile) *Member {
 		superClass = "java/lang/Object"
 	}
 	if ok && target.Name == "<init>" && target.Descriptor == "()V" && target.Owner == superClass {
+		return only
+	}
+	return nil
+}
+
+// generatedEnumConstructor is generatedConstructor for an enum, whose
+// constructor is always private and takes the name and the ordinal javac
+// passes every constant: the one it writes hands those two on and returns.
+func generatedEnumConstructor(classFile *ClassFile, only *Member) *Member {
+	if only.Descriptor != "(Ljava/lang/String;I)V" || len(methodAnnotations(*only, classFile).front()) > 0 {
+		return nil
+	}
+	code, err := ReadCode(*only, classFile.Pool)
+	if err != nil || code == nil || len(code.Exceptions) > 0 {
+		return nil
+	}
+	instructions, err := DecodeInstructions(classFile, code.Code)
+	if err != nil || len(instructions) != 5 {
+		return nil
+	}
+	for index, mnemonic := range []string{"aload_0", "aload_1", "iload_2", "invokespecial", "return"} {
+		if instructions[index].Mnemonic != mnemonic {
+			return nil
+		}
+	}
+	target, ok := PoolMemberRef(classFile.Pool, uint16(instructions[3].Arg))
+	if ok && target.Name == "<init>" && target.Descriptor == "(Ljava/lang/String;I)V" && target.Owner == "java/lang/Enum" {
 		return only
 	}
 	return nil
@@ -10977,6 +11040,18 @@ func recordComponents(classFile *ClassFile) []decompiledRecordComponent {
 	return components
 }
 
+// canonicalIsVarargs reports a record whose canonical constructor is variable
+// arity, which is what a `T... xs` component in the header compiles to.
+func canonicalIsVarargs(classFile *ClassFile, components []decompiledRecordComponent) bool {
+	descriptor := canonicalDescriptor(components)
+	for _, method := range classFile.Methods {
+		if method.Name == "<init>" && method.Descriptor == descriptor {
+			return method.Flags&accVarargs != 0
+		}
+	}
+	return false
+}
+
 // canonicalDescriptor is the descriptor of a record's canonical constructor.
 func canonicalDescriptor(components []decompiledRecordComponent) string {
 	descriptor := "("
@@ -11170,6 +11245,31 @@ func isPermittedElsewhere(classFile *ClassFile) bool {
 	return false
 }
 
+// hiddenPermits are the private classes the `permits` clause of a top-level
+// class would have to name or name through - `Outer.Hidden`, or
+// `Outer.Hidden.Sub` - which its header cannot: a private member is only
+// visible in the body. inside reports that every permitted subclass is
+// declared in that body, where source needs no clause at all.
+func hiddenPermits(classFile *ClassFile) (hidden map[string]bool, inside bool) {
+	if classFile.DeclaredNested || strings.Contains(simpleClassName(classFile.ThisClass), "$") {
+		return nil, false
+	}
+	innerFlags := InnerClassFlags(classFile)
+	hidden, inside = map[string]bool{}, true
+	for _, one := range PermittedSubclasses(classFile) {
+		if !strings.HasPrefix(one, classFile.ThisClass+"$") {
+			inside = false
+			continue
+		}
+		for name := one; name != classFile.ThisClass; name = enclosingOf(name) {
+			if innerFlags[name]&accPrivate != 0 {
+				hidden[name] = true
+			}
+		}
+	}
+	return hidden, inside
+}
+
 // writableTypeName reports a binary name source could have written: an
 // anonymous or local class is named after the method it sits in, which is not
 // a name a `permits` clause can hold.
@@ -11196,10 +11296,7 @@ func classHead(classFile *ClassFile, components []decompiledRecordComponent, not
 	case isEnum:
 		keyword = "enum"
 	}
-	var head []string
-	if classFile.Flags&accPublic != 0 {
-		head = append(head, "public")
-	}
+	head := accessModifiers(classFile.Flags)
 	if !isInterface && !isEnum && classFile.Flags&accFinal != 0 {
 		head = append(head, "final")
 	}
@@ -11222,6 +11319,15 @@ func classHead(classFile *ClassFile, components []decompiledRecordComponent, not
 			break
 		}
 	}
+	// The header of a top-level class cannot name a private class nested in
+	// it, nor one nested in such a class, so source left the clause out there,
+	// and javac permits the subclasses the file declares. Where those are all
+	// the attribute lists, leaving it out says the same; where another file
+	// declares one, the clause has to stand (see hiddenPermits).
+	namesPermits := len(permits) > 0
+	if hidden, inside := hiddenPermits(classFile); len(hidden) > 0 && inside {
+		namesPermits = false
+	}
 	if len(permits) > 0 {
 		head = append(head, "sealed")
 	} else if isPermittedElsewhere(classFile) {
@@ -11241,9 +11347,14 @@ func classHead(classFile *ClassFile, components []decompiledRecordComponent, not
 		head = head[:0]
 		head = append(head, accessModifiers(classFile.Flags)...)
 		var declared []string
-		for _, one := range components {
+		for index, one := range components {
 			own := recordComponentAnnotations(classFile, one)
 			typ := own.typed(sourceTypeText(one.Type, selfOf(classFile)), one.Descriptor, targetField, 0, own.decl)
+			// A variable arity component is one of a variable arity canonical
+			// constructor, and the other way around.
+			if index == len(components)-1 && strings.HasSuffix(typ, "[]") && canonicalIsVarargs(classFile, components) {
+				typ = typ[:len(typ)-2] + "..."
+			}
 			declared = append(declared, own.inline()+typ+" "+one.Name)
 		}
 		head = append(head, "record",
@@ -11269,7 +11380,7 @@ func classHead(classFile *ClassFile, components []decompiledRecordComponent, not
 		}
 		head = append(head, strings.Join(interfaces, ", "))
 	}
-	if len(permits) > 0 {
+	if namesPermits {
 		var named []string
 		for _, one := range permits {
 			named = append(named, typeName(one, self))
@@ -11421,6 +11532,18 @@ func decompileClassAt(classFile *ClassFile, depth int) (string, int, error) {
 			}
 			nested.Siblings, nested.DeclaredNested, nested.outline = classFile.Siblings, true, classFile.outline
 			nested.DeclaredInner = InnerClassFlags(classFile)[name]&accStatic == 0
+			// A class file cannot say `private` or `protected` of itself: the
+			// access source wrote is the one recorded here.
+			// One the header of the file's class has to name in its `permits`
+			// cannot be private, and keeps the package access of its own flags.
+			nested.widened = classFile.widened
+			if hidden, inside := hiddenPermits(classFile); len(hidden) > 0 && !inside {
+				nested.widened = hidden
+			}
+			if !nested.widened[name] {
+				const access = accPublic | accProtected | accPrivate
+				nested.Flags = nested.Flags&^access | InnerClassFlags(classFile)[name]&access
+			}
 			text, head, err := decompileClassAt(nested, depth+1)
 			if err != nil {
 				return "", 0, err

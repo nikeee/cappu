@@ -12,8 +12,6 @@ enum EnumAbstract {
     }
   };
 
-  private EnumAbstract() {}
-
   public abstract int rank();
 
   public static void main(java.lang.String[] arg0) {

@@ -116,6 +116,7 @@ deps) and we degrade methods using unstubbed types, so the baseline
 regression guard over that set. It has no `UPDATE_BASELINES` write mode (see
 "Regenerating baselines" above for why); the run just reads the JSON and
 disassembles the baselined classes (seconds).
+
 ## The decompiler's JDK sweep (`togo/internal/cli/decompile_sweep_test.go`)
 
 The widest oracle of the decompiler, and opt-in: it decompiles every top-level
@@ -137,10 +138,11 @@ javac_errors=575 refused_bodies=999` (JDK 21.0.13, 2026-12-07), and with
 | file | holds |
 |---|---|
 | `summary.txt` | the line above |
-| `errors.txt` | every javac error with its source line and without its line number, sorted (diff it before and after) |
+| `errors.txt` | every javac error without its line number, sorted (diff it before and after) |
 | `refusals.txt` | refused bodies counted by reason, digits folded to `N` |
 | `logs/<package>.log` | javac's full output for one package |
 | `src/` | the decompiled sources |
+| `jmod/` | the extracted module, whose `classes/` were decompiled |
 
 It asserts nothing about the numbers. Run it before and after every change to
 the decompiler's output: `javac_errors` must not go up, and `refused_bodies`

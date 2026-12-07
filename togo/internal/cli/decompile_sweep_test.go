@@ -55,7 +55,8 @@ func TestDecompileSweep(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, module := range strings.Split(modules, ",") {
-		sweepModule(t, home, strings.TrimSpace(module), filepath.Join(out, module))
+		module = strings.TrimSpace(module)
+		sweepModule(t, home, module, filepath.Join(out, module))
 	}
 }
 
@@ -169,19 +170,13 @@ func sweepModule(t *testing.T, home, module, out string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// An error is kept without its line number and with the source line
-		// javac prints under it: a change that moves lines then leaves the
-		// errors it did not touch as they were, and errors.txt diffs.
-		lines := strings.Split(string(b), "\n")
-		for i, line := range lines {
-			if !strings.Contains(line, " error: ") {
-				continue
+		// An error is kept without its line number: a change that moves lines
+		// then leaves the errors it did not touch as they were, and errors.txt
+		// diffs. The log has the line and the source under it.
+		for _, line := range strings.Split(string(b), "\n") {
+			if strings.Contains(line, " error: ") {
+				errorLines = append(errorLines, sweepLineNumber.ReplaceAllString(line, ": error: "))
 			}
-			line = sweepLineNumber.ReplaceAllString(line, ": error: ")
-			if i+1 < len(lines) {
-				line += " | " + strings.TrimSpace(lines[i+1])
-			}
-			errorLines = append(errorLines, line)
 		}
 	}
 	sort.Strings(errorLines)

@@ -3,8 +3,6 @@ enum EnumUnqualified {
   B,
   C;
 
-  private EnumUnqualified() {}
-
   public static void main(java.lang.String[] arg0) {
     EnumUnqualified var3;
     java.lang.System.out.println(values().length);

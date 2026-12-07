@@ -102,10 +102,6 @@ public long deposit(java.util.Map.Entry arg0, int... arg1) {
 enum Kind {
 SAVINGS, CHECKING;
 
-private Kind() {
-/* left out */
-}
-
 java.lang.String label() {
 /* left out */
 }

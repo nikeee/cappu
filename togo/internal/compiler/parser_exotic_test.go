@@ -350,6 +350,30 @@ func TestJSR308ArrayDimensionAndQualifiedAnnotations(t *testing.T) {
 	}
 }
 
+// The array a variable arity parameter declares takes annotations in front of
+// its `...` (JLS 8.4.1), like any other array dimension.
+func TestJSR308VarArgsAnnotations(t *testing.T) {
+	sf := expectNoErrors(t, strings.Join([]string{
+		"class T {",
+		"  void m(int n, String @A @B(1) ... rest) {}",
+		"  record R(String @A ... rest) {}",
+		"}",
+	}, "\n"))
+	members := sf.Statements.Nodes[0].AsClassDeclaration().Members.Nodes
+	parameter := members[0].AsMethodDeclaration().Parameters.Nodes[1].AsParameter()
+	if !parameter.IsVarArgs || parameter.VarArgsAnnotations.Len() != 2 {
+		t.Errorf("parameter varargs = %v with %d annotations, want true with 2", parameter.IsVarArgs, parameter.VarArgsAnnotations.Len())
+	}
+	component := members[1].AsRecordDeclaration().RecordComponents.Nodes[0].AsRecordComponent()
+	if !component.IsVarArgs || component.VarArgsAnnotations.Len() != 1 {
+		t.Errorf("component varargs = %v with %d annotations, want true with 1", component.IsVarArgs, component.VarArgsAnnotations.Len())
+	}
+	// Without the dots an annotation there belongs to nothing.
+	if sf := parse("class T { void m(String @A rest) {} }").AsSourceFile(); len(sf.ParseDiagnostics) == 0 {
+		t.Error("`String @A rest` parsed without a diagnostic")
+	}
+}
+
 // Port of src/compiler/parser.test.ts "qualified generic inner types parse and
 // flatten to their dotted name".
 func TestQualifiedGenericInnerTypes(t *testing.T) {
