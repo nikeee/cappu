@@ -6533,9 +6533,6 @@ func (d *bodyDecompiler) tryFollow(region *tryRegion) (int, error) {
 	if len(exits) > 1 {
 		return 0, bail("a try with several returns or throws outside its range")
 	}
-	for exit := range exits {
-		return exit, nil
-	}
 	follows := map[int]bool{}
 	for _, c := range region.Clauses {
 		follow, ok := d.methodFollowOf[c.HandlerPc]
@@ -6549,11 +6546,20 @@ func (d *bodyDecompiler) tryFollow(region *tryRegion) (int, error) {
 			follows[follow] = true
 		}
 	}
+	// A body that only returns or throws ends nowhere, and the code after
+	// the statement is where the handlers go on - `if (s != null) { try {
+	// return f(s); } catch (E e) { } } return null;` - not the `return` javac
+	// kept out of the range, which is body.
+	if len(follows) == 1 {
+		for follow := range follows {
+			return follow, nil
+		}
+	}
+	for exit := range exits {
+		return exit, nil
+	}
 	if len(follows) > 1 {
 		return 0, bail("a try whose handlers go on in different places")
-	}
-	for follow := range follows {
-		return follow, nil
 	}
 	return exitBlock, nil
 }
@@ -7017,7 +7023,10 @@ func (d *bodyDecompiler) blockAt(pc int) int {
 
 // reachesArm reports whether one arm of a branch runs into the other, which
 // makes the second one the code after the `if` rather than its `else`. A `break`
-// or a `continue` ends the walk: it leaves the statement, like a `return`.
+// or a `continue` ends the walk: it leaves the statement, like a `return`. So
+// does a throw, but into a `try` the arm opens - one that begins between the
+// two: its `catch` is part of the arm, and where that falls into the other
+// arm is a way in like any other.
 func (d *bodyDecompiler) reachesArm(from, to int) bool {
 	stop := map[int]bool{}
 	if len(d.active) > 0 {
@@ -7041,6 +7050,13 @@ func (d *bodyDecompiler) reachesArm(from, to int) bool {
 		}
 		seen[at] = true
 		queue = append(queue, d.blocks[at].Successors...)
+		for _, region := range d.regions {
+			if region.StartPc >= from && region.StartPc < to && at >= region.StartPc && at < region.EndPc {
+				for _, c := range region.Clauses {
+					queue = append(queue, c.HandlerPc)
+				}
+			}
+		}
 	}
 	return false
 }

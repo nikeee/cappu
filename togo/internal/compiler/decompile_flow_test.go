@@ -79,3 +79,57 @@ public class Assigns {
 	)
 	wantNoText(t, source, "cappu:")
 }
+
+// An arm that opens a `try` whose body returns goes on where the `catch`
+// does, and that is the code after the `if`: the arm runs into the other one
+// through the handler, which the flow without throwing edges does not show,
+// and the `try` ends there, not at the `return` javac kept out of its range.
+func TestDecompileEndsAnArmWhereItsCatchGoesOn(t *testing.T) {
+	source := roundTrip(t, "Catches", `public class Catches {
+  static boolean verbose = true;
+  static String log = "";
+  static Integer parse(String val, int defval) {
+    if (val != null) {
+      try {
+        return Integer.decode(val);
+      } catch (NumberFormatException ex) {
+      }
+    }
+    return defval;
+  }
+  static StringBuilder named(String s) {
+    if (s != null && s.indexOf('.') > 0 && !s.endsWith(".")) {
+      try {
+        return new StringBuilder(Integer.parseInt(s.substring(0, s.indexOf('.'))));
+      } catch (NumberFormatException e) {
+        if (verbose) {
+          log += "bad " + s;
+        }
+      }
+    }
+    return null;
+  }
+  // The try around the if is no arm's own.
+  static int outer(String s, boolean c) {
+    try {
+      if (c) {
+        return Integer.parseInt(s);
+      }
+      s = s.trim();
+    } catch (NumberFormatException e) {
+      return -2;
+    }
+    return s.length();
+  }
+  public static void main(String[] args) {
+    System.out.println(parse("12", 3) + " " + parse("x", 3) + " " + parse(null, 4) + " " + (named("5.x") != null)
+        + named("a.b") + named(null) + " " + outer("5", true) + outer(" ab ", false) + outer("y", true) + " " + log);
+  }
+}
+`)
+	wantText(t, source,
+		"} catch (NumberFormatException e) {\n}\n}\nreturn Integer.valueOf(arg1);",
+		"log = log + \"bad \" + arg0;\n}\n}\n}\nreturn null;",
+	)
+	wantNoText(t, source, "cappu:")
+}
