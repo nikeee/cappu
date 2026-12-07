@@ -3,6 +3,7 @@ package bspserver
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -145,6 +146,9 @@ func TestReloadReportsCreatedChangedDeletedTargets(t *testing.T) {
 // A reload that deletes the test target clears the diagnostics published for
 // it and forgets them (#55 review): a later test target starts clean.
 func TestReloadClearsTheDiagnosticsOfADeletedTarget(t *testing.T) {
+	if _, err := exec.LookPath("javac"); err != nil {
+		t.Skip("javac not available")
+	}
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "cappu.json"), "{}")
 	src := filepath.Join(dir, "src/test/java/app/T.java")

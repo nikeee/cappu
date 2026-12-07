@@ -3,6 +3,7 @@ package bspserver
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -122,6 +123,9 @@ func TestResourcesOutputPathsInverseSources(t *testing.T) {
 // target it names: main and test share the output tree (main's classes are on
 // the test classpath, the generated sources feed main). Installed jars stay.
 func TestCleanCacheCleansTheProject(t *testing.T) {
+	if _, err := exec.LookPath("javac"); err != nil {
+		t.Skip("javac not available")
+	}
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "cappu.json"), "{}")
 	write(t, filepath.Join(dir, "src/main/java/app/M.java"), "package app; public class M { public static void main(String[] a) {} }")
