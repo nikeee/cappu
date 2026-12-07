@@ -430,6 +430,9 @@ Seeded from tsgo; not yet exercised here.
   all, a task's terminal stays). A
   test in `vscode-extension/` reads every `"cappu.*"` string of the non-test
   `lspserver` sources and fails when one is not contributed or registered.
+  Another client has no such commands, so the server sends the run lenses
+  only when `initializationOptions.runLenses` asks for them (the extension
+  sets it).
 - **A type's name is two symbols.** The binder merges every member named like
   its type into one member symbol: the constructors, and a method, field, enum
   constant or record component (with its accessor) of that name. Constructor

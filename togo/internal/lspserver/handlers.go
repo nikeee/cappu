@@ -5,9 +5,11 @@ package lspserver
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strings"
 
 	"github.com/nikeee/cappu/internal/compiler"
+	"github.com/nikeee/cappu/internal/config"
 	"github.com/nikeee/cappu/internal/format"
 	"github.com/nikeee/cappu/internal/lsp"
 	"github.com/nikeee/cappu/internal/services"
@@ -600,14 +602,18 @@ func (s *Server) onCodeLens(params json.RawMessage) (any, *lsp.ResponseError) {
 	var out []lsp.CodeLens
 	// Run and Debug start the class through the client (a cappu dap launch);
 	// Run test runs `cappu test --class <class>` or `--method <class>#<method>`.
-	for _, entry := range services.GetRunLenses(sourceFile) {
+	main, test := s.runLensPlaces(p.TextDocument.URI)
+	for _, entry := range services.GetRunLenses(s.program, sourceFile) {
 		r := s.rangeOf(entry.Name)
 		lens := func(title, command string, arguments ...any) lsp.CodeLens {
 			return lsp.CodeLens{Range: r, Command: &lsp.Command{Title: title, Command: command, Arguments: append([]any{p.TextDocument.URI}, arguments...)}}
 		}
 		switch {
 		case !entry.Test:
-			out = append(out, lens("Run", "cappu.run", entry.Class), lens("Debug", "cappu.debug", entry.Class))
+			if main {
+				out = append(out, lens("Run", "cappu.run", entry.Class), lens("Debug", "cappu.debug", entry.Class))
+			}
+		case !test:
 		case entry.Method == "":
 			out = append(out, lens("Run test", "cappu.runTest", entry.Class))
 		default:
@@ -642,4 +648,29 @@ func (s *Server) onCodeLens(params json.RawMessage) (any, *lsp.ResponseError) {
 		out = []lsp.CodeLens{}
 	}
 	return out, nil
+}
+
+// runLensPlaces reports which run lenses a document gets. None unless the
+// client asked for them (the runLenses initialization option), as it runs
+// their commands; Run and Debug in the configured sourcePaths, which cappu
+// dap compiles; Run test in the test source directory, which cappu test
+// compiles. Without a config, both anywhere.
+func (s *Server) runLensPlaces(uri string) (main, test bool) {
+	if !s.runLenses {
+		return false, false
+	}
+	if s.config == nil {
+		return true, true
+	}
+	path := string(uriToPath(compiler.URI(uri)))
+	for _, sp := range s.config.CompilerOptions.SourcePaths {
+		main = main || isUnder(s.config.ResolvePath(sp), path)
+	}
+	return main, isUnder(s.config.ResolvePath(config.DefaultTestSourcePath), path)
+}
+
+// isUnder reports whether path lies inside dir.
+func isUnder(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

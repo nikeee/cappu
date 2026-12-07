@@ -11,10 +11,19 @@ import (
 // runLenses renders the run lenses of text as "<name>: <class>[#<method>]"
 // with a "test " prefix for a test lens.
 func runLenses(text string) []string {
+	return runLensesWith(nil, text)
+}
+
+// runLensesWith is runLenses with files (name -> text) as further project
+// files.
+func runLensesWith(files map[string]string, text string) []string {
 	program := compiler.NewProgram()
+	for name, content := range files {
+		program.AddProjectFile(compiler.URI("file:///"+name), content)
+	}
 	program.SetOpenDocument("file:///T.java", text, 1)
 	var out []string
-	for _, e := range GetRunLenses(program.GetSourceFile("file:///T.java")) {
+	for _, e := range GetRunLenses(program, program.GetSourceFile("file:///T.java")) {
 		target := e.Class
 		if e.Method != "" {
 			target += "#" + e.Method
@@ -49,6 +58,7 @@ func TestRunLensesOnMainMethods(t *testing.T) {
 		{"class App { public static void main(String[] args, int x) {} }", nil},
 		{"class App { public static void main() {} }", nil},
 		{"class App { void m() { class Local { public static void main(String[] args) {} } } }", nil},
+		{"interface Tool { private static void main(String[] args) {} }", nil},
 	} {
 		if got := runLenses(tc.src); !slices.Equal(got, tc.want) {
 			t.Errorf("%s:\n got %v\nwant %v", tc.src, got, tc.want)
@@ -75,8 +85,55 @@ func TestRunLensesOnTests(t *testing.T) {
 		{"class Outer { static class InnerTest { @Test void works() {} } }",
 			[]string{"test InnerTest: Outer$InnerTest", "test works: Outer$InnerTest#works"}},
 		{"class Plain { void m() {} @Override public String toString() { return \"\"; } }", nil},
+		// a member class of an interface is static
+		{"interface Outer { class InnerTest { @Test void works() {} } }",
+			[]string{"test InnerTest: Outer$InnerTest", "test works: Outer$InnerTest#works"}},
+		// @Nested classes nest, in a static member class too
+		{"class ATest { @Nested class B { @Nested class C { @Test void t() {} } } }",
+			[]string{"test ATest: ATest", "test B: ATest$B", "test C: ATest$B$C", "test t: ATest$B$C#t"}},
+		{"class Outer { static class ATest { @Nested class B { @Test void t() {} } } }",
+			[]string{"test ATest: Outer$ATest", "test B: Outer$ATest$B", "test t: Outer$ATest$B#t"}},
+		// JUnit Jupiter runs none of these
+		{"class Outer { class InnerTest { @Test void t() {} } }", nil},
+		{"class Outer { @Nested static class InnerTest { @Test void t() {} } }", nil},
+		{"abstract class Base { @Nested class Inner { @Test void t() {} } }", nil},
+		{"class Outer { private static class InnerTest { @Test void t() {} } }", nil},
+		{"class OuterTest { @Nested private class Inner { @Test void t() {} } }", nil},
+		{"class Outer { class Mid { @Nested class B { @Test void t() {} } } }", nil},
+		{"class FooTest { @Test private void t() {} @Test static void s() {} }", nil},
+		{"class FooTest { @Test int value() { return 0; } @TestFactory void none() {} }", nil},
 	} {
 		if got := runLenses(tc.src); !slices.Equal(got, tc.want) {
+			t.Errorf("%s:\n got %v\nwant %v", tc.src, got, tc.want)
+		}
+	}
+}
+
+// A class whose test methods are all inherited from a superclass in source
+// is a test class too.
+func TestRunLensesOnInheritedTests(t *testing.T) {
+	files := map[string]string{
+		"app/BaseTest.java": "package app;\npublic abstract class BaseTest { @Test void shared() {} }\n",
+		"app/MidTest.java":  "package app;\npublic abstract class MidTest extends BaseTest {}\n",
+		"app/Hidden.java":   "package app;\npublic abstract class Hidden { @Test private void t() {} }\n",
+		"app/Loop.java":     "package app;\nclass Loop extends Loop2 {}\nclass Loop2 extends Loop {}\n",
+		"app/NoTests.java":  "package app;\npublic abstract class NoTests { void helper() {} }\n",
+		"lib/Contract.java": "package lib;\npublic abstract class Contract { @Test void holds() {} }\n",
+	}
+	for _, tc := range []struct {
+		src  string
+		want []string
+	}{
+		{"package app;\nclass FooTest extends BaseTest {}", []string{"test FooTest: app.FooTest"}},
+		{"package app;\nclass FooTest extends MidTest {}", []string{"test FooTest: app.FooTest"}},
+		{"package app;\nimport lib.Contract;\nclass FooTest extends Contract {}", []string{"test FooTest: app.FooTest"}},
+		{"package app;\nclass FooTest extends Hidden {}", nil},
+		{"package app;\nclass FooTest extends Loop {}", nil},
+		{"package app;\nclass FooTest extends NoTests {}", nil},
+		{"package app;\nclass FooTest extends Missing {}", nil},
+		{"package app;\nabstract class FooTest extends BaseTest {}", nil},
+	} {
+		if got := runLensesWith(files, tc.src); !slices.Equal(got, tc.want) {
 			t.Errorf("%s:\n got %v\nwant %v", tc.src, got, tc.want)
 		}
 	}
@@ -98,6 +155,46 @@ func TestRunLensesOnBrokenCode(t *testing.T) {
 			t.Errorf("%s: lenses %v, want none", src, got)
 		}
 	}
+}
+
+// Every prefix of a file, and the file less any one character, as it is
+// typed: neither the lenses nor completion may panic.
+func TestRunLensesAndCompletionOnPartialCode(t *testing.T) {
+	const src = "package a.b;\nimport org.junit.jupiter.api.*;\nimport static java.lang.Math.max;\n/** Doc {@code x} <b>y</b> */\n" +
+		"public class FooTest<T extends Comparable<T>> extends Base {\n" +
+		"  @Nested class Inner { @Test void works() {} @ParameterizedTest void each(int x) {} }\n" +
+		"  public static void main(String... args) { int i = 0; String s = \"x\"; char c = 'y'; for (var v : args) { System.out.println(v); } }\n" +
+		"  @Test void adds() { int x = max(1, 2); assert x == 2; } // done\n" +
+		"  interface I { static void main(String[] a) {} private static void main(String[] a, int b) {} }\n" +
+		"  enum E { A { void f() {} }, B; public static void main(String[] args) {} }\n" +
+		"  record R(int x) { public static void main(String[] args) {} }\n" +
+		"  void m() { class L {} new Object() { @Test void t() {} }; Runnable r = () -> { return; }; }\n}\n"
+	check := func(text string, completeAll bool) {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Errorf("panic: %v\n%s", r, text)
+			}
+		}()
+		program := compiler.NewProgram()
+		compiler.LoadJdkStub(program)
+		program.AddProjectFile("file:///a/b/Base.java", "package a.b;\nabstract class Base extends FooTest<String> {}\n")
+		program.SetOpenDocument("file:///T.java", text, 1)
+		sf := program.GetSourceFile("file:///T.java")
+		GetRunLenses(program, sf)
+		if completeAll {
+			checker := compiler.NewChecker(program)
+			for offset := 0; offset <= len(text); offset++ {
+				GetCompletions(program, checker, sf, offset, nil)
+			}
+		}
+	}
+	for n := 0; n <= len(src); n++ {
+		check(src[:n], false)
+		if n < len(src) {
+			check(src[:n]+src[n+1:], false)
+		}
+	}
+	check(src, true)
 }
 
 // A test class with a main method gets both.

@@ -3,11 +3,13 @@ package lspserver
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/nikeee/cappu/internal/compiler"
+	"github.com/nikeee/cappu/internal/config"
 	"github.com/nikeee/cappu/internal/lsp"
 )
 
@@ -252,35 +254,41 @@ func TestServerCodeLens(t *testing.T) {
 // Run and Debug above a main method, Run test above a test class and a test
 // method, each with a command the client executes (nikeee/cappu#92); they
 // come before the reference counts.
-func TestServerRunCodeLenses(t *testing.T) {
-	c := startTestServer(t)
-	c.request(t, "initialize", lsp.InitializeParams{})
-	src := "package app;\nclass AppTest {\n  public static void main(String[] args) {}\n  @Test void adds() {}\n}\n"
-	openDoc(t, c, "file:///AppTest.java", src)
+// runCodeLenses opens src at uri and renders its run lenses as "<line>
+// <title>: <command> <arguments>"; references reports whether the reference
+// counts follow them (and only them).
+func runCodeLenses(t *testing.T, c *testClient, uri, src string) (got []string, references bool) {
+	t.Helper()
+	openDoc(t, c, uri, src)
 	var lenses []lsp.CodeLens
 	if err := json.Unmarshal(c.request(t, "textDocument/codeLens", lsp.DocumentSymbolParams{
-		TextDocument: lsp.TextDocumentIdentifier{URI: "file:///AppTest.java"},
+		TextDocument: lsp.TextDocumentIdentifier{URI: uri},
 	}), &lenses); err != nil {
 		t.Fatal(err)
 	}
-	var got []string
-	references := -1
-	for i, l := range lenses {
+	for _, l := range lenses {
 		if l.Command.Command == "cappu.showReferences" {
-			if references < 0 {
-				references = i
-			}
+			references = true
 			continue
 		}
 		args, err := json.Marshal(l.Command.Arguments)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if references >= 0 {
+		if references {
 			t.Errorf("lens %q after the reference counts", l.Command.Title)
 		}
 		got = append(got, fmt.Sprintf("%d %s: %s %s", l.Range.Start.Line, l.Command.Title, l.Command.Command, args))
 	}
+	return got, references
+}
+
+const runLensSource = "package app;\nclass AppTest {\n  public static void main(String[] args) {}\n  @Test void adds() {}\n}\n"
+
+func TestServerRunCodeLenses(t *testing.T) {
+	c := startTestServer(t)
+	c.request(t, "initialize", lsp.InitializeParams{InitializationOptions: json.RawMessage(`{"runLenses": true}`)})
+	got, references := runCodeLenses(t, c, "file:///AppTest.java", runLensSource)
 	want := []string{
 		`1 Run test: cappu.runTest ["file:///AppTest.java","app.AppTest"]`,
 		`2 Run: cappu.run ["file:///AppTest.java","app.AppTest"]`,
@@ -290,8 +298,51 @@ func TestServerRunCodeLenses(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("run lenses:\n got %q\nwant %q", got, want)
 	}
-	if references < 0 {
+	if !references {
 		t.Error("the reference counts are gone")
+	}
+}
+
+// The run lenses' commands are the client's to run: a client that does not
+// ask for them gets none.
+func TestServerRunCodeLensesOnlyOnRequest(t *testing.T) {
+	c := startTestServer(t)
+	c.request(t, "initialize", lsp.InitializeParams{})
+	got, references := runCodeLenses(t, c, "file:///AppTest.java", runLensSource)
+	if len(got) != 0 || !references {
+		t.Errorf("run lenses %q (references %v), want none but the reference counts", got, references)
+	}
+}
+
+// Run and Debug where cappu dap compiles the class (the source paths), Run
+// test where cappu test does (src/test/java).
+func TestServerRunCodeLensesBySourcePath(t *testing.T) {
+	dir := t.TempDir()
+	cfg, err := config.Parse([]byte(`{"compilerOptions": {"sourcePaths": ["src/main/java", "gen"]}}`), filepath.Join(dir, "cappu.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := startTestServerWith(t, cfg)
+	c.request(t, "initialize", lsp.InitializeParams{InitializationOptions: json.RawMessage(`{"runLenses": true}`)})
+	titles := func(rel string) []string {
+		uri := string(pathToURI(FsPath(filepath.Join(dir, rel))))
+		got, _ := runCodeLenses(t, c, uri, runLensSource)
+		var out []string
+		for _, l := range got {
+			out = append(out, strings.SplitN(l, ":", 2)[0])
+		}
+		return out
+	}
+	for rel, want := range map[string][]string{
+		"src/main/java/app/AppTest.java": {"2 Run", "2 Debug"},
+		"gen/app/AppTest.java":           {"2 Run", "2 Debug"},
+		"src/test/java/app/AppTest.java": {"1 Run test", "3 Run test"},
+		"other/app/AppTest.java":         nil,
+		"src/main/javax/AppTest.java":    nil,
+	} {
+		if got := titles(rel); !slices.Equal(got, want) {
+			t.Errorf("%s: %q, want %q", rel, got, want)
+		}
 	}
 }
 

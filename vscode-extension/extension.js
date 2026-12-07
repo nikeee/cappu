@@ -36,6 +36,9 @@ export function activate(context) {
       { scheme: "file", language: "json", pattern: "**/cappu.json" },
       { scheme: "file", language: "jsonc", pattern: "**/cappu.json" },
     ],
+    // The run lenses' commands (cappu.run, cappu.debug, cappu.runTest) are
+    // registered below; the server sends those lenses only on request.
+    initializationOptions: { runLenses: true },
   };
 
   client = new LanguageClient("javalsp", "javalsp", serverOptions, clientOptions);

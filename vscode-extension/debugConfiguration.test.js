@@ -224,14 +224,19 @@ test("cappu dap starts in the workspace folder when cwd is in no project", outsi
 test("every command of the language server's code lenses is contributed and registered", () => {
   const dir = path.join(import.meta.dirname, "..", "togo", "internal", "lspserver");
   const sent = new Set();
+  let server = "";
   for (const name of fs.readdirSync(dir)) {
     if (!name.endsWith(".go") || name.endsWith("_test.go")) continue;
     const source = fs.readFileSync(path.join(dir, name), "utf8");
+    server += source;
     for (const [, command] of source.matchAll(/"(cappu\.\w+)"/g)) sent.add(command);
   }
   const extension = fs.readFileSync(path.join(import.meta.dirname, "extension.js"), "utf8");
   const contributed = new Set(manifest.contributes.commands.map(c => c.command));
   assert.ok(sent.has("cappu.runTest"), [...sent].join(", "));
+  // the server sends the run lenses only to a client that asks for them
+  assert.ok(server.includes('json:"runLenses"'));
+  assert.ok(extension.includes("initializationOptions: { runLenses: true }"));
   for (const command of sent) {
     assert.ok(contributed.has(command), `${command} is not contributed`);
     assert.ok(extension.includes(`registerCommand("${command}"`), `${command} is not registered`);
