@@ -681,7 +681,16 @@ at reload time would miss what changed on disk (a created `src/test/java`, a
 jar installed into `.cappu/lib`), since both sides would read the same files.
 A new describing request belongs in that list (`targetViews`), and nothing in
 it may depend on the last compile, or a reload after a compile would report
-a change the project did not make.
+a change the project did not make. Nor may it fetch: `dependencySources` is
+left out, since it downloads the `-sources.jar` files the client asks for.
+
+A request that takes long without touching the build tree
+(`buildTarget/dependencySources` fetching sources jars) runs async but not
+under the build mutex, and holds the read lock only to take the `*Config`
+pointer: a reload replaces the pointer and never changes a loaded config, so
+the request can keep reading its snapshot unlocked. Holding the read lock
+through the downloads would stall the read loop as soon as a reload waits for
+the write lock (`sync.RWMutex` lets no new reader in past a waiting writer).
 
 javac prints no column, only a caret line under the source line; javac writes a
 tab there for each tab before the caret and a space for every other char, so
@@ -1000,8 +1009,9 @@ came out of it, all in `internal/compiler/jar.go` and
 ## Deleting project files: never through a link
 
 `cappu clean` (`internal/cli/clean.go`) deletes trees inside the project, and
-the build server's `buildTarget/cleanCache` is meant to call the same
-`cli.CleanProject`. `os.RemoveAll(p)` follows a link anywhere in p's *parent*
+the build server's `buildTarget/cleanCache` calls the same
+`cli.CleanProject`, for whichever target it names: the targets share one
+output tree. `os.RemoveAll(p)` follows a link anywhere in p's *parent*
 path but unlinks a link at p (and every link below it) instead of following it.
 So a target must lie lexically inside the project dir (`filepath.Abs` cleans
 it: remove exactly the string you checked, and make BaseDir absolute first so

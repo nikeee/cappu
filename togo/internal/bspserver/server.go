@@ -25,6 +25,7 @@ import (
 	"github.com/nikeee/cappu/internal/config"
 	"github.com/nikeee/cappu/internal/lsp"
 	"github.com/nikeee/cappu/internal/meta"
+	"github.com/nikeee/cappu/internal/processors"
 	"github.com/nikeee/cappu/internal/testing"
 )
 
@@ -100,6 +101,11 @@ func (s *Server) run(r io.Reader, w io.Writer) error {
 				"jvmTestEnvironmentProvider": true,
 				"canReload":                  true,
 				"buildTargetChangedProvider": true,
+				"resourcesProvider":          true,
+				"outputPathsProvider":        true,
+				"inverseSourcesProvider":     true,
+				"dependencyModulesProvider":  true,
+				"dependencySourcesProvider":  true,
 			},
 		}, nil
 	})
@@ -113,6 +119,12 @@ func (s *Server) run(r io.Reader, w io.Writer) error {
 	c.OnRequest("buildTarget/scalaTestClasses", s.shared(s.onTestClasses))
 	c.OnRequest("buildTarget/jvmRunEnvironment", s.shared(s.onJvmRunEnvironment))
 	c.OnRequest("buildTarget/jvmTestEnvironment", s.shared(s.onJvmTestEnvironment))
+	c.OnRequest("buildTarget/resources", s.shared(s.onResources))
+	c.OnRequest("buildTarget/outputPaths", s.shared(s.onOutputPaths))
+	c.OnRequest("buildTarget/inverseSources", s.shared(s.onInverseSources))
+	c.OnRequest("buildTarget/dependencyModules", s.shared(s.onDependencyModules))
+	c.OnRequestAsync("buildTarget/dependencySources", s.onDependencySources)
+	c.OnRequestAsync("buildTarget/cleanCache", s.serialized(s.onCleanCache))
 	c.OnRequestAsync("buildTarget/compile", s.serialized(s.onCompile))
 	c.OnRequestAsync("buildTarget/test", s.serialized(s.onTest))
 	c.OnRequestAsync("buildTarget/run", s.serialized(s.onRun))
@@ -204,22 +216,38 @@ func (s *Server) targetName(id targetID) string {
 	return ""
 }
 
+type sourceRoot struct {
+	dir       string
+	generated bool
+}
+
+// sourceRoots are a target's source directories: for main the sourcePaths,
+// then the annotation processors' output (generated), for test src/test/java.
+func (s *Server) sourceRoots(name string) []sourceRoot {
+	switch name {
+	case "main":
+		var roots []sourceRoot
+		for _, d := range s.cfg.CompilerOptions.SourcePaths {
+			roots = append(roots, sourceRoot{s.cfg.ResolvePath(d), false})
+		}
+		return append(roots, sourceRoot{processors.GeneratedSourcesDir(s.cfg), true})
+	case "test":
+		return []sourceRoot{{s.cfg.ResolvePath(config.DefaultTestSourcePath), false}}
+	}
+	return nil
+}
+
 func (s *Server) onSources(params json.RawMessage) (any, *lsp.ResponseError) {
 	items := []map[string]any{}
 	for _, id := range decode(params).Targets {
-		var dirs []string
-		switch s.targetName(id) {
-		case "main":
-			dirs = s.cfg.CompilerOptions.SourcePaths
-		case "test":
-			dirs = []string{config.DefaultTestSourcePath}
-		default:
+		roots := s.sourceRoots(s.targetName(id))
+		if roots == nil {
 			continue
 		}
 		sources := []map[string]any{}
-		for _, d := range dirs {
+		for _, root := range roots {
 			// SourceItemKind 2 = directory
-			sources = append(sources, map[string]any{"uri": pathToURI(s.cfg.ResolvePath(d)) + "/", "kind": 2, "generated": false})
+			sources = append(sources, map[string]any{"uri": pathToURI(root.dir) + "/", "kind": 2, "generated": root.generated})
 		}
 		items = append(items, map[string]any{"target": id, "sources": sources})
 	}

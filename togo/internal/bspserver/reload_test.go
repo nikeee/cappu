@@ -33,14 +33,16 @@ func didChanges(t *testing.T, notes []msg) []targetChange {
 	return changes
 }
 
-// sourceRoots returns the source URIs buildTarget/sources reports for a target.
+// sourceRoots returns the hand-written source URIs buildTarget/sources
+// reports for a target.
 func sourceRoots(t *testing.T, c *client, target targetID) []string {
 	t.Helper()
 	res, _ := c.call("buildTarget/sources", map[string]any{"targets": []targetID{target}})
 	var r struct {
 		Items []struct {
 			Sources []struct {
-				URI string `json:"uri"`
+				URI       string `json:"uri"`
+				Generated bool   `json:"generated"`
 			} `json:"sources"`
 		} `json:"items"`
 	}
@@ -50,7 +52,9 @@ func sourceRoots(t *testing.T, c *client, target targetID) []string {
 	}
 	var uris []string
 	for _, s := range r.Items[0].Sources {
-		uris = append(uris, s.URI)
+		if !s.Generated {
+			uris = append(uris, s.URI)
+		}
 	}
 	return uris
 }

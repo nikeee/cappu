@@ -82,7 +82,7 @@ func (s *Server) targetViews() map[string]string {
 		id := target["id"].(targetID)
 		params, _ := json.Marshal(targetsParams{Targets: []targetID{id}})
 		view := []any{target}
-		for _, describe := range []lsp.RequestHandler{s.onSources, s.onJavacOptions, s.onJvmTestEnvironment} {
+		for _, describe := range []lsp.RequestHandler{s.onSources, s.onResources, s.onOutputPaths, s.onJavacOptions, s.onDependencyModules, s.onJvmTestEnvironment} {
 			result, _ := describe(params)
 			view = append(view, result)
 		}

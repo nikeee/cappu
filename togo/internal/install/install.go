@@ -365,6 +365,30 @@ func artifactFrom(srcs []packages.PackageSource, preferred packages.SourceName, 
 	return nil, false, false, nil
 }
 
+// SourcesJar returns the store path of the -sources.jar of c, fetching it
+// like a jar (artifactFrom: preferred source first) when the store does not
+// hold it yet. "" when no source has one, a fetch fails, or the store cannot
+// keep it (unsafe coordinates, a SNAPSHOT, a read-only store): a missing
+// sources jar is never an error. For the build server's
+// buildTarget/dependencySources.
+func SourcesJar(srcs []packages.PackageSource, preferred packages.SourceName, c packages.Coordinates) string {
+	sources := c.GAV().WithClassifier("sources")
+	path, ok := StorePathFor(sources)
+	if !ok || sources.IsSnapshot() {
+		return ""
+	}
+	if _, err := os.Stat(path); err == nil {
+		return path
+	}
+	if _, _, found, err := artifactFrom(srcs, preferred, sources); err != nil || !found {
+		return ""
+	}
+	if _, err := os.Stat(path); err != nil {
+		return "" // fetched, but the store could not keep it
+	}
+	return path
+}
+
 func orderPreferred(srcs []packages.PackageSource, preferred packages.SourceName) []packages.PackageSource {
 	ordered := make([]packages.PackageSource, 0, len(srcs))
 	for _, s := range srcs {

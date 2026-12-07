@@ -146,7 +146,13 @@ editing `cappu.json`, `cappu install` or creating `src/test/java`, reload the
 project in the IDE (`workspace/reload`); the server answers with
 `buildTarget/didChange` for the targets that changed. A reload during a
 build waits for it, and a `cappu.json` that does not parse fails the reload
-and keeps the previous config.
+and keeps the previous config. The server also reports generated sources
+(`.cappu/generated-sources/sources`), `resourcePaths`, the locked
+dependencies as Maven modules, `.cappu/` and `dist/` as output paths, and on
+`buildTarget/dependencySources` downloads each dependency's `-sources.jar`
+into the package store (`CAPPU_PACKAGE_STORE`), skipping those without one.
+`buildTarget/cleanCache` runs `cappu clean` for the whole project, whichever
+target it names.
 
 ## Agent mode
 
