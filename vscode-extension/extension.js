@@ -3,6 +3,8 @@ import path from "node:path";
 import * as vscode from "vscode";
 import { LanguageClient, TransportKind } from "vscode-languageclient/node";
 
+import { adapterCwd, resolveConfiguration, resolveCwd } from "./debugConfiguration.js";
+
 let client;
 
 export function activate(context) {
@@ -48,6 +50,28 @@ export function activate(context) {
         new vscode.Position(position.line, position.character),
         locations.map(l => new vscode.Location(vscode.Uri.parse(l.uri), toRange(l.range))),
       );
+    }),
+  );
+
+  // The debugger is `cappu dap` out of the same binary, speaking DAP over stdio.
+  context.subscriptions.push(
+    vscode.debug.registerDebugAdapterDescriptorFactory("cappu", {
+      createDebugAdapterDescriptor: session =>
+        new vscode.DebugAdapterExecutable(cappu, ["dap"], {
+          cwd: adapterCwd(session.configuration.cwd, session.workspaceFolder?.uri.fsPath),
+        }),
+    }),
+    vscode.debug.registerDebugConfigurationProvider("cappu", {
+      resolveDebugConfiguration(folder, config) {
+        const doc = vscode.window.activeTextEditor?.document;
+        const java =
+          doc?.languageId === "java" && doc.uri.scheme === "file"
+            ? { path: doc.uri.fsPath, text: doc.getText() }
+            : undefined;
+        return resolveConfiguration(config, folder?.uri.fsPath, java);
+      },
+      resolveDebugConfigurationWithSubstitutedVariables: (folder, config) =>
+        resolveCwd(config, folder?.uri.fsPath),
     }),
   );
 }

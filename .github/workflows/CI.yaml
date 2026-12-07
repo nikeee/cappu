@@ -1,5 +1,6 @@
 # Lint for the JavaScript that is left outside the Go build: the VS Code
-# extension and the release scripts. The suite itself lives in CI (Go).
+# extension and the release scripts. The suite itself lives in CI (Go); only
+# the extension's own unit tests (builtins only, no npm install) run here.
 
 name: CI
 
@@ -23,3 +24,5 @@ jobs:
       - run: npm ci --no-audit
 
       - run: node --run ci
+
+      - run: node --test vscode-extension/

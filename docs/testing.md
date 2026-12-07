@@ -1,6 +1,8 @@
 # Testing
 
-Tests are Go tests, run from `togo/`.
+Tests are Go tests, run from `togo/`. The one exception is the VS Code
+extension's debugger configuration (including a check that its launch
+attributes mirror `dap.LaunchArguments`): `node --test vscode-extension/`.
 
 ## Run everything
 ```bash

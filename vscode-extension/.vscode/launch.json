@@ -9,6 +9,15 @@
         "--extensionDevelopmentPath=${workspaceFolder}",
         "${workspaceFolder}/../test-fixtures"
       ]
+    },
+    {
+      "name": "Run javalsp extension on examples/debug-app",
+      "type": "extensionHost",
+      "request": "launch",
+      "args": [
+        "--extensionDevelopmentPath=${workspaceFolder}",
+        "${workspaceFolder}/../examples/debug-app"
+      ]
     }
   ]
 }

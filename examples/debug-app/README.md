@@ -9,11 +9,14 @@ local variables to any DAP client:
 cappu dap                     # speaks DAP over stdio (or --port <n> for TCP)
 ```
 
-Point an editor at it with a launch config like:
+Point an editor at it with a launch config like the one below (in VS Code the
+extension in `vscode-extension/` contributes the `cappu` type, F5 on
+`App.java` needs no launch config at all, and `cwd` also picks the project:
+`cappu dap` starts in the nearest directory at or above it with a `cappu.json`):
 
 ```json
 {
-  "type": "cappu-dap",
+  "type": "cappu",
   "request": "launch",
   "name": "Debug debug-app",
   "mainClass": "example.App",
