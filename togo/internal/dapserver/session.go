@@ -104,8 +104,8 @@ type Session struct {
 	nextBpID      int
 	stepRequestID int32
 	hasStep       bool
-	// stepDepth is the depth of the step under way, for a step that has to go
-	// on from a synthetic method.
+	// stepDepth is the depth of the step the client asked for, for a step that
+	// has to go on from a synthetic method.
 	stepDepth int32
 	// firstColumn is the client's number for a line's first column.
 	firstColumn int
@@ -128,6 +128,7 @@ type Session struct {
 	methodsCache map[uint64][]jdwp.MethodInfo
 	sourceFiles  map[uint64]string
 	fieldsCache  map[uint64][]jdwp.FieldInfo
+	lineTables   map[[2]uint64][]jdwp.LineTableEntry
 	superCache   map[uint64]uint64
 
 	// JDWP events are queued (unbounded) and drained by processEvents under mu.
@@ -161,6 +162,7 @@ func NewSession(conn *dap.Conn, cfg *config.Config) *Session {
 		methodsCache:  map[uint64][]jdwp.MethodInfo{},
 		sourceFiles:   map[uint64]string{},
 		fieldsCache:   map[uint64][]jdwp.FieldInfo{},
+		lineTables:    map[[2]uint64][]jdwp.LineTableEntry{},
 		superCache:    map[uint64]uint64{},
 	}
 	s.evCond = sync.NewCond(&s.evMu)
@@ -310,17 +312,29 @@ func (s *Session) launchInTerminal(kind string, noDebug bool, java, classPath, m
 	return nil, nil
 }
 
+// errDisconnected fails a launch into a terminal that the client ended.
+var errDisconnected = errors.New("disconnected while the program was starting")
+
 // attachTerminal sends the runInTerminal request and waits for the program to
 // connect. It runs without s.mu, so the client's requests are served while it
 // waits; a disconnect closes the listener and ends the wait.
 func (s *Session) attachTerminal(listener net.Listener, request dap.RunInTerminalArguments, noDebug bool, mainClass string) error {
 	defer func() { _ = listener.Close() }()
 	if _, err := s.conn.SendRequest("runInTerminal", request); err != nil {
+		if errors.Is(err, errDisconnected) {
+			return err
+		}
 		return fmt.Errorf("the client could not start the program in a terminal: %w", err)
 	}
 	_ = listener.(*net.TCPListener).SetDeadline(time.Now().Add(terminalConnectTimeout))
 	conn, err := listener.Accept()
 	if err != nil {
+		s.mu.Lock()
+		disconnected := s.disconnected
+		s.mu.Unlock()
+		if disconnected {
+			return errDisconnected
+		}
 		return fmt.Errorf("the program started in the terminal did not connect to the debugger: %w", err)
 	}
 	// Anything on this machine can connect to the port: it has to speak JDWP
@@ -339,7 +353,7 @@ func (s *Session) attachTerminal(listener net.Listener, request dap.RunInTermina
 	if s.disconnected {
 		_ = jdwp.VMExitCmd(client, 0)
 		client.Close()
-		return errors.New("disconnected while the program was starting")
+		return errDisconnected
 	}
 	go func() {
 		<-client.Done()
@@ -712,7 +726,7 @@ func (s *Session) onStackTrace(raw json.RawMessage) (any, error) {
 	}
 	start := int32(min(max(args.StartFrame, 0), int(total)))
 	length := total - start
-	if args.Levels > 0 && int32(args.Levels) < length {
+	if args.Levels > 0 && args.Levels < int(length) {
 		length = int32(args.Levels)
 	}
 	var frames []jdwp.Frame
@@ -853,6 +867,7 @@ func (s *Session) onStep(raw json.RawMessage, depth int32) (any, error) {
 	if err := s.requestStep(jid, depth); err != nil {
 		return nil, err
 	}
+	s.stepDepth = depth
 	s.clearStopState()
 	if err := jdwp.VMResumeCmd(s.client); err != nil {
 		return nil, err
@@ -875,23 +890,42 @@ func (s *Session) requestStep(threadID uint64, depth int32) error {
 	}
 	s.stepRequestID = requestID
 	s.hasStep = true
-	s.stepDepth = depth
 	return nil
 }
 
-// stepsThrough reports whether a step that ended at loc goes on, because
-// there is no source to show for it: in a synthetic method (a bridge method,
-// an accessor), and in code without line numbers (the class the JVM spins for
-// a lambda, which a step leaving the lambda's body returns into). JDWP has no
-// filter for those. A lambda's body is compiled to a synthetic method too, and
-// is the user's code.
-func (s *Session) stepsThrough(loc jdwp.Location) bool {
+// continueStep asks for another step when JDWP ended one at loc where there
+// is no source to show, and reports whether it did. JDWP has no filter for
+// the two kinds of such code:
+//
+//   - Code without line numbers (a dependency compiled with -g:none, the class
+//     the JVM spins for a lambda), which a step gets into by returning. JDWP
+//     ends a line step there after every bytecode instruction, so the frame is
+//     left with one step out. That ends where a return ends any step: at the
+//     instruction after the call.
+//   - A synthetic method with lines (a bridge method, an accessor): the same
+//     step again runs through it. A lambda's body is compiled to a synthetic
+//     method too, and is the user's code.
+//
+// Caller holds s.mu.
+func (s *Session) continueStep(thread uint64, loc jdwp.Location) bool {
+	switch {
+	case s.lineForLocation(loc) == 0:
+		return s.requestStep(thread, jdwp.StepDepthOut) == nil
+	case s.isSynthetic(loc):
+		return s.requestStep(thread, s.stepDepth) == nil
+	}
+	return false
+}
+
+// isSynthetic reports whether loc is in a synthetic method other than a
+// lambda's body.
+func (s *Session) isSynthetic(loc jdwp.Location) bool {
 	for _, m := range s.classMethods(loc.ClassID) {
-		if m.MethodID == loc.MethodID && m.ModBits&jdwp.ModBitSynthetic != 0 && !strings.HasPrefix(m.Name, "lambda$") {
-			return true
+		if m.MethodID == loc.MethodID {
+			return m.ModBits&jdwp.ModBitSynthetic != 0 && !strings.HasPrefix(m.Name, "lambda$")
 		}
 	}
-	return s.lineForLocation(loc) == 0
+	return false
 }
 
 func (s *Session) onPause(raw json.RawMessage) (any, error) {
@@ -914,8 +948,10 @@ func (s *Session) onDisconnect(json.RawMessage) (any, error) {
 	defer s.mu.Unlock()
 	s.disconnected = true
 	if s.terminal != nil {
-		// A program still starting in a terminal finds nothing to connect to
-		// and exits.
+		// A launch into a terminal is still waiting: for the client's answer to
+		// runInTerminal, which may never come, or for the program, which then
+		// finds nothing to connect to and exits.
+		s.conn.CancelRequests(errDisconnected)
 		_ = s.terminal.Close()
 	}
 	for _, client := range []*jdwp.Client{s.client, s.control} {
@@ -990,8 +1026,9 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 	// line above it that moved there), and a step can end on a breakpoint: one
 	// composite, one stop.
 	stopped := false
-	// stepsOn: a step ended in a synthetic method and was asked for again. It
-	// goes on unless a breakpoint of the same composite stops there.
+	// stepsOn: a step ended where there is no source to show and was asked for
+	// again (continueStep). It goes on unless a breakpoint of the same
+	// composite stops there.
 	stepsOn := false
 	defer func() {
 		if stepsOn && stopped {
@@ -1027,7 +1064,7 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 			if stopped {
 				continue
 			}
-			if s.stepsThrough(ev.Location) && s.requestStep(ev.Thread, s.stepDepth) == nil {
+			if s.continueStep(ev.Thread, ev.Location) {
 				stepsOn = true
 				continue
 			}
@@ -1118,15 +1155,25 @@ func (s *Session) methodName(classID, methodID uint64) string {
 	return "<unknown>"
 }
 
-func (s *Session) lineForLocation(loc jdwp.Location) int32 {
-	lt, err := jdwp.MethodLineTableCmd(s.client, loc.ClassID, loc.MethodID)
-	if err != nil {
-		return 0
+// lineTable is a method's line table, read once: every stack frame and every
+// step asks for it. Empty for a method without line numbers.
+func (s *Session) lineTable(classID, methodID uint64) []jdwp.LineTableEntry {
+	key := [2]uint64{classID, methodID}
+	lines, ok := s.lineTables[key]
+	if !ok {
+		if lt, err := jdwp.MethodLineTableCmd(s.client, classID, methodID); err == nil {
+			lines = lt.Lines
+		}
+		s.lineTables[key] = lines
 	}
+	return lines
+}
+
+func (s *Session) lineForLocation(loc jdwp.Location) int32 {
 	var line int32
 	var bestIndex uint64
 	found := false
-	for _, e := range lt.Lines {
+	for _, e := range s.lineTable(loc.ClassID, loc.MethodID) {
 		if e.LineCodeIndex <= loc.Index && (!found || e.LineCodeIndex > bestIndex) {
 			bestIndex = e.LineCodeIndex
 			line = e.LineNumber

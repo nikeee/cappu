@@ -7,7 +7,7 @@ description: "Use when you need to debug a running Java program in a cappu proje
 
 `cappu dap` is a Debug Adapter Protocol server: it compiles the project with
 debug info (the same javac run as `cappu compile`, annotation processors
-included), launches the main class under JDWP itself, and bridges breakpoints,
+included; a `-g:none` in `javacOptions` does not apply to it), launches the main class under JDWP itself, and bridges breakpoints,
 stepping, stack frames and variables. Launch only, no attach. Advertised
 capabilities are `configurationDone`, `terminate` and `setVariable`: no
 conditional breakpoints, no `evaluate` or watch expressions, no hit counts.
@@ -83,13 +83,17 @@ is source to show:
 - Not in the JDK: `stepIn` on `list.add(x)` goes to the next line instead of
   into `java.util.ArrayList`. The classes are `dapOptions.stepFilters` in
   `cappu.json`, default `["java.*", "javax.*", "jdk.*", "sun.*"]`; each entry
-  is a class name or one with a leading or trailing `*`. A list replaces the
-  default: keep the JDK entries when adding your own, `[]` steps into
+  is a class name or one with a leading or trailing `*` (anything else, a bare
+  `*` included, is a config error). A list replaces the default: keep the JDK entries when adding your own, `[]` steps into
   everything. The filter is per class, not per call: project code that a
   filtered class calls (a lambda passed to `forEach`) is still stopped in.
-- Not in synthetic methods (the bridge method of a generic override) and not
-  in code without line numbers (the class the JVM generates for a lambda): the
+- Not in synthetic methods (the bridge method of a generic override): the
   step runs on through them. A lambda's own body is stopped in.
+- Not in code without line numbers (a dependency compiled with `-g:none`, the
+  class the JVM generates for a lambda). A step that returns into such a frame,
+  from a callback it called, leaves it in one go and stops in its caller: the
+  callback's further calls from that frame are not stepped into, set a
+  breakpoint for those.
 
 ## Launch request fields
 

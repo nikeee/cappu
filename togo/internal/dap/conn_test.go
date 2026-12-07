@@ -277,3 +277,73 @@ func TestSendRequestFailsWhenTheStreamCloses(t *testing.T) {
 		t.Fatal("a request after the stream closed must fail")
 	}
 }
+
+// The function RespondLater returns answers the request once: a second call
+// writes nothing.
+func TestRespondLaterAnswersOnce(t *testing.T) {
+	in, out, conn := pipePair(t)
+	conn.OnRequest("launch", func(json.RawMessage) (any, error) {
+		respond := conn.RespondLater()
+		go func() {
+			respond("first", nil)
+			respond("second", nil)
+			conn.SendEvent("after", nil)
+		}()
+		return nil, nil
+	})
+	go fmt.Fprint(in, frame(map[string]any{"seq": 1, "type": "request", "command": "launch"}))
+	first, err := readFrame(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := readFrame(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first["body"] != "first" || second["event"] != "after" {
+		t.Fatalf("got %v then %v", first, second)
+	}
+}
+
+// CancelRequests fails the reverse requests the client has not answered, for
+// a session that ends while it waits for one. Later requests still work.
+func TestCancelRequests(t *testing.T) {
+	in, out, conn := pipePair(t)
+	result := make(chan error, 1)
+	go func() {
+		_, err := conn.SendRequest("runInTerminal", nil)
+		result <- err
+	}()
+	if _, err := readFrame(out); err != nil {
+		t.Fatal(err)
+	}
+	conn.CancelRequests(errors.New("disconnected"))
+	select {
+	case err := <-result:
+		if err == nil || err.Error() != "disconnected" {
+			t.Fatalf("err = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("SendRequest did not return")
+	}
+
+	go func() {
+		_, err := conn.SendRequest("runInTerminal", nil)
+		result <- err
+	}()
+	reverse, err := readFrame(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go fmt.Fprint(in, frame(map[string]any{
+		"seq": 1, "type": "response", "request_seq": reverse["seq"], "success": true, "command": "runInTerminal",
+	}))
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatalf("err = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("SendRequest did not return")
+	}
+}

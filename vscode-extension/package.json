@@ -55,7 +55,7 @@
             "properties": {
               "mainClass": {
                 "type": "string",
-                "description": "Fully qualified class whose main method is launched. Defaults to compilerOptions.mainClass in cappu.json."
+                "description": "Fully qualified class whose main method is launched. Defaults to compilerOptions.mainClass in cappu.json, else to the one class of the project that declares a main."
               },
               "args": {
                 "type": "array",
@@ -101,7 +101,7 @@
               },
               "noDebug": {
                 "type": "boolean",
-                "description": "Run without debugging. VS Code sets it for Run Without Debugging and then sends no breakpoints, and the extension drops stopOnEntry; cappu dap itself does not read it.",
+                "description": "Run without debugging: cappu dap starts the program without the debugger, binds no breakpoints and ignores stopOnEntry. VS Code sets it for Run Without Debugging.",
                 "default": false
               },
               "console": {

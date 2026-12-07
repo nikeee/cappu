@@ -31,9 +31,9 @@ const debugBuildClasses = ".cappu/debug-build/classes"
 func DebugClassesDir(cfg *config.Config) string { return cfg.ResolvePath(debugBuildClasses) }
 
 // CompileForDebug compiles the project's sources with the build's own javac
-// arguments (compile.JavacArgs: annotation processors, -sourcepath), plus -g
-// when debugInfo is set; non-empty on failure. A run without debugging needs no
-// local variable tables and compiles like `cappu run`.
+// arguments (compile.JavacArgs: annotation processors, -sourcepath), plus the
+// debug information when debugInfo is set; non-empty on failure. A run without
+// debugging needs no local variable tables and compiles like `cappu run`.
 func CompileForDebug(cfg *config.Config, debugInfo bool) []javacdiag.CompileDiagnostic {
 	sources := build.SourceJavaFiles(cfg)
 	if len(sources) == 0 {
@@ -50,7 +50,9 @@ func CompileForDebug(cfg *config.Config, debugInfo bool) []javacdiag.CompileDiag
 	}
 	var args []string
 	if debugInfo {
-		args = append(args, "-g")
+		// Spelled out, not -g: this form wins over a -g:none or -g:lines among
+		// javacOptions wherever it stands, which -g loses to.
+		args = append(args, "-g:source,lines,vars")
 	}
 	args = append(args, compile.JavacArgs(cfg, dir)...)
 	args = append(args, sources...)

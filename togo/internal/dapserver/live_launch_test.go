@@ -265,6 +265,15 @@ func TestNoDebugTerminateEndsTheProgram(t *testing.T) {
 	d.take(t, func(m map[string]any) bool {
 		return m["event"] == "output" && strings.Contains(m["body"].(map[string]any)["output"].(string), "started")
 	})
+	// There is no VM to ask: these answer, with nothing or with an error.
+	if threads := d.request(t, "threads", nil); threads["success"] != true || len(threads["body"].(map[string]any)["threads"].([]any)) != 0 {
+		t.Fatalf("threads = %v", threads)
+	}
+	for _, command := range []string{"stackTrace", "pause", "continue", "next"} {
+		if resp := d.request(t, command, map[string]any{"threadId": 1}); resp["success"] != false {
+			t.Fatalf("%s = %v", command, resp)
+		}
+	}
 	if d.request(t, "terminate", nil)["success"] != true {
 		t.Fatal("terminate failed")
 	}
@@ -517,4 +526,57 @@ func TestRunInTerminalFailures(t *testing.T) {
 	if message, _ := resp["message"].(string); resp["success"] != false || !strings.Contains(message, "did not connect") {
 		t.Fatalf("never connected: %v", resp)
 	}
+}
+
+// A disconnect while the client has not answered runInTerminal ends the
+// launch: it is answered at once, not when the client gets around to it.
+func TestRunInTerminalDisconnectBeforeTheClientAnswers(t *testing.T) {
+	d, _ := startFiles(t, map[string]string{"cappu.json": `{}`, "src/main/java/app/M.java": sleeper}, terminalClient)
+	seq := d.send("launch", map[string]any{"console": "integratedTerminal"})
+	d.reverseRequest(t)
+	if d.request(t, "disconnect", nil)["success"] != true {
+		t.Fatal("disconnect failed")
+	}
+	start := time.Now()
+	resp := d.launchResponse(t, seq)
+	if message, _ := resp["message"].(string); resp["success"] != false || !strings.Contains(message, "disconnected") {
+		t.Fatalf("launch = %v", resp)
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("the launch was answered after %s", took)
+	}
+}
+
+// The client configures the session while the launch into a terminal is
+// still waiting for it: breakpoints set then are bound once the program has
+// connected, and the configurationDone sent then lets it run.
+func TestRunInTerminalConfigurationWhileStarting(t *testing.T) {
+	d, dir := startFiles(t, map[string]string{"cappu.json": `{}`, "src/main/java/app/M.java": echoSource}, terminalClient)
+	seq := d.send("launch", map[string]any{"console": "integratedTerminal", "args": []string{"one"}})
+	req, _ := d.reverseRequest(t)
+	bps := d.setBreakpoints(t, filepath.Join(dir, "src", "main", "java", "app", "M.java"), 6)
+	if len(bps) != 1 || bps[0]["verified"] != false {
+		t.Fatalf("breakpoints: %v", bps)
+	}
+	if d.request(t, "configurationDone", nil)["success"] != true {
+		t.Fatal("configurationDone failed")
+	}
+	d.buf = append(d.buf, req)
+	term := d.runInTerminal(t)
+	if launch := d.launchResponse(t, seq); launch["success"] != true {
+		t.Fatalf("launch failed: %v", launch["message"])
+	}
+	if _, err := io.WriteString(term.stdin, "hello\n"); err != nil {
+		t.Fatal(err)
+	}
+	threadID, top := d.stoppedTop(t)
+	if top["reason"] != "breakpoint" || int(top["line"].(float64)) != 6 {
+		t.Fatalf("stopped at %v", top)
+	}
+	d.request(t, "continue", map[string]any{"threadId": threadID})
+	d.event(t, "terminated")
+	if out := term.wait(t); !strings.Contains(out, "read=hello") {
+		t.Fatalf("terminal output = %q", out)
+	}
+	d.request(t, "disconnect", nil)
 }

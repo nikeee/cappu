@@ -573,11 +573,21 @@ stay byte-comparable, like the LSP pair.
   The exclusion is per location, not per call: code a filtered class calls is
   stopped in unless it is filtered too (drop `jdk.*` and a `stepIn` on
   `Integer.parseInt` ends in `jdk.internal.util.Preconditions`). JDWP has no
-  filter for synthetic methods, so a step that ends in one (a bridge method),
-  or at a location without a line (a step leaving a lambda's body returns into
-  the hidden `Outer$$Lambda` class the JVM spun), is requested again with the
-  same depth and the VM resumed, without a `stopped` event. `lambda$...`
-  methods are synthetic too and are the user's code: they are exempt.
+  filter for synthetic methods, so a step that ends in one (a bridge method)
+  is requested again with the same depth and the VM resumed, without a
+  `stopped` event. `lambda$...` methods are synthetic too and are the user's
+  code: they are exempt. A step that ends at a location without a line (a step
+  leaving a lambda's body returns into the hidden `Outer$$Lambda` class the JVM
+  spun, or into a `-g:none` dependency that called the lambda) is requested
+  again as a step **out**: without line numbers JDWP ends a line step after
+  every bytecode instruction, so "the same depth again" costs a round trip per
+  instruction of whatever loop that frame runs. A step ends after a return at
+  the instruction following the call, which is the next line when the call
+  was the line's last instruction, so the step out needs no step after it.
+- **`-g` loses to `-g:none`, `-g:source,lines,vars` does not.** javac treats
+  `-g` and `-g:<kinds>` as two options, and `-g:none` or `-g:lines` among
+  `javacOptions` beats a plain `-g` in either order. The debug build passes
+  the spelled-out form, which wins in either order.
 - **`ThreadReference.Frames` rejects a range past the stack** (INVALID_INDEX, INVALID_LENGTH),
   so `stackTrace` paging asks `FrameCount` first and clamps `startFrame` /
   `levels` to it; the count is also `totalFrames`.

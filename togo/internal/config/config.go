@@ -594,6 +594,15 @@ func (c *Config) validate() error {
 	default:
 		return fmt.Errorf(`testOptions.outputFormat: must be one of "text", "junit"`)
 	}
+	for i, pattern := range c.DapOptions.StepFilters {
+		// JDWP takes a "*" anywhere else for a part of the class name, so such a
+		// pattern would filter nothing; a bare "*" would filter every class, and
+		// a step would never stop.
+		name := strings.TrimSuffix(strings.TrimPrefix(pattern, "*"), "*")
+		if name == "" || strings.Contains(name, "*") || len(pattern)-len(name) > 1 {
+			return fmt.Errorf(`dapOptions.stepFilters[%d]: %q must be a class name, or one with a leading or a trailing "*"`, i, pattern)
+		}
+	}
 	for _, jvm := range []struct {
 		section string
 		args    []string

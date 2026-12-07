@@ -185,15 +185,14 @@ test("F5 without a launch.json fills the empty config from the active Java file"
   assert.deepEqual(resolveConfiguration({}, root, undefined), defaultConfiguration());
 });
 
-test("a launch.json config is kept, minus stopOnEntry when run without debugging", t => {
+test("a launch.json config is kept, also when run without debugging", t => {
   const { root, pkgDir } = tempProject(t);
   const java = { path: path.join(pkgDir, "App.java"), text: appText };
   const config = { type: "cappu", request: "launch", name: "x", stopOnEntry: true };
   assert.deepEqual(resolveConfiguration({ ...config }, root, java), config);
+  // cappu dap ignores stopOnEntry in a run without debugging itself.
   assert.deepEqual(resolveConfiguration({ ...config, noDebug: true }, root, java), {
-    type: "cappu",
-    request: "launch",
-    name: "x",
+    ...config,
     noDebug: true,
   });
 });

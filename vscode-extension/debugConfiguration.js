@@ -8,9 +8,6 @@ export function resolveConfiguration(config, folder, java) {
   if (!config.type && !config.request && !config.name) {
     Object.assign(config, defaultConfiguration(java?.path, java?.text, folder));
   }
-  // cappu dap does not read noDebug, so Run Without Debugging would still stop
-  // on entry (VS Code itself only holds back the breakpoints).
-  if (config.noDebug) delete config.stopOnEntry;
   return config;
 }
 
@@ -27,7 +24,8 @@ export function resolveCwd(config, folder) {
 // the file's project. A file with a main method in the default sourcePaths of
 // that project (or of the workspace folder, without a cappu.json) is the main
 // class: package + file name, like cappu dap derives a class from a source
-// path. Otherwise cappu dap falls back to compilerOptions.mainClass.
+// path. Otherwise cappu dap falls back to compilerOptions.mainClass, then to
+// the one class of the project that declares a main.
 export function defaultConfiguration(file, text, folder) {
   const config = { type: "cappu", request: "launch", name: "Debug (cappu)" };
   if (!file) return config;

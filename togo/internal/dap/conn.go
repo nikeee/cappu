@@ -106,6 +106,9 @@ type reverseResponse struct {
 	Success    bool            `json:"success"`
 	Message    string          `json:"message"`
 	Body       json.RawMessage `json:"body"`
+	// canceled is set instead of the rest when the request was given up on
+	// (CancelRequests).
+	canceled error
 }
 
 var errClosed = errors.New("the DAP connection is closed")
@@ -136,6 +139,9 @@ func (c *Conn) SendRequest(command string, args any) (json.RawMessage, error) {
 	if !ok {
 		return nil, errClosed
 	}
+	if resp.canceled != nil {
+		return nil, resp.canceled
+	}
 	if !resp.Success {
 		if resp.Message == "" {
 			return nil, fmt.Errorf("the client refused '%s'", command)
@@ -157,6 +163,18 @@ func (c *Conn) resolve(body []byte) {
 	c.seqMu.Unlock()
 	if ok {
 		ch <- resp
+	}
+}
+
+// CancelRequests fails the reverse requests the client has not answered yet
+// with err, for a session that ends while one is waiting. An answer that
+// still arrives is dropped.
+func (c *Conn) CancelRequests(err error) {
+	c.seqMu.Lock()
+	defer c.seqMu.Unlock()
+	for seq, ch := range c.pending {
+		ch <- reverseResponse{canceled: err}
+		delete(c.pending, seq)
 	}
 }
 
@@ -199,12 +217,13 @@ func (c *Conn) Run() error {
 
 // RespondLater takes over answering the request being handled: what its
 // handler returns is dropped, and the returned function sends the response,
-// from any goroutine, once. For a handler that has to wait for the client
-// (SendRequest). Only a handler may call it.
+// from any goroutine, once: a further call does nothing. For a handler that
+// has to wait for the client (SendRequest). Only a handler may call it.
 func (c *Conn) RespondLater() func(body any, err error) {
 	req := c.current
 	c.later = true
-	return func(body any, err error) { c.answer(req, body, err) }
+	var once sync.Once
+	return func(body any, err error) { once.Do(func() { c.answer(req, body, err) }) }
 }
 
 // AfterResponse runs f once the response to the request being handled is

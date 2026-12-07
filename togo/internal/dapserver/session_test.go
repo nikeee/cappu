@@ -1,0 +1,131 @@
+package dapserver
+
+import (
+	"encoding/binary"
+	"io"
+	"net"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/nikeee/cappu/internal/config"
+	"github.com/nikeee/cappu/internal/dap"
+	"github.com/nikeee/cappu/internal/jdwp"
+)
+
+// fakeVM is a JDWP peer that answers every command with an empty reply (ID
+// sizes: all 8) and records the commands it got as {command set, command}.
+type fakeVM struct {
+	mu       sync.Mutex
+	commands [][2]byte
+}
+
+func (vm *fakeVM) count(set, cmd byte) int {
+	vm.mu.Lock()
+	defer vm.mu.Unlock()
+	n := 0
+	for _, c := range vm.commands {
+		if c == [2]byte{set, cmd} {
+			n++
+		}
+	}
+	return n
+}
+
+// waitFor waits until the VM got n commands of a kind.
+func (vm *fakeVM) waitFor(t *testing.T, set, cmd byte, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for vm.count(set, cmd) != n {
+		if time.Now().After(deadline) {
+			t.Fatalf("command %d.%d seen %d times, want %d", set, cmd, vm.count(set, cmd), n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func (vm *fakeVM) serve(conn net.Conn) {
+	handshake := make([]byte, len(jdwp.Handshake))
+	if _, err := io.ReadFull(conn, handshake); err != nil {
+		return
+	}
+	_, _ = conn.Write(handshake)
+	header := make([]byte, jdwp.HeaderLen)
+	for {
+		if _, err := io.ReadFull(conn, header); err != nil {
+			return
+		}
+		body := make([]byte, binary.BigEndian.Uint32(header)-jdwp.HeaderLen)
+		if _, err := io.ReadFull(conn, body); err != nil {
+			return
+		}
+		set, cmd := header[9], header[10]
+		var data []byte
+		if set == jdwp.CSVirtualMachine && cmd == jdwp.VMIDSizes {
+			data = make([]byte, 20)
+			for i := range 5 {
+				binary.BigEndian.PutUint32(data[i*4:], 8)
+			}
+		} else {
+			vm.mu.Lock()
+			vm.commands = append(vm.commands, [2]byte{set, cmd})
+			vm.mu.Unlock()
+		}
+		reply := make([]byte, jdwp.HeaderLen+len(data))
+		binary.BigEndian.PutUint32(reply, uint32(len(reply)))
+		copy(reply[4:8], header[4:8])
+		reply[8] = jdwp.FlagReply
+		copy(reply[jdwp.HeaderLen:], data)
+		_, _ = conn.Write(reply)
+	}
+}
+
+// attachedSession is a session attached to a fake VM, as after a launch.
+func attachedSession(t *testing.T) (*Session, *fakeVM) {
+	t.Helper()
+	ours, theirs := net.Pipe()
+	t.Cleanup(func() { _ = ours.Close(); _ = theirs.Close() })
+	vm := &fakeVM{}
+	go vm.serve(theirs)
+	client, err := jdwp.Attach(ours)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewSession(dap.NewConn(&io.PipeReader{}, io.Discard), &config.Config{})
+	s.client = client
+	return s, vm
+}
+
+// The VM suspends itself with its start event, some time after the handshake,
+// and a resume before that is lost: a configurationDone that comes first is
+// held back until the event, one that comes after resumes at once.
+func TestResumeWaitsForTheVMStartEvent(t *testing.T) {
+	const resume = 9 // VirtualMachine.Resume
+
+	s, vm := attachedSession(t)
+	if _, err := s.onConfigurationDone(nil); err != nil {
+		t.Fatal(err)
+	}
+	// A command after it, so a resume sent too early would have arrived by now.
+	s.mu.Lock()
+	_ = jdwp.VMSuspendCmd(s.client)
+	if n := vm.count(jdwp.CSVirtualMachine, resume); n != 0 {
+		t.Fatalf("resumed %d times before the VM started", n)
+	}
+	s.handleJdwpEvent(jdwp.Composite{Events: []jdwp.Event{{Kind: jdwp.EKVMStart}}})
+	s.mu.Unlock()
+	vm.waitFor(t, jdwp.CSVirtualMachine, resume, 1)
+
+	s, vm = attachedSession(t)
+	s.mu.Lock()
+	s.handleJdwpEvent(jdwp.Composite{Events: []jdwp.Event{{Kind: jdwp.EKVMStart}}})
+	_ = jdwp.VMSuspendCmd(s.client)
+	if n := vm.count(jdwp.CSVirtualMachine, resume); n != 0 {
+		t.Fatalf("resumed %d times before configurationDone", n)
+	}
+	s.mu.Unlock()
+	if _, err := s.onConfigurationDone(nil); err != nil {
+		t.Fatal(err)
+	}
+	vm.waitFor(t, jdwp.CSVirtualMachine, resume, 1)
+}

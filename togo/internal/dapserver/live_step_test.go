@@ -5,9 +5,14 @@ package dapserver
 
 import (
 	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/nikeee/cappu/internal/compiler"
 )
 
 const stepSource = `package app;
@@ -166,6 +171,8 @@ func TestStackTracePaging(t *testing.T) {
 		{map[string]any{"startFrame": 41}, 1},
 		{map[string]any{"startFrame": 42, "levels": 5}, 0},
 		{map[string]any{"startFrame": 100}, 0},
+		{map[string]any{"levels": 1 << 31}, depth},
+		{map[string]any{"startFrame": 40, "levels": 1<<32 + 1}, 2},
 	} {
 		frames, total := d.frames(t, threadID, tc.page)
 		if len(frames) != tc.count || total != depth {
@@ -220,4 +227,86 @@ func TestStackFrameColumn(t *testing.T) {
 		d.runToEnd(t, threadID)
 		d.request(t, "disconnect", nil)
 	}
+}
+
+const lineLessLoop = `package lib;
+public class Loop {
+  public static void times(int n, Runnable r) {
+    for (int i = 0; i < n; i++) {
+      r.run();
+    }
+  }
+}
+`
+
+const lineLessCaller = `package app;
+public class M {
+  public static void main(String[] a) {
+    int[] count = {0};
+    lib.Loop.times(200000, () -> {
+      count[0]++;
+    });
+    System.out.println(count[0]);
+  }
+}
+`
+
+// A step that returns into code without line numbers (a callback called by a
+// dependency compiled with -g:none) leaves that code in one go and goes on in
+// the caller. JDWP ends a line step there after every bytecode instruction, so
+// stepping on through it would take a round trip per instruction of the loop.
+func TestStepLeavesCodeWithoutLineNumbers(t *testing.T) {
+	if _, err := exec.LookPath("javac"); err != nil {
+		t.Skip("javac not on PATH")
+	}
+	work := t.TempDir()
+	src := filepath.Join(work, "Loop.java")
+	if err := os.WriteFile(src, []byte(lineLessLoop), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("javac", "-g:none", "-d", work, src).CombinedOutput(); err != nil {
+		t.Fatalf("compile the dependency: %v\n%s", err, out)
+	}
+	class, err := os.ReadFile(filepath.Join(work, "lib", "Loop.class"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	jar := compiler.WriteZip([]compiler.ZipEntryInput{{Name: "lib/Loop.class", Bytes: class}})
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"cappu.json":               `{ "compilerOptions": { "classPath": ["deps/loop.jar"] } }`,
+		"deps/loop.jar":            string(jar),
+		"src/main/java/app/M.java": lineLessCaller,
+	})
+	d := startSession(t, dir, nil)
+	source := filepath.Join(dir, "src", "main", "java", "app", "M.java")
+	d.setBreakpoints(t, source, 6)
+	if launch := d.request(t, "launch", map[string]any{}); launch["success"] != true {
+		t.Fatalf("launch failed: %v", launch["message"])
+	}
+	d.request(t, "configurationDone", nil)
+	threadID, top := d.stoppedTop(t)
+	if top["name"] != "app.M.lambda$main$0" || int(top["line"].(float64)) != 6 {
+		t.Fatalf("stopped at %v", top)
+	}
+	d.setBreakpoints(t, source) // the other iterations must not stop
+
+	start := time.Now()
+	for i, want := range []string{"app.M.lambda$main$0:7", "app.M.main:8"} {
+		if resp := d.request(t, "next", map[string]any{"threadId": threadID}); resp["success"] != true {
+			t.Fatalf("next failed: %v", resp)
+		}
+		_, top := d.stoppedTop(t)
+		if got := fmt.Sprintf("%v:%v", top["name"], top["line"]); got != want {
+			t.Fatalf("step %d stopped at %s, want %s", i+1, got, want)
+		}
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Fatalf("leaving the code without line numbers took %s", took)
+	}
+	d.runToEnd(t, threadID)
+	if !strings.Contains(d.output(), "200000") {
+		t.Fatalf("program output = %q", d.output())
+	}
+	d.request(t, "disconnect", nil)
 }
