@@ -1,6 +1,7 @@
 package services
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,6 +22,10 @@ func complete(text string) []CompletionItem {
 // completeWith completes at the /*|*/ marker of text, with files (name ->
 // text) as further project files.
 func completeWith(files map[string]string, text string) CompletionList {
+	return completeWithConfig(files, text, nil)
+}
+
+func completeWithConfig(files map[string]string, text string, cfg *config.Config) CompletionList {
 	const marker = "/*|*/"
 	offset := strings.Index(text, marker)
 	clean := strings.Replace(text, marker, "", 1)
@@ -32,7 +37,7 @@ func completeWith(files map[string]string, text string) CompletionList {
 	program.SetOpenDocument("file:///T.java", clean, 1)
 	checker := compiler.NewChecker(program)
 	sf := program.GetSourceFile("file:///T.java")
-	return GetCompletions(program, checker, sf, offset, nil)
+	return GetCompletions(program, checker, sf, offset, cfg)
 }
 
 // labeled returns the items with the label, in list order.
@@ -408,6 +413,189 @@ func TestCompletionTemplates(t *testing.T) {
 	}
 	if got := labeled(complete("class C { void m() { /*|*/ } }"), "sout"); len(got) == 1 && got[0].Snippet != "System.out.println($0);" {
 		t.Errorf("sout snippet = %q", got[0].Snippet)
+	}
+}
+
+// A type that is not public cannot be imported from another package.
+func TestCompletionImportsOnlyPublicTypes(t *testing.T) {
+	files := map[string]string{
+		"other/Hidden.java": "package other;\nclass Hidden {}\n",
+		"other/Hint.java":   "package other;\npublic class Hint {}\n",
+	}
+	items := completeWith(files, "package app;\n\nclass C { void m() { Hi/*|*/ } }").Items
+	if got := labeled(items, "Hidden"); len(got) != 0 {
+		t.Errorf("Hidden = %+v, want none", got)
+	}
+	if got := labeled(items, "Hint"); len(got) != 1 || len(got[0].AdditionalChanges) != 1 {
+		t.Errorf("Hint = %+v, want it with its import", got)
+	}
+	// The import keeps the file's line separator.
+	crlf := completeWith(files, "package app;\r\n\r\nclass C { void m() { Hi/*|*/ } }").Items
+	end := len("package app;")
+	if got := labeled(crlf, "Hint"); len(got) != 1 ||
+		!slices.Equal(got[0].AdditionalChanges, []TextChange{{Start: end, End: end, NewText: "\r\n\r\nimport other.Hint;"}}) {
+		t.Errorf("Hint = %+v, want the import in CRLF", got)
+	}
+}
+
+// More than 100 matching types to import: the first 100 by name, and the
+// list says it is incomplete, so the client asks again as the prefix grows.
+func TestCompletionCapsTypesToImport(t *testing.T) {
+	files := map[string]string{"q/C.java": "package q;\npublic class C {}\n"}
+	for i := range 150 {
+		files[fmt.Sprintf("p/C%d.java", i)] = fmt.Sprintf("package p;\npublic class C%d {}\n", i)
+	}
+	imports := func(items []CompletionItem) []string {
+		var out []string
+		for _, it := range items {
+			if len(it.AdditionalChanges) > 0 {
+				out = append(out, it.Detail)
+			}
+		}
+		return out
+	}
+	capped := completeWith(files, "package app;\n\nclass X { void m() { C/*|*/ } }")
+	got := imports(capped.Items)
+	if len(got) != 100 || !capped.Incomplete {
+		t.Fatalf("%d types to import (incomplete=%v), want 100 and incomplete", len(got), capped.Incomplete)
+	}
+	if !slices.Contains(got, "q.C") {
+		t.Errorf("the exact match q.C should be among the first 100: %v", got)
+	}
+	narrow := completeWith(files, "package app;\n\nclass X { void m() { C14/*|*/ } }")
+	if got := imports(narrow.Items); len(got) != 11 || narrow.Incomplete {
+		t.Errorf("C14: %v (incomplete=%v), want C14 and C140..C149, complete", got, narrow.Incomplete)
+	}
+}
+
+// A subtype's method hides the method it overrides, not its supertypes'
+// overloads; a method of an enclosing class is hidden by an inner class's
+// method of the name (JLS 15.12.1).
+func TestCompletionInheritedOverloads(t *testing.T) {
+	const types = "class A { void f(String s) {} void g(int a) {} void h(int... a) {} } " +
+		"class B extends A { void f(int x) {} @Override void g(int b) {} void h(int[] b) {} } "
+	details := func(items []CompletionItem, label string) []string {
+		var out []string
+		for _, it := range labeled(items, label) {
+			out = append(out, it.Detail)
+		}
+		return out
+	}
+	for _, src := range []string{
+		types + "class U { void m(B b) { b./*|*/ } }",
+		types + "class C extends B { void m() { /*|*/ } }",
+	} {
+		items := complete(src)
+		for label, want := range map[string][]string{
+			"f": {"void f(int x)", "void f(String s)"},
+			"g": {"void g(int b)"},
+			"h": {"void h(int[] b)"},
+		} {
+			if got := details(items, label); !slices.Equal(got, want) {
+				t.Errorf("%s: %s = %v, want %v", src, label, got, want)
+			}
+		}
+	}
+	inner := complete("class Outer { void f(String s) {} class Inner { void f(int x) {} void m() { /*|*/ } } }")
+	if got := details(inner, "f"); !slices.Equal(got, []string{"void f(int x)"}) {
+		t.Errorf("f = %v, want the inner class's alone", got)
+	}
+	// A supertype's type variable stands for the subtype's type argument;
+	// overloads of one class all stay.
+	generic := complete("class Box<T> { void put(T t) {} <U extends Number> void f(U u) {} void f(Object o) {} } " +
+		"class S extends Box<String> { void put(String s) {} } class U { void m(S s, String t) { s./*|*/ } }")
+	if got := details(generic, "put"); !slices.Equal(got, []string{"void put(String s)"}) {
+		t.Errorf("put = %v, want S's alone", got)
+	}
+	if got := details(generic, "f"); len(got) != 2 {
+		t.Errorf("f = %v, want both overloads of Box", got)
+	}
+	if got := details(complete("class U { void m(String s) { s./*|*/ } }"), "compareTo"); !slices.Equal(got, []string{"int compareTo(String o)"}) {
+		t.Errorf("String.compareTo = %v, want one", got)
+	}
+}
+
+// Neither templates nor types to import inside a comment or a literal.
+func TestCompletionNothingInCommentsAndLiterals(t *testing.T) {
+	files := map[string]string{"util/Helper.java": "package util;\npublic class Helper {}\n"}
+	for _, src := range []string{
+		"package app;\nclass C { void m() { String s = \"Hel/*|*/\"; } }",
+		"package app;\nclass C { void m() { String s = \"Hel/*|*/\n } }",
+		"package app;\nclass C { void m() { char c = 's/*|*/'; } }",
+		"package app;\nclass C { void m() { String s = \"\"\"\n so/*|*/\n\"\"\"; } }",
+		"package app;\nclass C { void m() { int x; // Hel/*|*/\n } }",
+		"package app;\nclass C { void m() { int x; // a; so/*|*/\n } }",
+		"package app;\nclass C { void m() { int x; /* a; so/*|*/ */ } }",
+		"package app;\n/** see Hel/*|*/ */\nclass C { }",
+		"package app;\nclass C { void m() { int x; // a; so/*|*/",
+	} {
+		for _, it := range completeWith(files, src).Items {
+			if it.Kind == CompletionItemKindSnippet || len(it.AdditionalChanges) > 0 {
+				t.Errorf("%q: unexpected %s %+v", src, it.Label, it)
+			}
+		}
+	}
+	// Next to a comment or a closed literal it is code again.
+	for _, src := range []string{
+		"package app;\nclass C { void m() { /* c */ so/*|*/ } }",
+		"package app;\nclass C { void m() { String s = \"a\"; so/*|*/ } }",
+		"package app;\nclass C { void m() { // c\n so/*|*/ } }",
+	} {
+		if got := labeled(completeWith(files, src).Items, "sout"); len(got) != 1 {
+			t.Errorf("%q: sout = %+v, want the template", src, got)
+		}
+	}
+	if got := labeled(completeWith(files, "package app;\nclass C { void m() { /* c */ Hel/*|*/ } }").Items, "Helper"); len(got) != 1 {
+		t.Errorf("Helper = %+v, want it after the comment", got)
+	}
+}
+
+// main only where the type has no main(String[]) yet, never in an
+// annotation type.
+func TestCompletionMainTemplateWhereMissing(t *testing.T) {
+	for _, tc := range []struct {
+		src  string
+		want bool
+	}{
+		{"class C { public static void main(String[] args) {} ma/*|*/ }", false},
+		{"class C { static void main(String... a) {} ma/*|*/ }", false},
+		{"class C { void main(int x) {} ma/*|*/ }", true},
+		{"class C { public static void main(String[] a) {} static class N { ma/*|*/ } }", true},
+		{"@interface A { ma/*|*/ }", false},
+		{"@interface A { /*|*/ }", false},
+		{"interface I { ma/*|*/ }", true},
+		{"enum E { A; ma/*|*/ }", true},
+	} {
+		got := false
+		for _, it := range labeled(complete(tc.src), "main") {
+			got = got || it.Kind == CompletionItemKindSnippet
+		}
+		if got != tc.want {
+			t.Errorf("%s: main template offered = %v, want %v", tc.src, got, tc.want)
+		}
+	}
+}
+
+// foreach declares its variable with var, which needs Java 10: below that
+// release it is left out.
+func TestCompletionForeachNeedsVar(t *testing.T) {
+	const src = "class C { void m() { /*|*/ } }"
+	for _, tc := range []struct {
+		json string
+		want bool
+	}{
+		{`{"compilerOptions": {"release": 8}}`, false},
+		{`{"compilerOptions": {"release": 10}}`, true},
+		{`{}`, true},
+	} {
+		cfg, err := config.Parse([]byte(tc.json), filepath.Join(t.TempDir(), "cappu.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		items := completeWithConfig(nil, src, cfg).Items
+		if got := len(labeled(items, "foreach")) == 1; got != tc.want || len(labeled(items, "fori")) != 1 {
+			t.Errorf("%s: foreach offered = %v, want %v (fori always)", tc.json, got, tc.want)
+		}
 	}
 }
 

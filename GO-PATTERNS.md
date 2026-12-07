@@ -415,7 +415,9 @@ Seeded from tsgo; not yet exercised here.
   typed prefix (the simple name starts with it, case ignored). A list asked
   for at a blank leaves them out and says `Incomplete` (`isIncomplete`), so
   the client asks again once a letter is typed; a list for a prefix is
-  complete, since typing on only narrows it. The services layer always
+  complete, since typing on only narrows it, unless more than 100 types
+  match: it then holds the first 100 by simple name (an exact match first)
+  and says `Incomplete` too. The services layer always
   renders snippets (a call with a placeholder per parameter, the templates);
   the server drops them, and the templates with them, for a client without
   `snippetSupport`.

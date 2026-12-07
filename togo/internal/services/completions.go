@@ -8,6 +8,7 @@ package services
 // Port of src/services/completions.ts.
 
 import (
+	"cmp"
 	"fmt"
 	"io/fs"
 	"path/filepath"
@@ -89,14 +90,16 @@ func completionKind(flags compiler.SymbolFlags) CompletionItemKind {
 }
 
 // orderedSymbols accumulates name->symbol with first-wins semantics and stable
-// insertion order (matching the TS Map).
+// insertion order (matching the TS Map). inherited holds, for a method name,
+// the methods of the name a type's supertypes add (see gatherTypeMembers).
 type orderedSymbols struct {
-	names []string
-	byKey map[string]*compiler.Symbol
+	names     []string
+	byKey     map[string]*compiler.Symbol
+	inherited map[string][]*compiler.Node
 }
 
 func newOrderedSymbols() *orderedSymbols {
-	return &orderedSymbols{byKey: map[string]*compiler.Symbol{}}
+	return &orderedSymbols{byKey: map[string]*compiler.Symbol{}, inherited: map[string][]*compiler.Node{}}
 }
 
 func (o *orderedSymbols) set(name string, symbol *compiler.Symbol) {
@@ -110,7 +113,7 @@ func (o *orderedSymbols) set(name string, symbol *compiler.Symbol) {
 func (o *orderedSymbols) items(ctx completionContext) []CompletionItem {
 	out := make([]CompletionItem, 0, len(o.names))
 	for _, name := range o.names {
-		out = append(out, ctx.symbolItems(name, o.byKey[name])...)
+		out = append(out, ctx.symbolItems(name, o.byKey[name], o.inherited[name])...)
 	}
 	return out
 }
@@ -149,17 +152,30 @@ func isVoid(t *compiler.Type) bool { return t.Kind == compiler.TypeKindPrimitive
 const valueFlags = compiler.SymbolFlagsField | compiler.SymbolFlagsEnumConstant |
 	compiler.SymbolFlagsParameter | compiler.SymbolFlagsLocalVariable
 
-// symbolItems renders a symbol: a method as one item per overload, anything
-// else as one item.
-func (ctx completionContext) symbolItems(name string, symbol *compiler.Symbol) []CompletionItem {
+// symbolItems renders a symbol: a method as one item per overload (its own,
+// then the inherited ones it does not override), anything else as one item.
+func (ctx completionContext) symbolItems(name string, symbol *compiler.Symbol, inherited []*compiler.Node) []CompletionItem {
 	_, deprecated := compiler.SymbolDeprecation(symbol)
 	kind := completionKind(symbol.Flags)
 	var out []CompletionItem
 	if kind == CompletionItemKindMethod {
-		for _, d := range symbol.Declarations {
+		type method struct {
+			owner  *compiler.Node // the declaring type
+			params []string
+		}
+		var kept []method
+	declarations:
+		for _, d := range slices.Concat(symbol.Declarations, inherited) {
 			if d.Kind != compiler.MethodDeclaration {
 				continue
 			}
+			params := parameterTypes(ctx.checker, d)
+			for _, k := range kept {
+				if k.owner != d.Parent && overrides(k.params, params) {
+					continue declarations
+				}
+			}
+			kept = append(kept, method{d.Parent, params})
 			md := d.AsMethodDeclaration()
 			signature, _ := ctx.checker.SignatureOfDeclaration(d)
 			var returns *compiler.Type
@@ -236,6 +252,54 @@ func callSnippet(name string, method *compiler.MethodDeclarationData) string {
 	return snippetEscaper.Replace(name) + "(" + strings.Join(params, ", ") + ")"
 }
 
+// parameterTypes are a method's parameter types without type arguments, a
+// type variable as "?" (java.lang.String[], ?[], int).
+func parameterTypes(checker *compiler.Checker, method *compiler.Node) []string {
+	var out []string
+	for _, p := range nodesOf(method.AsMethodDeclaration().Parameters) {
+		pd := p.AsParameter()
+		name := ""
+		if pd.Type != nil {
+			name = rawTypeName(checker.ResolveType(pd.Type, method))
+		}
+		dims := pd.ArrayRankAfterName
+		if pd.IsVarArgs {
+			dims++
+		}
+		out = append(out, name+strings.Repeat("[]", dims))
+	}
+	return out
+}
+
+func rawTypeName(t *compiler.Type) string {
+	switch t.Kind {
+	case compiler.TypeKindClass:
+		return qualifiedName(t.Symbol)
+	case compiler.TypeKindArray:
+		return rawTypeName(t.ElementType) + "[]"
+	case compiler.TypeKindTypeVariable:
+		return "?"
+	}
+	return compiler.TypeToString(t)
+}
+
+// overrides reports whether a method of a subtype with the parameter types
+// sub overrides a supertype's with super: the types are the same, but for a
+// type variable of super, which may stand for any type (completion does not
+// substitute a supertype's type arguments: String's compareTo(String)
+// overrides Comparable's compareTo(T)).
+func overrides(sub, super []string) bool {
+	if len(sub) != len(super) {
+		return false
+	}
+	for i := range sub {
+		if sub[i] != super[i] && (!strings.HasPrefix(super[i], "?") || !strings.HasSuffix(sub[i], super[i][1:])) {
+			return false
+		}
+	}
+	return true
+}
+
 // templates are snippets for common code, offered by where they can stand.
 var (
 	statementTemplates = []CompletionItem{
@@ -244,9 +308,7 @@ var (
 		{Label: "foreach", Detail: "for loop over the elements", Snippet: "for (${1:var} ${2:item} : ${3:items}) {\n\t$0\n}"},
 		{Label: "try", Detail: "try/catch", Snippet: "try {\n\t$0\n} catch (${1:Exception} ${2:e}) {\n}"},
 	}
-	memberTemplates = []CompletionItem{
-		{Label: "main", Detail: "main method", Snippet: "public static void main(String[] args) {\n\t$0\n}"},
-	}
+	mainTemplate = CompletionItem{Label: "main", Detail: "main method", Snippet: "public static void main(String[] args) {\n\t$0\n}"}
 )
 
 func templateItems(templates []CompletionItem) []CompletionItem {
@@ -281,20 +343,80 @@ func atStatementStart(node *compiler.Node, text string, wordStart int) bool {
 	return node.Kind == compiler.Block && strings.IndexByte("{};", prevNonSpace(text, wordStart)) >= 0
 }
 
-// atMemberStart is atStatementStart for a member of a type: the word is the
-// type of a field declaration of nothing else (its one declarator has no
-// name), or with nothing typed, the type's body after a `{`, `}` or `;`.
-func atMemberStart(node *compiler.Node, text string, wordStart int) bool {
+// memberStart is atStatementStart for a member: the type a member can start
+// in where the word being typed is, else nil. The word is the type of a
+// field declaration of nothing else (its one declarator has no name), or
+// with nothing typed, the cursor is in the type's body after a `{`, `}` or
+// `;`.
+func memberStart(node *compiler.Node, text string, wordStart int) *compiler.Node {
 	if node.Kind == compiler.Identifier {
 		ref := node.Parent
 		if ref == nil || ref.Kind != compiler.TypeReference || ref.Parent == nil || ref.Parent.Kind != compiler.FieldDeclaration {
-			return false
+			return nil
 		}
 		field := ref.Parent.AsFieldDeclaration()
 		nameless := field.Declarators.Len() == 0 || field.Declarators.Len() == 1 && field.Declarators.Nodes[0].Pos == field.Declarators.Nodes[0].End
-		return field.Type == ref && field.Modifiers.Len() == 0 && nameless && completionsIsTypeDeclaration(ref.Parent.Parent.Kind)
+		if owner := ref.Parent.Parent; field.Type == ref && field.Modifiers.Len() == 0 && nameless && completionsIsTypeDeclaration(owner.Kind) {
+			return owner
+		}
+		return nil
 	}
-	return completionsIsTypeDeclaration(node.Kind) && strings.IndexByte("{};", prevNonSpace(text, wordStart)) >= 0
+	if completionsIsTypeDeclaration(node.Kind) && strings.IndexByte("{};", prevNonSpace(text, wordStart)) >= 0 {
+		return node
+	}
+	return nil
+}
+
+// declaresMain reports whether a type declares a main(String[]) already.
+func declaresMain(checker *compiler.Checker, decl *compiler.Node) bool {
+	for _, m := range declMembers(decl) {
+		if m.Kind == compiler.MethodDeclaration && m.AsMethodDeclaration().Name.AsIdentifier().Text == "main" &&
+			slices.Equal(parameterTypes(checker, m), []string{"java.lang.String[]"}) {
+			return true
+		}
+	}
+	return false
+}
+
+// inCommentOrLiteral reports whether offset lies in a comment or in a
+// string, character or text block literal: in text, not in code.
+func inCommentOrLiteral(text string, offset int) bool {
+	scanner := compiler.NewScanner(text, nil)
+	for {
+		kind := scanner.Scan()
+		start := scanner.TokenStart()
+		// the comments before the token
+		for p := scanner.TokenFullStart(); p < start && p < offset; p++ {
+			rest := text[p:start]
+			end, closer := start, 0 // the comment's text ends at end, its closer is closer long
+			switch {
+			case strings.HasPrefix(rest, "//"):
+				if i := strings.IndexAny(rest, "\r\n"); i >= 0 {
+					end = p + i
+				}
+			case strings.HasPrefix(rest, "/*"):
+				if i := strings.Index(rest[2:], "*/"); i >= 0 {
+					end, closer = p+2+i, 2
+				}
+			default:
+				continue
+			}
+			if offset >= p+2 && offset <= end {
+				return true
+			}
+			p = end + closer - 1
+		}
+		if kind == compiler.EndOfFileToken || start >= offset {
+			return false
+		}
+		switch kind {
+		case compiler.StringLiteral, compiler.CharacterLiteral, compiler.TextBlockLiteral:
+			end := scanner.TokenEnd()
+			if offset > start && (offset < end || offset == end && scanner.TokenFlags()&compiler.Unterminated != 0) {
+				return true
+			}
+		}
+	}
 }
 
 // expectedType is the type the completed expression must have, or nil: a
@@ -350,10 +472,14 @@ func inImportOrPackage(node *compiler.Node) bool {
 	return false
 }
 
-// importableTypes are the types of other packages whose simple name starts
-// with prefix (ignoring case) and is no type in scope yet, each with the
-// import it needs.
-func importableTypes(program *compiler.Program, checker *compiler.Checker, sourceFile *compiler.SourceFileData, prefix string, visible *orderedSymbols) []CompletionItem {
+// maxTypesToImport caps the types to import in one list.
+const maxTypesToImport = 100
+
+// importableTypes are the public types of other packages whose simple name
+// starts with prefix (ignoring case) and is no type in scope yet, each with
+// the import it needs: the first maxTypesToImport by name, capped reports
+// whether there were more.
+func importableTypes(program *compiler.Program, checker *compiler.Checker, sourceFile *compiler.SourceFileData, prefix string, visible *orderedSymbols) (items []CompletionItem, capped bool) {
 	index := program.GetGlobalIndex()
 	here := filePackage(sourceFile)
 	var fqns []string
@@ -367,13 +493,22 @@ func importableTypes(program *compiler.Program, checker *compiler.Checker, sourc
 		if v, ok := visible.byKey[simple]; ok && v.Flags&(typeFlags|compiler.SymbolFlagsTypeParameter) != 0 {
 			continue
 		}
+		if !isPublicType(index.GetType(fqn)) {
+			continue
+		}
 		fqns = append(fqns, name)
 	}
-	slices.Sort(fqns)
+	simpleName := func(fqn string) string { return fqn[strings.LastIndex(fqn, ".")+1:] }
+	slices.SortFunc(fqns, func(a, b string) int {
+		return cmp.Or(strings.Compare(simpleName(a), simpleName(b)), strings.Compare(a, b))
+	})
+	if len(fqns) > maxTypesToImport {
+		fqns, capped = fqns[:maxTypesToImport], true
+	}
 	out := make([]CompletionItem, 0, len(fqns))
 	for _, fqn := range fqns {
 		symbol := index.GetType(compiler.Fqn(fqn))
-		simple := fqn[strings.LastIndex(fqn, ".")+1:]
+		simple := simpleName(fqn)
 		_, deprecated := compiler.SymbolDeprecation(symbol)
 		out = append(out, CompletionItem{
 			Label: simple, Kind: completionKind(symbol.Flags), Deprecated: deprecated, Detail: fqn,
@@ -382,7 +517,7 @@ func importableTypes(program *compiler.Program, checker *compiler.Checker, sourc
 			AdditionalChanges: []TextChange{importInsertion(sourceFile, "import "+fqn+";")},
 		})
 	}
-	return out
+	return out, capped
 }
 
 func isExpressionKind(kind compiler.SyntaxKind) bool {
@@ -399,23 +534,42 @@ func completionsIsTypeDeclaration(kind compiler.SyntaxKind) bool {
 	}
 }
 
-func gatherTypeMembers(typeSymbol *compiler.Symbol, program *compiler.Program, into *orderedSymbols, seen map[*compiler.Symbol]bool, includeTypeParameters bool) {
-	if seen[typeSymbol] {
-		return
-	}
-	seen[typeSymbol] = true
-	for _, name := range typeSymbol.Members.OrderedKeys() {
-		symbol := typeSymbol.Members[name]
-		if !includeTypeParameters && symbol.Flags&compiler.SymbolFlagsTypeParameter != 0 {
-			continue
+// gatherTypeMembers adds the members of a type and its supertypes to into,
+// the type's first. A method name of the type gets the supertypes' methods
+// of the name as inherited too; not so the names into has already, which an
+// enclosing scope cannot overload (JLS 15.12.1).
+func gatherTypeMembers(typeSymbol *compiler.Symbol, program *compiler.Program, into *orderedSymbols, includeTypeParameters bool) {
+	members := newOrderedSymbols()
+	seen := map[*compiler.Symbol]bool{}
+	var gather func(typeSymbol *compiler.Symbol)
+	gather = func(typeSymbol *compiler.Symbol) {
+		if seen[typeSymbol] {
+			return
 		}
-		if symbol.Flags&compiler.SymbolFlagsConstructor != 0 {
-			continue
+		seen[typeSymbol] = true
+		for _, name := range typeSymbol.Members.OrderedKeys() {
+			symbol := typeSymbol.Members[name]
+			if !includeTypeParameters && symbol.Flags&compiler.SymbolFlagsTypeParameter != 0 {
+				continue
+			}
+			if symbol.Flags&compiler.SymbolFlagsConstructor != 0 {
+				continue
+			}
+			if first, ok := members.byKey[name]; ok && first != symbol && first.Flags&symbol.Flags&compiler.SymbolFlagsMethod != 0 {
+				members.inherited[name] = append(members.inherited[name], symbol.Declarations...)
+			}
+			members.set(name, symbol)
 		}
-		into.set(name, symbol)
+		for _, superSymbol := range compiler.GetDirectSuperTypeSymbols(typeSymbol, program) {
+			gather(superSymbol)
+		}
 	}
-	for _, superSymbol := range compiler.GetDirectSuperTypeSymbols(typeSymbol, program) {
-		gatherTypeMembers(superSymbol, program, into, seen, includeTypeParameters)
+	gather(typeSymbol)
+	for _, name := range members.names {
+		if _, ok := into.byKey[name]; !ok {
+			into.set(name, members.byKey[name])
+			into.inherited[name] = members.inherited[name]
+		}
 	}
 }
 
@@ -430,7 +584,7 @@ func collectScopeSymbols(node *compiler.Node, program *compiler.Program) *ordere
 	current := node
 	for current != nil {
 		if current.Symbol != nil && current.Symbol.Members != nil && completionsIsTypeDeclaration(current.Kind) {
-			gatherTypeMembers(current.Symbol, program, result, map[*compiler.Symbol]bool{}, true)
+			gatherTypeMembers(current.Symbol, program, result, true)
 		} else {
 			addAll(current.Locals, result)
 		}
@@ -568,7 +722,7 @@ func GetCompletions(program *compiler.Program, checker *compiler.Checker, source
 			ctx.expected = expectedType(checker, access, access.Parent, 0)
 		}
 		members := newOrderedSymbols()
-		gatherTypeMembers(typ.Symbol, program, members, map[*compiler.Symbol]bool{}, false)
+		gatherTypeMembers(typ.Symbol, program, members, false)
 		return CompletionList{Items: members.items(ctx)}
 	}
 
@@ -585,17 +739,32 @@ func GetCompletions(program *compiler.Program, checker *compiler.Checker, source
 	}
 	visible := collectScopeSymbols(node, program)
 	list := CompletionList{Items: visible.items(ctx)}
-	if atStatementStart(node, text, wordStart) {
-		list.Items = append(list.Items, templateItems(statementTemplates)...)
+	// in a comment or a literal, no code: neither templates nor imports
+	if inCommentOrLiteral(text, offset) {
+		return list
 	}
-	if atMemberStart(node, text, wordStart) {
-		list.Items = append(list.Items, templateItems(memberTemplates)...)
+	if atStatementStart(node, text, wordStart) {
+		var release *int
+		if cfg != nil {
+			release = cfg.CompilerOptions.Release
+		}
+		for _, t := range templateItems(statementTemplates) {
+			// foreach declares its variable with var
+			if t.Label != "foreach" || NewLanguageFeatures(release).SupportsVar {
+				list.Items = append(list.Items, t)
+			}
+		}
+	}
+	if owner := memberStart(node, text, wordStart); owner != nil && owner.Kind != compiler.AnnotationTypeDeclaration && !declaresMain(checker, owner) {
+		list.Items = append(list.Items, templateItems([]CompletionItem{mainTemplate})...)
 	}
 	if !inImportOrPackage(node) {
 		if wordStart == offset {
 			list.Incomplete = true
 		} else {
-			list.Items = append(list.Items, importableTypes(program, checker, data, text[wordStart:offset], visible)...)
+			types, capped := importableTypes(program, checker, data, text[wordStart:offset], visible)
+			list.Items = append(list.Items, types...)
+			list.Incomplete = capped
 		}
 	}
 	return list

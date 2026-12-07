@@ -95,16 +95,62 @@ func singleTypeImportFqns(sourceFile *compiler.SourceFileData) map[string]bool {
 	return out
 }
 
+// importInsertion adds an import statement after the last import, else after
+// the package declaration, else after the comments the file starts with (a
+// license header), in the file's line separator.
 func importInsertion(sourceFile *compiler.SourceFileData, statement string) TextChange {
+	sep := format.GuessLineSeparator(sourceFile.Text)
 	if sourceFile.Imports.Len() > 0 {
 		last := sourceFile.Imports.Nodes[sourceFile.Imports.Len()-1]
-		return TextChange{Start: last.End, End: last.End, NewText: "\n" + statement}
+		return TextChange{Start: last.End, End: last.End, NewText: sep + statement}
 	}
 	if sourceFile.PackageDeclaration != nil {
 		end := sourceFile.PackageDeclaration.End
-		return TextChange{Start: end, End: end, NewText: "\n\n" + statement}
+		return TextChange{Start: end, End: end, NewText: sep + sep + statement}
 	}
-	return TextChange{Start: 0, End: 0, NewText: statement + "\n\n"}
+	if end := headerEnd(sourceFile.Text); end > 0 {
+		return TextChange{Start: end, End: end, NewText: sep + sep + statement}
+	}
+	return TextChange{Start: 0, End: 0, NewText: statement + sep + sep}
+}
+
+// headerEnd is the end of the comments text starts with, 0 without any. A
+// Javadoc comment ends them: it documents the declaration after it.
+func headerEnd(text string) int {
+	end := 0
+	for p := 0; p < len(text); {
+		rest := text[p:]
+		switch {
+		case isSpace(text[p]):
+			p++
+		case strings.HasPrefix(rest, "//"):
+			i := strings.IndexAny(rest, "\r\n")
+			if i < 0 {
+				i = len(rest)
+			}
+			p += i
+			end = p
+		case strings.HasPrefix(rest, "/*") && !strings.HasPrefix(rest, "/**"):
+			i := strings.Index(rest[2:], "*/")
+			if i < 0 {
+				return end
+			}
+			p += 2 + i + 2
+			end = p
+		default:
+			return end
+		}
+	}
+	return end
+}
+
+// isPublicType reports whether a top-level type is public, so other
+// packages can import it. The synthetic JDK stub (the jdk: files) is public
+// API written without the modifier.
+func isPublicType(symbol *compiler.Symbol) bool {
+	d := symbolDeclaration(symbol)
+	return d != nil && (hasKeyword(declModifiers(d), compiler.PublicKeyword) ||
+		strings.HasPrefix(compiler.GetSourceFileOfNode(d).AsSourceFile().FileName, "jdk:"))
 }
 
 func addMissingImport(program *compiler.Program, checker *compiler.Checker, sf *compiler.Node, start int) []CodeActionResult {
@@ -120,9 +166,10 @@ func addMissingImport(program *compiler.Program, checker *compiler.Checker, sf *
 	here := filePackage(data)
 	alreadyImported := singleTypeImportFqns(data)
 	var candidates []string
-	for _, fqn := range program.GetGlobalIndex().FindFqnsBySimpleName(name) {
+	index := program.GetGlobalIndex()
+	for _, fqn := range index.FindFqnsBySimpleName(name) {
 		pkg := packageOf(string(fqn))
-		if pkg != "" && pkg != here && pkg != "java.lang" && !alreadyImported[string(fqn)] {
+		if pkg != "" && pkg != here && pkg != "java.lang" && !alreadyImported[string(fqn)] && isPublicType(index.GetType(fqn)) {
 			candidates = append(candidates, string(fqn))
 		}
 	}

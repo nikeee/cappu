@@ -156,6 +156,47 @@ func TestInsertImportAfterPackage(t *testing.T) {
 	}
 }
 
+// The import goes in the file's line separator; in a file without package
+// and imports, after its leading comments (a license header), but not
+// between the type and its Javadoc.
+func TestInsertImportLineEndingAndHeader(t *testing.T) {
+	for _, tc := range []struct{ text, want string }{
+		{"package app;\r\n\r\nclass C { List<String> xs; }",
+			"package app;\r\n\r\nimport java.util.List;\r\n\r\nclass C { List<String> xs; }"},
+		{"package app;\r\nimport java.util.Map;\r\nclass C { List<String> xs; }",
+			"package app;\r\nimport java.util.Map;\r\nimport java.util.List;\r\nclass C { List<String> xs; }"},
+		{"// license\n// header\nclass C { List<String> xs; }",
+			"// license\n// header\n\nimport java.util.List;\nclass C { List<String> xs; }"},
+		{"/*\n * License.\n */\n\n/** The class. */\nclass C { List<String> xs; }",
+			"/*\n * License.\n */\n\nimport java.util.List;\n\n/** The class. */\nclass C { List<String> xs; }"},
+		{"/** The class. */\nclass C { List<String> xs; }",
+			"import java.util.List;\n\n/** The class. */\nclass C { List<String> xs; }"},
+		{"class C { List<String> xs; }", "import java.util.List;\n\nclass C { List<String> xs; }"},
+	} {
+		ctx := actionsSetup(tc.text, nil)
+		action := findTitle(ctx.actionsAt("List", 1), "Import 'java.util.List'")
+		if action == nil {
+			t.Errorf("%q: no import action", tc.text)
+			continue
+		}
+		expectEdit(t, tc.text, *action, tc.want)
+	}
+}
+
+// A type of another package that is not public cannot be imported.
+func TestNoImportForPackagePrivateType(t *testing.T) {
+	ctx := actionsSetup("package app;\nclass C { Hidden h; Shown s; }", map[string]string{
+		"file:///other/Hidden.java": "package other;\nclass Hidden {}",
+		"file:///other/Shown.java":  "package other;\npublic class Shown {}",
+	})
+	if got := filterKind(ctx.actionsAt("Hidden", 1), "quickfix"); len(got) != 0 {
+		t.Errorf("package-private type should offer no import, got %+v", got)
+	}
+	if findTitle(ctx.actionsAt("Shown", 1), "Import 'other.Shown'") == nil {
+		t.Error("public type should offer its import")
+	}
+}
+
 func TestNoImportForResolvedType(t *testing.T) {
 	ctx := actionsSetup("package app;\nimport java.util.List;\nclass C { List<String> xs; }", nil)
 	if got := filterKind(ctx.actionsAt("List", 2), "quickfix"); len(got) != 0 {
