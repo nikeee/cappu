@@ -294,7 +294,9 @@ test("the Run test lens runs cappu test for its class or method as a task", t =>
     type: "cappu",
     args: ["test", "--class", "example.AppTest"],
   });
-  assert.ok(manifest.contributes.taskDefinitions.some(d => d.type === task.definition.type));
+  // the task is only ever executed, never provided or configured: its type
+  // needs no taskDefinitions entry (VS Code takes such a definition as is)
+  assert.equal(manifest.contributes.taskDefinitions, undefined);
   assert.deepEqual(task.problemMatchers, []);
   // a process, no shell: a class or method name reaches cappu as one argument
   assert.ok(task.execution instanceof vscodeStub.ProcessExecution);
@@ -322,7 +324,16 @@ test("outside a project cappu test runs in the workspace folder", outsideProject
     testTask(vscodeStub, "cappu", file, folder, "AppTest").execution.options.cwd,
     "/workspace",
   );
+  // outside every workspace folder too, in the file's directory then
   const loose = testTask(vscodeStub, "cappu", file, undefined, "AppTest");
   assert.equal(loose.scope, vscodeStub.TaskScope.Workspace);
-  assert.equal(loose.execution.options.cwd, undefined);
+  assert.equal(loose.execution.options.cwd, path.dirname(file));
+});
+
+test("outside every workspace folder cappu test runs in the file's project", t => {
+  const { root } = tempProject(t);
+  const file = path.join(root, "src", "test", "java", "example", "AppTest.java");
+  const task = testTask(vscodeStub, "cappu", file, undefined, "example.AppTest");
+  assert.equal(task.scope, vscodeStub.TaskScope.Workspace);
+  assert.equal(task.execution.options.cwd, root);
 });

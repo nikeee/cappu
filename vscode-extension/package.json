@@ -56,23 +56,6 @@
         "enablement": "false"
       }
     ],
-    "taskDefinitions": [
-      {
-        "type": "cappu",
-        "required": [
-          "args"
-        ],
-        "properties": {
-          "args": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Arguments to cappu, such as test --class com.example.AppTest."
-          }
-        }
-      }
-    ],
     "breakpoints": [
       {
         "language": "java"

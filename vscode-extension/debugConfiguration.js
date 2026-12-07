@@ -58,13 +58,14 @@ export function mainConfiguration(file, mainClass, noDebug) {
 
 // The task of the language server's Run test code lens: cappu test for the
 // class, or for one method of it, in the file's project (else in the
-// workspace folder). A task, not a terminal, so the output stays when cappu
-// exits; a process, not a shell, so no name passes through a shell. vscode is
-// the vscode module, folder the file's workspace folder (if any).
+// workspace folder, else in the file's directory). A task, not a terminal, so
+// the output stays when cappu exits; a process, not a shell, so no name
+// passes through a shell. vscode is the vscode module, folder the file's
+// workspace folder (if any).
 export function testTask(vscode, cappu, file, folder, testClass, method) {
   const selector = method ? `${testClass}#${method}` : testClass;
   const args = method ? ["test", "--method", selector] : ["test", "--class", selector];
-  const cwd = projectDir(path.dirname(file)) ?? folder?.uri.fsPath;
+  const cwd = projectDir(path.dirname(file)) ?? folder?.uri.fsPath ?? path.dirname(file);
   return new vscode.Task(
     { type: "cappu", args },
     folder ?? vscode.TaskScope.Workspace,
