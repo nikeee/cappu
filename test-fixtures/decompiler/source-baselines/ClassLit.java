@@ -1,18 +1,22 @@
+import java.lang.Class;
+import java.lang.Integer;
+import java.lang.String;
+
 public class ClassLit {
 
-  java.lang.Class ref() {
+  Class ref() {
     return ClassLit.class;
   }
 
-  java.lang.Class str() {
-    return java.lang.String.class;
+  Class str() {
+    return String.class;
   }
 
-  java.lang.Class prim() {
-    return java.lang.Integer.TYPE;
+  Class prim() {
+    return Integer.TYPE;
   }
 
-  java.lang.Class arr() {
-    return java.lang.String[].class;
+  Class arr() {
+    return String[].class;
   }
 }

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -84,7 +85,7 @@ func RunRun(args, jvmArgs []string, cfg *config.Config) int {
 	}
 
 	outDir := cfg.ResolvePath(runClassesDir)
-	result := compile.RunCompile(sources, compile.Options{
+	result := compile.RunCompile(context.Background(), sources, compile.Options{
 		OutDir: outDir,
 		Output: "classes",
 		Config: cfg,

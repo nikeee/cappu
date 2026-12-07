@@ -1,3 +1,5 @@
+import java.lang.Object;
+
 class ArrayLoad {
 
   int i(int[] arg0, int arg1) {
@@ -32,7 +34,7 @@ class ArrayLoad {
     return arg0[arg1];
   }
 
-  java.lang.Object o(java.lang.Object[] arg0, int arg1) {
+  Object o(Object[] arg0, int arg1) {
     return arg0[arg1];
   }
 

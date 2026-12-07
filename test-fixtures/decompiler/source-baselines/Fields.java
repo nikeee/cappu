@@ -1,6 +1,8 @@
+import java.lang.String;
+
 class Fields {
   int a;
-  java.lang.String b;
+  String b;
   long c;
   int[] d;
   boolean e;

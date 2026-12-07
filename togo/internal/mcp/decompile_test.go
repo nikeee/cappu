@@ -225,7 +225,7 @@ func TestMcpDecompileOutline(t *testing.T) {
 	whole := decompileResult(t, c, map[string]any{"jar": jar, "className": "p.Account"}).Source
 	got := decompileResult(t, c, map[string]any{"jar": jar, "className": "p.Account", "outline": true}).Source
 	for _, want := range []string{
-		"public class Account {", "private long cents;", "public long deposit(long arg0) {", "public long deposit(java.lang.String arg0) {",
+		"public class Account {", "private long cents;", "public long deposit(long arg0) {", "public long deposit(String arg0) {",
 		"public static class Rule {", "boolean allows(long arg0) {", "/* left out */",
 	} {
 		if !strings.Contains(got, want) {
@@ -273,7 +273,7 @@ func TestMcpDecompileOneMember(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	const long, text = "public long deposit(long arg0) {", "public long deposit(java.lang.String arg0) {"
+	const long, text = "public long deposit(long arg0) {", "public long deposit(String arg0) {"
 	for _, one := range []struct {
 		args       map[string]any
 		with, none []string

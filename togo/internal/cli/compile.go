@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -49,7 +50,7 @@ func RunCompile(files []string, outputFlag *string, artifact string, quiet bool,
 		return 2
 	}
 
-	result := compile.RunCompile(inputs, compile.Options{
+	result := compile.RunCompile(context.Background(), inputs, compile.Options{
 		Output:       effectiveOutput,
 		ArtifactName: strings.TrimSuffix(artifact, ".jar"),
 		Config:       cfg,

@@ -651,52 +651,101 @@ func typeName(internal, self string) string {
 // a class with type parameters of its own, for one, which an anonymous class
 // never has.
 // classTypeParameters renders the type parameters a class declares - the
-// `<T, U>` a signature opens with - as source wrote them, bounds left off.
-// A bound is only a constraint on what may be written at a use; the members
-// here are the erased ones either way, so dropping it costs nothing a
-// reconstruction can tell, where writing one that names another type variable
-// would not compile.
-func classTypeParameters(signature string) (string, bool) {
-	if !strings.HasPrefix(signature, "<") {
+// `<T, U>` a signature opens with - as source wrote them, and the bound of
+// each where writing it cannot stop a file from compiling that compiled
+// without it. The members are the erased ones either way, and what a bound
+// erases to is what they are typed by, so a bound only says what a use may
+// write - and the uses are still written the erased way: a class extends its
+// supertypes raw, a type variable is written as its erasure. A bound those
+// uses stay within is a single one without type arguments, `T extends Number`
+// or `U extends T`. One that has them is not: `T extends Comparable<T>` takes
+// no class that implements a raw Comparable. And of several bounds Java asks
+// that their members agree, which the erased ones written here need not.
+//
+// alone says the class is a nested one written on its own, outside the class
+// whose private types its bounds may name.
+func classTypeParameters(signature, self string, alone bool) (string, bool) {
+	formals, ok := formalParameters(signature)
+	if !ok {
 		return "", false
 	}
-	var names []string
-	depth, at, name := 0, 0, strings.Builder{}
-	for ; at < len(signature); at++ {
-		switch c := signature[at]; {
-		case c == '<':
-			depth++
-			if depth == 1 {
-				name.Reset()
-			}
-		case c == '>' && depth == 1:
-			if names == nil {
-				return "", false
-			}
-			return "<" + strings.Join(names, ", ") + ">", true
-		case c == '>':
-			depth--
-		case depth == 1 && c == ':':
-			// The bounds run to the next parameter, which starts after the
-			// last `;` of this one.
-			if name.Len() > 0 {
-				names = append(names, name.String())
-				name.Reset()
-			}
-			for at+1 < len(signature) && signature[at+1] != ';' {
-				if signature[at+1] == '<' {
-					depth++
-				}
-				if signature[at+1] == '>' {
-					depth--
-				}
-				at++
-			}
-		case depth == 1 && c != ';':
-			name.WriteByte(c)
+	boundedBy := map[string]string{}
+	for _, one := range formals {
+		if len(one.bounds) == 1 && strings.HasPrefix(one.bounds[0], "T") {
+			boundedBy[one.name] = strings.TrimSuffix(one.bounds[0][1:], ";")
+		} else {
+			boundedBy[one.name] = ""
 		}
 	}
-	return "", false
+	written := make([]string, len(formals))
+	for i, one := range formals {
+		written[i] = one.name
+		if alone || len(one.bounds) != 1 || one.bounds[0] == "Ljava/lang/Object;" || !sourceName(one.name) {
+			continue
+		}
+		switch bound := one.bounds[0]; bound[0] {
+		case 'T':
+			// Another variable of the class, and no way round to this one.
+			by := boundedBy[one.name]
+			declared := sourceName(by)
+			for at, steps := by, 0; declared && at != ""; steps++ {
+				at, declared = boundedBy[at]
+				declared = declared && steps < len(formals)
+			}
+			if declared {
+				written[i] += " extends " + by
+			}
+		case 'L':
+			internal := bound[1 : len(bound)-1]
+			writable := !strings.ContainsAny(internal, "<.") && writableTypeName(internal)
+			for _, word := range strings.Split(strings.ReplaceAll(internal, "$", "/"), "/") {
+				writable = writable && sourceName(word)
+			}
+			if writable {
+				written[i] += " extends " + typeName(internal, self)
+			}
+		}
+	}
+	return "<" + strings.Join(written, ", ") + ">", true
+}
+
+// formalParameter is one type parameter a signature declares, with the
+// signatures of its bounds.
+type formalParameter struct {
+	name   string
+	bounds []string
+}
+
+// formalParameters reads the type parameters a signature opens with, and
+// reports false for one that declares none.
+func formalParameters(signature string) ([]formalParameter, bool) {
+	if !strings.HasPrefix(signature, "<") {
+		return nil, false
+	}
+	var formals []formalParameter
+	at := 1
+	for at < len(signature) && signature[at] != '>' {
+		colon := strings.IndexByte(signature[at:], ':')
+		if colon <= 0 {
+			return nil, false
+		}
+		one := formalParameter{name: signature[at : at+colon]}
+		at += colon
+		for at < len(signature) && signature[at] == ':' {
+			at++
+			if at < len(signature) && signature[at] == ':' {
+				continue // no class bound
+			}
+			end, ok := skipFieldType(signature, at)
+			if !ok {
+				return nil, false
+			}
+			one.bounds = append(one.bounds, signature[at:end])
+			at = end
+		}
+		formals = append(formals, one)
+	}
+	return formals, at < len(signature) && len(formals) > 0
 }
 
 // typeErasures maps each type variable the class and method signatures
@@ -705,7 +754,9 @@ func classTypeParameters(signature string) (string, bool) {
 // type variable. The class's are resolved among themselves, the method's
 // against their own first and the class's after, which they shadow. A
 // variable bounded by one neither declares - an enclosing class's, seen from
-// an inner class - is left out: its erasure is not in these signatures.
+// an inner class - is left out: its erasure is not in these signatures. So is
+// one with several bounds: it erases to the first, which is not within the
+// others, and so is no type argument for a parameter bounded by one of them.
 func typeErasures(classSignature, methodSignature string) map[string]string {
 	classBounds, ok := formalBounds(classSignature)
 	if !ok {
@@ -720,8 +771,8 @@ func typeErasures(classSignature, methodSignature string) map[string]string {
 	return erasures
 }
 
-// formalBounds reads the first bound of each type parameter a signature
-// declares, empty for one that declares none.
+// formalBounds reads the bound of each type parameter a signature declares,
+// empty for one that declares several.
 func formalBounds(signature string) (map[string]string, bool) {
 	bounds := map[string]string{}
 	if !strings.HasPrefix(signature, "<") {
@@ -735,7 +786,7 @@ func formalBounds(signature string) (map[string]string, bool) {
 		}
 		name := signature[at : at+colon]
 		at += colon
-		bound := ""
+		bound, count := "", 0
 		for at < len(signature) && signature[at] == ':' {
 			at++
 			if at < len(signature) && signature[at] == ':' {
@@ -745,10 +796,11 @@ func formalBounds(signature string) (map[string]string, bool) {
 			if !ok {
 				return nil, false
 			}
-			if bound == "" {
-				bound = signature[at:end]
-			}
+			bound, count = signature[at:end], count+1
 			at = end
+		}
+		if count > 1 {
+			bound = ""
 		}
 		bounds[name] = bound
 	}
@@ -4350,7 +4402,7 @@ func (d *bodyDecompiler) inlineLambda(body Member, captures, passed []string, yi
 		return "", bail("a lambda without a body")
 	}
 	localTable := readLocalVariables(code, d.classFile.Pool)
-	locals := buildLocals(body, localTable, isStatic, d.self())
+	locals := buildLocals(body, d.classFile, localTable, isStatic, d.self())
 	slots := parameterSlots(body.Descriptor, isStatic)
 	if len(slots) != len(bound) {
 		return "", bail("a lambda that binds differently")
@@ -4802,6 +4854,7 @@ func (d *bodyDecompiler) anonymousBody(
 	// Read back as the `new` source wrote, this class's own captures are
 	// rewritten by the pass below, so one it passes on may name a field of its.
 	anonymous.Inlined = true
+	d.classFile.writes(anonymous)
 	block, err := initializerBlock(anonymous, target.Descriptor, syntheticFields(anonymous), reserved)
 	if err != nil {
 		return "", "", nil, err
@@ -10469,15 +10522,86 @@ func methodModifiers(method Member, classFile *ClassFile) []string {
 	return modifiers
 }
 
+// parameterNames are the names source gave the parameters of a method, as
+// `javac -parameters` records them (the MethodParameters attribute, JVMS
+// 4.7.24): one per parameter of the descriptor, or nil. A class file holds any
+// string for a name, so a method is only believed when every name is one
+// source can write and no two are the same. One that is the first word a
+// class is written by is not taken, and that parameter keeps the name it had:
+// `org.acme.Util.of()` is a call on the parameter in a method that has one
+// called `org`.
+func parameterNames(method Member, classFile *ClassFile) []string {
+	pool := classFile.Pool
+	attribute, ok := FindAttribute(method.Attributes, "MethodParameters")
+	count := len(descriptorParameters(method.Descriptor))
+	if !ok || count == 0 || len(attribute.Bytes) != 1+4*count || int(attribute.Bytes[0]) != count {
+		return nil
+	}
+	names, seen := make([]string, count), map[string]bool{}
+	for i := range names {
+		name := PoolUtf8(pool, uint16(attribute.Bytes[1+4*i])<<8|uint16(attribute.Bytes[2+4*i]))
+		if !sourceName(name) || seen[name] {
+			return nil
+		}
+		names[i], seen[name] = name, true
+	}
+	for i, name := range names {
+		if !classFile.qualifiers()[name] {
+			continue
+		}
+		names[i] = "arg" + strconv.Itoa(i)
+		if seen[names[i]] {
+			return nil
+		}
+	}
+	return names
+}
+
+// qualifiers are the first words of the names the text of a class may write
+// a class by: the first package of each class it names, the simple name of
+// one without a package, and `java`, which any text may name a class by. The
+// classes written inside its methods - the anonymous ones, and theirs - are
+// part of that text.
+func (classFile *ClassFile) qualifiers() map[string]bool {
+	if classFile.roots != nil {
+		return classFile.roots
+	}
+	classes := map[string]bool{}
+	namedClasses(classFile, classes)
+	classFile.roots = map[string]bool{"java": true}
+	for class := range classes {
+		first, _, _ := strings.Cut(class, ".")
+		classFile.roots[first] = true
+	}
+	for name := range InnerClassFlags(classFile) {
+		if !strings.HasPrefix(name, classFile.ThisClass+"$") {
+			continue
+		}
+		if inner, ok := SiblingClass(classFile.Siblings, name); ok {
+			maps.Copy(classFile.roots, inner.qualifiers())
+		}
+	}
+	return classFile.roots
+}
+
 // buildLocals seeds the parameter (and `this`) slots, named from the debug table
-// when there is one.
-func buildLocals(method Member, localTable []localEntry, isStatic bool, self string) map[int]*local {
+// when there is one, and from what `-parameters` recorded when there is not.
+func buildLocals(method Member, classFile *ClassFile, localTable []localEntry, isStatic bool, self string) map[int]*local {
 	locals := map[int]*local{}
+	recorded := parameterNames(method, classFile)
+	// The constructor of an anonymous class is javac's, and what is read back
+	// of it is told apart by the names its parameters have here.
+	if method.Name == "<init>" && !writableTypeName(classFile.ThisClass) {
+		recorded = nil
+	}
 	for index, parameter := range parameterSlots(method.Descriptor, isStatic) {
 		// The descriptor says what a parameter's type is.
 		entry := &local{
 			Name: "arg" + strconv.Itoa(index), Type: parameter.Type,
 			Declared: true, Authoritative: true, StoreBlocks: map[int]bool{},
+		}
+		if recorded != nil {
+			entry.Name = recorded[index]
 		}
 		for i := range localTable {
 			if scoped := &localTable[i]; scoped.Slot == parameter.Slot && scoped.StartPc == 0 {
@@ -10555,7 +10679,30 @@ func generatedConstructor(classFile *ClassFile) *Member {
 			only = &classFile.Methods[i]
 		}
 	}
-	if count != 1 || only.Descriptor != "()V" {
+	if count != 1 {
+		return nil
+	}
+	// The one javac writes throws nothing: one that says it does is source's,
+	// and a caller compiles against it.
+	if len(ReadThrownExceptions(*only, classFile.Pool)) > 0 {
+		return nil
+	}
+	if isEnumDeclaration(classFile) {
+		return generatedEnumConstructor(classFile, only)
+	}
+	// Nor does it declare a type parameter, which is all a signature could
+	// say of a constructor without parameters. (An enum's always has one: it
+	// leaves out the two parameters javac adds.)
+	if SignatureOf(only.Attributes, classFile.Pool) != "" {
+		return nil
+	}
+	// Written nested, an inner class's constructor takes the instance it is
+	// created against, which is javac's parameter and not source's.
+	descriptor := "()V"
+	if classFile.DeclaredInner {
+		descriptor = "(L" + enclosingOf(classFile.ThisClass) + ";)V"
+	}
+	if only.Descriptor != descriptor {
 		return nil
 	}
 	const access = accPublic | accProtected | accPrivate
@@ -10571,7 +10718,20 @@ func generatedConstructor(classFile *ClassFile) *Member {
 		return nil
 	}
 	instructions, err := DecodeInstructions(classFile, code.Code)
-	if err != nil || len(instructions) != 3 {
+	if err != nil {
+		return nil
+	}
+	// javac's store of that instance comes first, where the class reads it.
+	if enclosing, ok := enclosingField(classFile); ok && classFile.DeclaredInner && len(instructions) == 6 &&
+		instructions[0].Mnemonic == "aload_0" && instructions[1].Mnemonic == "aload_1" &&
+		instructions[2].Mnemonic == "putfield" {
+		stored, ok := PoolMemberRef(classFile.Pool, uint16(instructions[2].Arg))
+		if !ok || stored.Owner != classFile.ThisClass || stored.Name != enclosing.Name {
+			return nil
+		}
+		instructions = instructions[3:]
+	}
+	if len(instructions) != 3 {
 		return nil
 	}
 	if instructions[0].Mnemonic != "aload_0" || instructions[1].Mnemonic != "invokespecial" ||
@@ -10584,6 +10744,33 @@ func generatedConstructor(classFile *ClassFile) *Member {
 		superClass = "java/lang/Object"
 	}
 	if ok && target.Name == "<init>" && target.Descriptor == "()V" && target.Owner == superClass {
+		return only
+	}
+	return nil
+}
+
+// generatedEnumConstructor is generatedConstructor for an enum, whose
+// constructor is always private and takes the name and the ordinal javac
+// passes every constant: the one it writes hands those two on and returns.
+func generatedEnumConstructor(classFile *ClassFile, only *Member) *Member {
+	if only.Descriptor != "(Ljava/lang/String;I)V" || len(methodAnnotations(*only, classFile).front()) > 0 {
+		return nil
+	}
+	code, err := ReadCode(*only, classFile.Pool)
+	if err != nil || code == nil || len(code.Exceptions) > 0 {
+		return nil
+	}
+	instructions, err := DecodeInstructions(classFile, code.Code)
+	if err != nil || len(instructions) != 5 {
+		return nil
+	}
+	for index, mnemonic := range []string{"aload_0", "aload_1", "iload_2", "invokespecial", "return"} {
+		if instructions[index].Mnemonic != mnemonic {
+			return nil
+		}
+	}
+	target, ok := PoolMemberRef(classFile.Pool, uint16(instructions[3].Arg))
+	if ok && target.Name == "<init>" && target.Descriptor == "(Ljava/lang/String;I)V" && target.Owner == "java/lang/Enum" {
 		return only
 	}
 	return nil
@@ -10706,7 +10893,7 @@ func methodParts(method Member, classFile *ClassFile, reserved map[string]bool) 
 	if code != nil {
 		localTable = readLocalVariables(code, classFile.Pool)
 	}
-	locals := buildLocals(method, localTable, isStatic, self)
+	locals := buildLocals(method, classFile, localTable, isStatic, self)
 	renameReserved(locals, reserved)
 	// A record's canonical constructor has to name its parameters after the
 	// components - Java checks that, and a class file without a debug table does
@@ -10977,6 +11164,18 @@ func recordComponents(classFile *ClassFile) []decompiledRecordComponent {
 	return components
 }
 
+// canonicalIsVarargs reports a record whose canonical constructor is variable
+// arity, which is what a `T... xs` component in the header compiles to.
+func canonicalIsVarargs(classFile *ClassFile, components []decompiledRecordComponent) bool {
+	descriptor := canonicalDescriptor(components)
+	for _, method := range classFile.Methods {
+		if method.Name == "<init>" && method.Descriptor == descriptor {
+			return method.Flags&accVarargs != 0
+		}
+	}
+	return false
+}
+
 // canonicalDescriptor is the descriptor of a record's canonical constructor.
 func canonicalDescriptor(components []decompiledRecordComponent) string {
 	descriptor := "("
@@ -11170,6 +11369,31 @@ func isPermittedElsewhere(classFile *ClassFile) bool {
 	return false
 }
 
+// hiddenPermits are the private classes the `permits` clause of a top-level
+// class would have to name or name through - `Outer.Hidden`, or
+// `Outer.Hidden.Sub` - which its header cannot: a private member is only
+// visible in the body. inside reports that every permitted subclass is
+// declared in that body, where source needs no clause at all.
+func hiddenPermits(classFile *ClassFile) (hidden map[string]bool, inside bool) {
+	if classFile.DeclaredNested || strings.Contains(simpleClassName(classFile.ThisClass), "$") {
+		return nil, false
+	}
+	innerFlags := InnerClassFlags(classFile)
+	hidden, inside = map[string]bool{}, true
+	for _, one := range PermittedSubclasses(classFile) {
+		if !strings.HasPrefix(one, classFile.ThisClass+"$") {
+			inside = false
+			continue
+		}
+		for name := one; name != classFile.ThisClass; name = enclosingOf(name) {
+			if innerFlags[name]&accPrivate != 0 {
+				hidden[name] = true
+			}
+		}
+	}
+	return hidden, inside
+}
+
 // writableTypeName reports a binary name source could have written: an
 // anonymous or local class is named after the method it sits in, which is not
 // a name a `permits` clause can hold.
@@ -11196,10 +11420,7 @@ func classHead(classFile *ClassFile, components []decompiledRecordComponent, not
 	case isEnum:
 		keyword = "enum"
 	}
-	var head []string
-	if classFile.Flags&accPublic != 0 {
-		head = append(head, "public")
-	}
+	head := accessModifiers(classFile.Flags)
 	if !isInterface && !isEnum && classFile.Flags&accFinal != 0 {
 		head = append(head, "final")
 	}
@@ -11222,6 +11443,15 @@ func classHead(classFile *ClassFile, components []decompiledRecordComponent, not
 			break
 		}
 	}
+	// The header of a top-level class cannot name a private class nested in
+	// it, nor one nested in such a class, so source left the clause out there,
+	// and javac permits the subclasses the file declares. Where those are all
+	// the attribute lists, leaving it out says the same; where another file
+	// declares one, the clause has to stand (see hiddenPermits).
+	namesPermits := len(permits) > 0
+	if hidden, inside := hiddenPermits(classFile); len(hidden) > 0 && inside {
+		namesPermits = false
+	}
 	if len(permits) > 0 {
 		head = append(head, "sealed")
 	} else if isPermittedElsewhere(classFile) {
@@ -11232,7 +11462,8 @@ func classHead(classFile *ClassFile, components []decompiledRecordComponent, not
 	// A generic class declares its type parameters, or a use that names type
 	// arguments has nothing to apply them to.
 	name := simpleClassName(classFile.ThisClass)
-	if parameters, ok := classTypeParameters(SignatureOf(classFile.Attributes, classFile.Pool)); ok {
+	alone := strings.Contains(name, "$") && !classFile.DeclaredNested
+	if parameters, ok := classTypeParameters(SignatureOf(classFile.Attributes, classFile.Pool), self, alone); ok {
 		name += parameters
 	}
 	head = append(head, keyword, name)
@@ -11241,9 +11472,14 @@ func classHead(classFile *ClassFile, components []decompiledRecordComponent, not
 		head = head[:0]
 		head = append(head, accessModifiers(classFile.Flags)...)
 		var declared []string
-		for _, one := range components {
+		for index, one := range components {
 			own := recordComponentAnnotations(classFile, one)
 			typ := own.typed(sourceTypeText(one.Type, selfOf(classFile)), one.Descriptor, targetField, 0, own.decl)
+			// A variable arity component is one of a variable arity canonical
+			// constructor, and the other way around.
+			if index == len(components)-1 && strings.HasSuffix(typ, "[]") && canonicalIsVarargs(classFile, components) {
+				typ = typ[:len(typ)-2] + "..."
+			}
 			declared = append(declared, own.inline()+typ+" "+one.Name)
 		}
 		head = append(head, "record",
@@ -11269,7 +11505,7 @@ func classHead(classFile *ClassFile, components []decompiledRecordComponent, not
 		}
 		head = append(head, strings.Join(interfaces, ", "))
 	}
-	if len(permits) > 0 {
+	if namesPermits {
 		var named []string
 		for _, one := range permits {
 			named = append(named, typeName(one, self))
@@ -11283,8 +11519,12 @@ func classHead(classFile *ClassFile, components []decompiledRecordComponent, not
 
 // DecompileClass renders one class as (unformatted) Java source.
 func DecompileClass(classFile *ClassFile) (string, error) {
+	classFile.written = &[]*ClassFile{classFile}
 	text, _, err := decompileClassAt(classFile, 0)
-	return text, err
+	if err != nil {
+		return "", err
+	}
+	return withSimpleNames(text, classFile), nil
 }
 
 // NestedClasses names the classes a class declares, in the order their names
@@ -11420,7 +11660,20 @@ func decompileClassAt(classFile *ClassFile, depth int) (string, int, error) {
 				continue
 			}
 			nested.Siblings, nested.DeclaredNested, nested.outline = classFile.Siblings, true, classFile.outline
+			classFile.writes(nested)
 			nested.DeclaredInner = InnerClassFlags(classFile)[name]&accStatic == 0
+			// A class file cannot say `private` or `protected` of itself: the
+			// access source wrote is the one recorded here.
+			// One the header of the file's class has to name in its `permits`
+			// cannot be private, and keeps the package access of its own flags.
+			nested.widened = classFile.widened
+			if hidden, inside := hiddenPermits(classFile); len(hidden) > 0 && !inside {
+				nested.widened = hidden
+			}
+			if !nested.widened[name] {
+				const access = accPublic | accProtected | accPrivate
+				nested.Flags = nested.Flags&^access | InnerClassFlags(classFile)[name]&access
+			}
 			text, head, err := decompileClassAt(nested, depth+1)
 			if err != nil {
 				return "", 0, err

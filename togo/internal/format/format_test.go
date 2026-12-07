@@ -312,6 +312,28 @@ func TestExoticTypesAndQualifiedThisSuperRoundTrip(t *testing.T) {
 	}
 }
 
+// The annotations in front of the `...` of a variable arity parameter are part
+// of its type: dropping them would change what the class file says.
+func TestVarArgsAnnotationsSurviveFormatting(t *testing.T) {
+	source := strings.Join([]string{
+		"class T {",
+		"  void m(int n, @C String @A @B(1) ... rest) {}",
+		"",
+		"  void wide(String @A(x = {1, 2}, y = @B(3)) @C ... x) {}",
+		"",
+		"  record R(String @A ... rest) {}",
+		"}",
+		"",
+	}, "\n")
+	got, err := FormatSource(source, FormatOptions{Style: "google"}, "input.java")
+	if err != nil {
+		t.Fatalf("FormatSource: %v", err)
+	}
+	if got != source {
+		t.Errorf("got:\n%s\nwant:\n%s", got, source)
+	}
+}
+
 // Port of src/format/format.test.ts "a trailing comment after a nested
 // initializer stays with the statement".
 func TestTrailingCommentAfterNestedInitializer(t *testing.T) {

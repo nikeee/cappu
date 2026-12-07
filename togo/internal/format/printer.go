@@ -1055,6 +1055,14 @@ func (p *printer) annotations(anns *compiler.NodeArray) Doc {
 	return concat(parts...)
 }
 
+// varArgsAnnotations prints the annotations in front of a `...` from source,
+// like the ones of an array dimension (see typ): one piece of the type that
+// never breaks.
+func (p *printer) varArgsAnnotations(anns *compiler.NodeArray) Doc {
+	all := nodes(anns)
+	return text(" " + p.text[p.start(all[0]):all[len(all)-1].End] + " ")
+}
+
 func (p *printer) typeParameters(tps *compiler.NodeArray) Doc {
 	return p.typeParametersBreak(tps, nil)
 }
@@ -1413,6 +1421,12 @@ func (p *printer) recordDeclaration(d *compiler.RecordDeclarationData, end int) 
 		sep := " "
 		if rc.IsVarArgs {
 			sep = "... "
+		}
+		// `String @A ... rest`: the annotations of the array stand apart from
+		// both the type and the dots.
+		if rc.VarArgsAnnotations.Len() > 0 {
+			return concat(p.annotations(rc.Annotations), p.typ(rc.Type), p.varArgsAnnotations(rc.VarArgsAnnotations),
+				text(sep), text(p.raw(rc.Name)))
 		}
 		return concat(p.annotations(rc.Annotations), p.typ(rc.Type), text(sep), text(p.raw(rc.Name)))
 	}
@@ -1815,6 +1829,11 @@ func (p *printer) parameterBreak(n *compiler.Node, breakBeforeName bool) Doc {
 	parts := append([]Doc{p.modifiers(pp.Modifiers, "inline")}, p.inlineBlockComments(p.start(pp.Type))...)
 	parts = append(parts, p.typ(pp.Type))
 	if pp.IsVarArgs {
+		// `String @A ... rest`: the annotations of the array stand apart from
+		// both the type and the dots.
+		if pp.VarArgsAnnotations.Len() > 0 {
+			parts = append(parts, p.varArgsAnnotations(pp.VarArgsAnnotations))
+		}
 		parts = append(parts, text("..."))
 	}
 	if pp.Name != nil {

@@ -1,3 +1,5 @@
+import java.lang.String;
+
 class Invoke {
 
   static int stat() {
@@ -16,7 +18,7 @@ class Invoke {
     return this.inst();
   }
 
-  int strLen(java.lang.String arg0) {
+  int strLen(String arg0) {
     return arg0.length();
   }
 }

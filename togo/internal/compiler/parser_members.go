@@ -52,7 +52,7 @@ func (p *Parser) parseParameter() *Node {
 	// Receiver parameter: [Identifier .] this.
 	if p.token() == ThisKeyword {
 		p.nextToken()
-		return p.finishNode(p.factory.NewParameter(modifiers, typ, false, nil, 0, true), pos, -1)
+		return p.finishNode(p.factory.NewParameter(modifiers, typ, false, nil, nil, 0, true), pos, -1)
 	}
 	if p.token() == Identifier && parserLookAhead(p, func() bool {
 		p.nextToken()
@@ -65,13 +65,24 @@ func (p *Parser) parseParameter() *Node {
 		p.parseIdentifier() // qualifier
 		p.parseExpected(DotToken, nil)
 		p.parseExpected(ThisKeyword, nil)
-		return p.finishNode(p.factory.NewParameter(modifiers, typ, false, nil, 0, true), pos, -1)
+		return p.finishNode(p.factory.NewParameter(modifiers, typ, false, nil, nil, 0, true), pos, -1)
 	}
 
+	varArgsAnnotations := p.parseVarArgsAnnotations()
 	isVarArgs := p.parseOptional(DotDotDotToken)
 	name := p.parseIdentifier()
 	arrayRank := p.parseArrayRankAfterName()
-	return p.finishNode(p.factory.NewParameter(modifiers, typ, isVarArgs, name, arrayRank, false), pos, -1)
+	return p.finishNode(p.factory.NewParameter(modifiers, typ, isVarArgs, varArgsAnnotations, name, arrayRank, false), pos, -1)
+}
+
+// parseVarArgsAnnotations reads the annotations in front of the `...` of a
+// variable arity parameter (`String @A ... rest`, JLS 8.4.1), nil when what
+// follows is not that.
+func (p *Parser) parseVarArgsAnnotations() *NodeArray {
+	if p.token() != AtToken || !parserLookAhead(p, func() bool { p.parseAnnotations(); return p.token() == DotDotDotToken }) {
+		return nil
+	}
+	return p.parseAnnotations()
 }
 
 func (p *Parser) parseFormalParameters() *NodeArray {

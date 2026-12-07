@@ -79,6 +79,10 @@ func TestDecompileOutline(t *testing.T) {
 	}
 	want := `package p;
 
+import java.lang.String;
+import java.util.List;
+import java.util.Map;
+
 public class Account {
 public static final int LIMIT = 100;
 private long cents;
@@ -91,22 +95,18 @@ public long deposit(long arg0) {
 /* left out */
 }
 
-public long deposit(java.lang.String arg0) {
+public long deposit(String arg0) {
 /* left out */
 }
 
-public long deposit(java.util.Map.Entry arg0, int... arg1) {
+public long deposit(Map.Entry arg0, int... arg1) {
 /* left out */
 }
 
 enum Kind {
 SAVINGS, CHECKING;
 
-private Kind() {
-/* left out */
-}
-
-java.lang.String label() {
+String label() {
 /* left out */
 }
 }
@@ -115,7 +115,7 @@ abstract static class Rule {
 
 abstract boolean allows(long arg0);
 
-static p.Account.Rule upTo(java.util.List arg0, long arg1) {
+static Account.Rule upTo(List arg0, long arg1) {
 /* left out */
 }
 }
@@ -140,14 +140,14 @@ func TestDecompileMember(t *testing.T) {
 		member string
 		want   []string // the heads of the methods written, in order
 	}{
-		{"deposit", []string{"public long deposit(long arg0) {", "public long deposit(java.lang.String arg0) {", "public long deposit(java.util.Map.Entry arg0, int... arg1) {"}},
+		{"deposit", []string{"public long deposit(long arg0) {", "public long deposit(String arg0) {", "public long deposit(Map.Entry arg0, int... arg1) {"}},
 		{"deposit(long)", []string{"public long deposit(long arg0) {"}},
-		{"deposit(String)", []string{"public long deposit(java.lang.String arg0) {"}},
-		{"deposit( java.lang.String )", []string{"public long deposit(java.lang.String arg0) {"}},
-		{"deposit(Map.Entry<String, Long>, int...)", []string{"public long deposit(java.util.Map.Entry arg0, int... arg1) {"}},
-		{"deposit(java.util.Map$Entry, int[])", []string{"public long deposit(java.util.Map.Entry arg0, int... arg1) {"}},
+		{"deposit(String)", []string{"public long deposit(String arg0) {"}},
+		{"deposit( java.lang.String )", []string{"public long deposit(String arg0) {"}},
+		{"deposit(Map.Entry<String, Long>, int...)", []string{"public long deposit(Map.Entry arg0, int... arg1) {"}},
+		{"deposit(java.util.Map$Entry, int[])", []string{"public long deposit(Map.Entry arg0, int... arg1) {"}},
 		{"deposit(J)J", []string{"public long deposit(long arg0) {"}},
-		{"deposit(Ljava/lang/String;)J", []string{"public long deposit(java.lang.String arg0) {"}},
+		{"deposit(Ljava/lang/String;)J", []string{"public long deposit(String arg0) {"}},
 		{"<init>", []string{"public Account(long arg0) {"}},
 		{"Account", []string{"public Account(long arg0) {"}},
 		{"Account(long)", []string{"public Account(long arg0) {"}},
@@ -158,7 +158,7 @@ func TestDecompileMember(t *testing.T) {
 			t.Errorf("%s: %v", one.member, err)
 			continue
 		}
-		if !strings.HasPrefix(got, "package p;\n\npublic class Account {\n") || !strings.HasSuffix(got, "}\n}\n") {
+		if !strings.HasPrefix(got, "package p;\n\n") || !strings.Contains(got, "\npublic class Account {\n") || !strings.HasSuffix(got, "}\n}\n") {
 			t.Errorf("%s: not inside the declaration of its class:\n%s", one.member, got)
 		}
 		var heads []string
@@ -202,7 +202,7 @@ func TestDecompileMemberOfAnEnum(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(got, "enum Account$Kind {\n;\n\njava.lang.String label() {") {
+	if !strings.Contains(got, "enum Account$Kind {\n;\n\nString label() {") {
 		t.Errorf("got:\n%s", got)
 	}
 	if diagnostics := ParseSourceFile("Kind.java", got).AsSourceFile().ParseDiagnostics; len(diagnostics) > 0 {
@@ -282,7 +282,7 @@ public class Shapes implements Comparable<Shapes> {
 		{"p/Shapes", "compareTo", "compareTo(Lp/Shapes;)I"},
 		{"p/Shapes", "compareTo(Object)", "compareTo(Ljava/lang/Object;)I"},
 		{"p/Shapes", "lambda$lambda$0", "lambda$lambda$0()V"},
-		{"p/Shapes", "run(java.lang.String[] arg0, int... arg1) throws java.io.IOException", "run([Ljava/lang/String;[I)V"},
+		{"p/Shapes", "run(String[] arg0, int... arg1) throws java.io.IOException", "run([Ljava/lang/String;[I)V"},
 		{"p/Shapes", "run(String [] names, int ... more)", "run([Ljava/lang/String;[I)V"},
 		{"p/Shapes", "run(String, int[])", "no run(String, int[]) in p.Shapes; it has run(java.lang.String[], int[])"},
 	} {

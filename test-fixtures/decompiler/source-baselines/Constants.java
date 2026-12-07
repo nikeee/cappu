@@ -1,3 +1,5 @@
+import java.lang.String;
+
 class Constants {
 
   int zero() {
@@ -40,7 +42,7 @@ class Constants {
     return 0.0;
   }
 
-  java.lang.String s() {
+  String s() {
     return "x";
   }
 }

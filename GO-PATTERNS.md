@@ -718,8 +718,66 @@ deliver `run/readStdin` to the running program. They share the output tree and
 the diagnostics bookkeeping, so a server mutex still runs them one at a time;
 async buys responsiveness, not parallel builds. A cancelled request answers
 normally with StatusCode 3 (BSP's Cancelled) rather than a JSON-RPC error, and
-the child is killed through `exec.CommandContext`; javac itself takes no
-context, so a cancelled compile finishes before it notices.
+the child is killed through `exec.CommandContext`. That includes javac:
+`compile.RunCompile` and `testing.CompileTests` take the request's context
+(callers without one pass `context.Background()`), and a killed javac must
+leave nothing a later build trusts. The main compile's classes get that for
+free, since javac writes them into a temp dir that is copied out only after a
+run that was not cancelled; the test compile writes in place, so it removes its
+class dir when cancelled. One exception: with annotation processors javac
+writes the generated sources (`-s`) in place, so a kill can leave them
+partial. javac does not read them back in that run and the next processing
+run regenerates them, but the language server may show them meanwhile.
+`exec.CommandContext` kills only the direct child: a javac wrapper script's
+own child keeps running and keeps stderr open, and `Wait` would wait for it,
+so every javac command sets `cmd.WaitDelay`. That closes the pipe a second
+after the kill, and it turns a run that exited 0 but left such a child behind
+into `exec.ErrWaitDelay`, which counts as success. Testing a cancel needs javac to be provably busy: an annotation
+processor (built by the test) that creates a marker file and then waits for a
+release file never ends on its own, so a response proves the kill.
+
+`workspace/reload` swaps the session's `*config.Config`, so the config is
+shared state too. The reload is one more build request (async, under the
+build mutex): a build never sees the config change halfway through, and a
+reload sent during a long `buildTarget/run` simply waits for it. The requests
+answered on the read loop (buildTargets, sources, javacOptions, ...) take a
+`sync.RWMutex` for reading; a reload or compile takes it for writing while
+already holding the build mutex, so a build request can read the config with
+the build mutex alone. Which targets a reload changed is a text diff: the
+server keeps, per target, the JSON of its `workspace/buildTargets` entry plus
+its answers to the describing requests, taken at start and after each reload,
+and sends `buildTarget/didChange` only for targets whose text differs
+(created / deleted when the target itself appears or goes). A snapshot taken
+at reload time would miss what changed on disk (a created `src/test/java`, a
+jar installed into `.cappu/lib`), since both sides would read the same files.
+A new describing request belongs in that list (`targetViews`), and nothing in
+it may depend on the last compile, or a reload after a compile would report
+a change the project did not make. Nor may it fetch: `dependencySources` is
+left out, since it downloads the `-sources.jar` files the client asks for.
+
+A request that takes long without touching the build tree
+(`buildTarget/dependencySources` fetching sources jars) runs async but not
+under the build mutex, and holds the read lock only to take the `*Config`
+pointer: a reload replaces the pointer and never changes a loaded config, so
+the request can keep reading its snapshot unlocked. Holding the read lock
+through the downloads would stall the read loop as soon as a reload waits for
+the write lock (`sync.RWMutex` lets no new reader in past a waiting writer).
+`PackageSource.GetArtifact` takes no context, so `install.SourcesJar` runs the
+fetch on a goroutine and selects on it and `ctx.Done()`: a cancel answers at
+once and the fetch finishes in the background, its result dropped. The jar
+goes into the store under a temporary name and is renamed into place, so a
+file at a store path is always complete. A miss is remembered for the session
+(a reload forgets it) and a transport error makes the rest of the request
+store-only, so a client re-importing does not re-ask every source for every
+package.
+
+javac prints no column, only a caret line under the source line; javac writes a
+tab there for each tab before the caret and a space for every other char, so
+the caret's index is the column in Java chars: UTF-16 code units, the unit BSP
+(and LSP) positions use, whatever the console encoding did to the source line
+itself. `javacdiag` reads it into `CompileDiagnostic.Column`; cappu's own
+compiler counts code points there, which differs past the Basic Multilingual
+Plane.
 
 ## Source formatter (src/format -> internal/format)
 
@@ -1030,8 +1088,9 @@ came out of it, all in `internal/compiler/jar.go` and
 ## Deleting project files: never through a link
 
 `cappu clean` (`internal/cli/clean.go`) deletes trees inside the project, and
-the build server's `buildTarget/cleanCache` is meant to call the same
-`cli.CleanProject`. `os.RemoveAll(p)` follows a link anywhere in p's *parent*
+the build server's `buildTarget/cleanCache` calls the same
+`cli.CleanProject`, for whichever target it names: the targets share one
+output tree. `os.RemoveAll(p)` follows a link anywhere in p's *parent*
 path but unlinks a link at p (and every link below it) instead of following it.
 So a target must lie lexically inside the project dir (`filepath.Abs` cleans
 it: remove exactly the string you checked, and make BaseDir absolute first so
@@ -1059,3 +1118,19 @@ any, then delete through `os.OpenRoot(project)` so a link swapped in after the
 check cannot lead outside. `TestCleanTargetsCoverCappuPathsInSources` scans the
 non-test sources for `".cappu/..."` and `filepath.Join(".cappu", ...)`
 literals, so a new tree spelled either way is hard to forget.
+
+## Facts about the JDK the binary cannot ask for: an embedded table
+
+cappu runs without a JDK, and what it decompiles must not depend on the one a
+machine happens to have. A fact it needs about the JDK's own classes - which
+member classes and fields `java.util.AbstractMap` hands down, so that a simple
+name is not written where an inherited one takes it - is therefore a table,
+generated from the jmods, checked in and embedded (`//go:embed`,
+`togo/internal/compiler/jdknames.txt`, read once through `sync.OnceValue`).
+Three rules keep such a table honest. It is the union over the releases its
+first line names, since a class may be compiled against any of them and a
+name too many only keeps a name qualified. Its test compares it with the JDK
+on PATH whenever that JDK is one of those releases (a subset check, so every
+leg of the CI matrix that has jmods runs it) and `UPDATE_BASELINES=1` merges
+that JDK in. And the code refuses to answer from it for a class file newer
+than its newest release, as it does for a class the table does not list.

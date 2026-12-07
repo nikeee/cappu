@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/nikeee/cappu/internal/config"
 	"github.com/nikeee/cappu/internal/wire"
@@ -19,6 +20,7 @@ type msg struct {
 	Method string          `json:"method"`
 	Params json.RawMessage `json:"params"`
 	Result json.RawMessage `json:"result"`
+	Error  json.RawMessage `json:"error"`
 }
 
 type client struct {
@@ -26,6 +28,9 @@ type client struct {
 	framer *wire.Framer
 	nextID int
 	done   chan error
+	// msgs carries everything the server writes, read off the pipe as it
+	// arrives so a test can wait on something else while a request runs.
+	msgs chan msg
 }
 
 func start(t *testing.T, dir string) *client {
@@ -36,8 +41,20 @@ func start(t *testing.T, dir string) *client {
 	}
 	cin, sin := io.Pipe()
 	sout, cout := io.Pipe()
-	c := &client{t: t, framer: wire.NewFramer(sout, sin), done: make(chan error, 1)}
+	c := &client{t: t, framer: wire.NewFramer(sout, sin), done: make(chan error, 1), msgs: make(chan msg, 256)}
 	go func() { c.done <- Run(cfg, cin, cout); _ = cout.Close() }()
+	go func() {
+		defer close(c.msgs)
+		for {
+			body, err := c.framer.Read()
+			if err != nil {
+				return
+			}
+			var m msg
+			_ = json.Unmarshal(body, &m)
+			c.msgs <- m
+		}
+	}()
 	t.Cleanup(func() { _ = sin.Close(); _ = sout.Close() })
 	return c
 }
@@ -50,12 +67,7 @@ func (c *client) call(method string, params any) (json.RawMessage, []msg) {
 	c.send(map[string]any{"jsonrpc": "2.0", "id": c.nextID, "method": method, "params": params})
 	var notes []msg
 	for {
-		body, err := c.framer.Read()
-		if err != nil {
-			c.t.Fatalf("%s: %v", method, err)
-		}
-		var m msg
-		_ = json.Unmarshal(body, &m)
+		m := c.read()
 		if m.Method != "" {
 			notes = append(notes, m)
 			continue
@@ -137,22 +149,45 @@ func TestExitWithoutShutdown(t *testing.T) {
 	}
 }
 
-// buildTarget/javacOptions reports compilerOptions.javacOptions for both targets.
-func TestJavacOptionsReportsConfiguredFlags(t *testing.T) {
+// buildTarget/javacOptions reports what each target's javac run gets (#56): the
+// flags of compile.JavacArgs for main (processors included) and of the test
+// compile for test, compilerOptions.javacOptions last; -d is the class
+// directory, -cp the classpath, and -sourcepath is left to buildTarget/sources.
+func TestJavacOptionsReportsTheJavacFlags(t *testing.T) {
 	dir := t.TempDir()
-	write(t, filepath.Join(dir, "cappu.json"), `{ "compilerOptions": { "javacOptions": ["-parameters"] } }`)
+	write(t, filepath.Join(dir, "cappu.json"), `{ "compilerOptions": {
+  "release": 17, "classPath": ["lib/dep.jar"], "javacOptions": ["-parameters", "-Xlint:all"] } }`)
+	write(t, filepath.Join(dir, "lib/dep.jar"), "")
+	write(t, filepath.Join(dir, ".cappu/lib/processors/p.jar"), "")
+	write(t, filepath.Join(dir, "src/main/java/app/M.java"), "package app; class M {}")
 	c := start(t, dir)
 	res, _ := c.call("buildTarget/javacOptions", map[string]any{"targets": []targetID{
 		{URI: pathToURI(dir) + "?id=main"}, {URI: pathToURI(dir) + "?id=test"},
 	}})
 	var r struct {
 		Items []struct {
-			Options []string `json:"options"`
+			Options        []string `json:"options"`
+			Classpath      []string `json:"classpath"`
+			ClassDirectory string   `json:"classDirectory"`
 		} `json:"items"`
 	}
 	_ = json.Unmarshal(res, &r)
-	if len(r.Items) != 2 || !slices.Equal(r.Items[0].Options, []string{"-parameters"}) || !slices.Equal(r.Items[1].Options, []string{"-parameters"}) {
+	if len(r.Items) != 2 {
 		t.Fatalf("javacOptions: %s", res)
+	}
+	mainClasses, testClasses := filepath.Join(dir, ".cappu/test-build/classes"), filepath.Join(dir, ".cappu/test-build/test-classes")
+	main, test := r.Items[0], r.Items[1]
+	wantMain := []string{"-encoding", "UTF-8", "--release", "17",
+		"-processorpath", filepath.Join(dir, ".cappu/lib/processors/p.jar"), "-s", filepath.Join(dir, ".cappu/generated-sources/sources"),
+		"-parameters", "-Xlint:all"}
+	if !slices.Equal(main.Options, wantMain) || !slices.Equal(main.Classpath, []string{pathToURI(filepath.Join(dir, "lib/dep.jar"))}) ||
+		main.ClassDirectory != pathToURI(mainClasses) {
+		t.Errorf("main: %+v,\nwant options %q", main, wantMain)
+	}
+	wantTest := []string{"-encoding", "UTF-8", "--release", "17", "-parameters", "-Xlint:all"}
+	if !slices.Equal(test.Options, wantTest) || !slices.Equal(test.Classpath, []string{pathToURI(mainClasses), pathToURI(filepath.Join(dir, "lib/dep.jar"))}) ||
+		test.ClassDirectory != pathToURI(testClasses) {
+		t.Errorf("test: %+v,\nwant options %q", test, wantTest)
 	}
 }
 
@@ -237,13 +272,16 @@ func TestRunStreamsOutput(t *testing.T) {
 // read returns the next message from the server.
 func (c *client) read() msg {
 	c.t.Helper()
-	body, err := c.framer.Read()
-	if err != nil {
-		c.t.Fatal(err)
+	select {
+	case m, ok := <-c.msgs:
+		if !ok {
+			c.t.Fatal("the server closed the connection")
+		}
+		return m
+	case <-time.After(2 * time.Minute):
+		c.t.Fatal("no message from the server for two minutes")
 	}
-	var m msg
-	_ = json.Unmarshal(body, &m)
-	return m
+	return msg{}
 }
 
 // A running program reads run/readStdin, and cancelling the request kills it:

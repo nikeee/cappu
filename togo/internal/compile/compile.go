@@ -10,12 +10,15 @@ package compile
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nikeee/cappu/internal/build"
 	"github.com/nikeee/cappu/internal/compiler"
@@ -395,8 +398,16 @@ func RunCheck(files []string, cfg *config.Config) []CompileDiagnostic {
 	return diagnostics
 }
 
+// cancelled is the Result of a compile whose context ended: it fails, and the
+// output directory has not been touched.
+func cancelled() Result {
+	return Result{Diagnostics: []CompileDiagnostic{{Severity: "error", Message: "compile cancelled"}}}
+}
+
 // RunCompile compiles files (the caller has ensured the list is non-empty).
-func RunCompile(files []string, options Options) Result {
+// The end of ctx kills javac and stops cappu's own compiler between files;
+// either way that happens before anything is written to the output directory.
+func RunCompile(ctx context.Context, files []string, options Options) Result {
 	cfg := options.Config
 	outDir := options.OutDir
 	if outDir == "" {
@@ -415,7 +426,7 @@ func RunCompile(files []string, options Options) Result {
 		experimental = *options.Experimental
 	}
 	if !experimental {
-		return runJavacCompile(files, outDir, output, cfg, jarName)
+		return runJavacCompile(ctx, files, outDir, output, cfg, jarName)
 	}
 	failOnDegrade := true // zod .default(true)
 	if v := cfg.CompilerOptions.ExperimentalCompiler.FailOnDegrade; v != nil {
@@ -435,7 +446,10 @@ func RunCompile(files []string, options Options) Result {
 	// A processing error fails the build before anything else; nothing happens at
 	// all when no processor jars are installed.
 	inputs := files
-	processing := processors.RunAnnotationProcessing(cfg, files, nil)
+	processing := processors.RunAnnotationProcessing(cfg, files, processors.ContextExec(ctx))
+	if ctx.Err() != nil {
+		return cancelled()
+	}
 	if hasError(processing.Diagnostics) {
 		return Result{Success: false, Diagnostics: processing.Diagnostics}
 	}
@@ -462,6 +476,9 @@ func RunCompile(files []string, options Options) Result {
 
 	var diagnostics []CompileDiagnostic
 	for _, file := range files {
+		if ctx.Err() != nil {
+			return cancelled()
+		}
 		sf := program.GetSourceFile(pathToURI(file))
 		sfd := sf.AsSourceFile()
 		lineStarts := sfd.LineStarts()
@@ -494,6 +511,9 @@ func RunCompile(files []string, options Options) Result {
 			if cls.HasMainMethod {
 				mainClasses = append(mainClasses, strings.ReplaceAll(cls.Name, "/", "."))
 			}
+		}
+		if ctx.Err() != nil {
+			return cancelled()
 		}
 	}
 	have := map[string]bool{}
@@ -626,8 +646,12 @@ func JavacArgs(cfg *config.Config, outDir string) []string {
 }
 
 // runJavacCompile is the default path: javac compiles into a temp dir, then the
-// outputs are packaged (Main-Class is read from javac's class bytes).
-func runJavacCompile(files []string, outDir, output string, cfg *config.Config, jarName string) Result {
+// outputs are packaged (Main-Class is read from javac's class bytes). A javac
+// killed by ctx leaves its classes half-written only in the temp dir, which is
+// discarded. With annotation processors it also writes generated sources (-s)
+// in place, and those can stay partial until the next processing run
+// regenerates them.
+func runJavacCompile(ctx context.Context, files []string, outDir, output string, cfg *config.Config, jarName string) Result {
 	tmp, err := os.MkdirTemp("", "cappu-javac-")
 	if err != nil {
 		return Result{Diagnostics: []CompileDiagnostic{{Severity: "error", Message: err.Error()}}}
@@ -636,10 +660,20 @@ func runJavacCompile(files []string, outDir, output string, cfg *config.Config, 
 
 	args := append(JavacArgs(cfg, tmp), files...)
 
-	cmd := exec.Command(build.Javac(cfg), args...)
+	cmd := exec.CommandContext(ctx, build.Javac(cfg), args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	// The kill reaches javac only: a wrapper script's child keeps stderr open,
+	// and Wait would wait for it. WaitDelay closes the pipe a second later.
+	cmd.WaitDelay = time.Second
+	err = cmd.Run()
+	if ctx.Err() != nil {
+		return cancelled()
+	}
+	if errors.Is(err, exec.ErrWaitDelay) {
+		err = nil // javac exited 0, a child it left behind held stderr
+	}
+	if err != nil {
 		diags := ParseJavacDiagnostics(stderr.String())
 		if len(diags) == 0 {
 			diags = []CompileDiagnostic{{Severity: "error", Message: build.Javac(cfg) + " failed: " + err.Error()}}

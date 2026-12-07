@@ -1,18 +1,22 @@
+import java.lang.CharSequence;
+import java.lang.Object;
+import java.lang.String;
+
 class CastInstance {
 
-  java.lang.String down(java.lang.Object arg0) {
-    return (java.lang.String) arg0;
+  String down(Object arg0) {
+    return (String) arg0;
   }
 
-  java.lang.CharSequence up(java.lang.String arg0) {
+  CharSequence up(String arg0) {
     return arg0;
   }
 
-  boolean isStr(java.lang.Object arg0) {
-    return arg0 instanceof java.lang.String;
+  boolean isStr(Object arg0) {
+    return arg0 instanceof String;
   }
 
-  int[] arr(java.lang.Object arg0) {
+  int[] arr(Object arg0) {
     return (int[]) arg0;
   }
 }

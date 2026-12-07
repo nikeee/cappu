@@ -200,6 +200,7 @@ func DecompileMember(b []byte, siblings Siblings, member string) (string, error)
 	if err != nil {
 		return "", err
 	}
+	classFile.written = &[]*ClassFile{classFile}
 	var lines []string
 	if slash := strings.LastIndex(classFile.ThisClass, "/"); slash > 0 {
 		lines = append(lines, "package "+internalToJava(classFile.ThisClass[:slash])+";", "")
@@ -217,7 +218,7 @@ func DecompileMember(b []byte, siblings Siblings, member string) (string, error)
 		}
 		lines = append(append(lines, ""), body...)
 	}
-	return strings.Join(append(lines, "}"), "\n") + "\n", nil
+	return withSimpleNames(strings.Join(append(lines, "}"), "\n")+"\n", classFile), nil
 }
 
 // DisassembleMember is DecompileMember for the listing: the methods member

@@ -1,3 +1,6 @@
+import java.lang.String;
+import java.lang.System;
+
 enum EnumMixed {
   PLUS("+") {
 
@@ -12,9 +15,9 @@ enum EnumMixed {
     }
   },
   IDENT("=");
-  private final java.lang.String sym;
+  private final String sym;
 
-  private EnumMixed(java.lang.String arg2) {
+  private EnumMixed(String arg2) {
     this.sym = arg2;
   }
 
@@ -22,17 +25,17 @@ enum EnumMixed {
     return arg0;
   }
 
-  public java.lang.String sym() {
+  public String sym() {
     return this.sym;
   }
 
-  public static void main(java.lang.String[] arg0) {
+  public static void main(String[] arg0) {
     EnumMixed var3;
     EnumMixed[] var1 = values();
     int var2 = 0;
     while (var2 < var1.length) {
       var3 = var1[var2];
-      java.lang.System.out.println(var3.name() + var3.sym() + var3.apply(6, 7));
+      System.out.println(var3.name() + var3.sym() + var3.apply(6, 7));
       var2++;
     }
   }

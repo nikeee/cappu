@@ -446,9 +446,6 @@ type annotationSet struct {
 	// in the descriptor, and written which of them were asked for.
 	params  [][]writtenAnnotation
 	written []bool
-	// varargs is the place of the parameter a varargs method writes with
-	// `...`, -1 when there is none.
-	varargs int
 	notes   []string
 	flags   map[string]uint16
 }
@@ -456,7 +453,7 @@ type annotationSet struct {
 // annotationsOf reads the annotations in the attributes of a class, a field,
 // a method or a record component.
 func annotationsOf(attributes []Attribute, classFile *ClassFile) *annotationSet {
-	s := &annotationSet{classFile: classFile, varargs: -1}
+	s := &annotationSet{classFile: classFile}
 	for _, name := range []string{"RuntimeVisibleAnnotations", "RuntimeInvisibleAnnotations"} {
 		s.decl = append(s.decl, annotationsIn(attributes, name, classFile)...)
 	}
@@ -542,12 +539,9 @@ func (s *annotationSet) typed(text, descriptor string, target byte, index int, d
 		switch {
 		case depth > dimensions || depth+inner != len(one.Path) || (depth < dimensions && inner > 0):
 			continue
-		case depth < dimensions && target == targetParameter && index == s.varargs:
-			// `String @A ... rest` is Java, but not Java cappu's own parser reads
-			// yet, and what this writes has to go through the formatter.
-			continue
 		case depth < dimensions:
 			// `String @A [] @B []`: @A is on the whole type, @B one array in.
+			// A varargs parameter writes its last pair of brackets as `...`.
 			levels[depth] = append(levels[depth], one.Text)
 		case inner == 0 && take(declared, taken, one.Text):
 		default:
@@ -754,9 +748,6 @@ func methodAnnotations(method Member, classFile *ClassFile) *annotationSet {
 	count := len(descriptorParameters(method.Descriptor))
 	source, certain := sourceParameters(method, classFile)
 	s.params, s.written = make([][]writtenAnnotation, count), make([]bool, count)
-	if method.Flags&accVarargs != 0 {
-		s.varargs = count - 1
-	}
 	// A type annotation counts the parameters source declared (JVMS 4.7.20.1).
 	for i := range s.types {
 		if one := &s.types[i]; one.Target == targetParameter {
