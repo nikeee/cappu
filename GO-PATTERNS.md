@@ -409,6 +409,16 @@ Seeded from tsgo; not yet exercised here.
   applied format to the same output; a split move fails one side (lost code,
   or a repeat the formatter may silently drop, as it does for imports). A
   sweep over the formatter fixtures with a range at every line checks it.
+- **Completion: what only a typed prefix selects.** The types of packages a
+  file does not import (the items that add their import) are the whole index
+  without a filter, so `services.GetCompletions` offers them only behind a
+  typed prefix (the simple name starts with it, case ignored). A list asked
+  for at a blank leaves them out and says `Incomplete` (`isIncomplete`), so
+  the client asks again once a letter is typed; a list for a prefix is
+  complete, since typing on only narrows it. The services layer always
+  renders snippets (a call with a placeholder per parameter, the templates);
+  the server drops them, and the templates with them, for a client without
+  `snippetSupport`.
 - **A type's name is two symbols.** The binder merges every member named like
   its type into one member symbol: the constructors, and a method, field, enum
   constant or record component (with its accessor) of that name. Constructor

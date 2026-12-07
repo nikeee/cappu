@@ -45,6 +45,7 @@ type Server struct {
 
 	dynamicFormatting  bool                 // client registers formatting dynamically (limited to Java documents)
 	clientRenamesFiles bool                 // client applies RenameFile in documentChanges
+	snippets           bool                 // client takes snippets as completion insert text
 	versions           map[compiler.URI]int // open document versions, for versioned edits
 }
 
@@ -238,6 +239,7 @@ func (s *Server) onInitialize(params json.RawMessage) (any, *lsp.ResponseError) 
 	s.initialized = true
 	textDocument := p.Capabilities.TextDocument
 	s.dynamicFormatting = textDocument.Formatting.DynamicRegistration && textDocument.RangeFormatting.DynamicRegistration
+	s.snippets = textDocument.Completion.CompletionItem.SnippetSupport
 	edit := p.Capabilities.Workspace.WorkspaceEdit
 	s.clientRenamesFiles = edit.DocumentChanges && slices.Contains(edit.ResourceOperations, "rename")
 

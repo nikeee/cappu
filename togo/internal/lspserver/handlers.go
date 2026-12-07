@@ -152,18 +152,31 @@ func (s *Server) onCompletion(params json.RawMessage) (any, *lsp.ResponseError) 
 	p := decode[lsp.TextDocumentPositionParams](params)
 	sourceFile, offset, ok := s.sourceAndOffset(compiler.URI(p.TextDocument.URI), p.Position)
 	if !ok {
-		return []lsp.CompletionItem{}, nil
+		return lsp.CompletionList{Items: []lsp.CompletionItem{}}, nil
 	}
-	var out []lsp.CompletionItem
-	for _, it := range services.GetCompletions(s.program, s.checker, sourceFile, offset, s.config) {
-		item := lsp.CompletionItem{Label: it.Label, Kind: int(it.Kind)}
+	text := sourceFile.AsSourceFile().Text
+	lineStarts := sourceFile.AsSourceFile().LineStarts()
+	list := services.GetCompletions(s.program, s.checker, sourceFile, offset, s.config)
+	out := lsp.CompletionList{IsIncomplete: list.Incomplete, Items: []lsp.CompletionItem{}}
+	for _, it := range list.Items {
+		if it.Kind == services.CompletionItemKindSnippet && !s.snippets {
+			continue // a template is nothing but its snippet
+		}
+		item := lsp.CompletionItem{Label: it.Label, Kind: int(it.Kind), Detail: it.Detail, SortText: it.SortText}
 		if it.Deprecated {
 			item.Tags = []int{lsp.CompletionItemTagDeprecated}
 		}
-		out = append(out, item)
-	}
-	if out == nil {
-		out = []lsp.CompletionItem{}
+		if it.Documentation != "" {
+			item.Documentation = &lsp.MarkupContent{Kind: lsp.MarkupKindMarkdown, Value: it.Documentation}
+		}
+		// The client filters on the label, never on the inserted snippet.
+		if it.Snippet != "" && s.snippets {
+			item.InsertText, item.InsertTextFormat, item.FilterText = it.Snippet, lsp.InsertTextFormatSnippet, it.Label
+		}
+		for _, c := range it.AdditionalChanges {
+			item.AdditionalTextEdits = append(item.AdditionalTextEdits, lsp.TextEdit{Range: lspRange(text, lineStarts, c.Start, c.End), NewText: c.NewText})
+		}
+		out.Items = append(out.Items, item)
 	}
 	return out, nil
 }

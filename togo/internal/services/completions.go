@@ -8,9 +8,11 @@ package services
 // Port of src/services/completions.ts.
 
 import (
+	"fmt"
 	"io/fs"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/nikeee/cappu/internal/compiler"
@@ -28,6 +30,7 @@ const (
 	CompletionItemKindClass         CompletionItemKind = 7
 	CompletionItemKindInterface     CompletionItemKind = 8
 	CompletionItemKindEnum          CompletionItemKind = 10
+	CompletionItemKindSnippet       CompletionItemKind = 15
 	CompletionItemKindFile          CompletionItemKind = 17
 	CompletionItemKindEnumMember    CompletionItemKind = 20
 	CompletionItemKindTypeParameter CompletionItemKind = 25
@@ -40,6 +43,28 @@ type CompletionItem struct {
 	// Deprecated is true when the symbol carries a @Deprecated annotation
 	// (client renders it struck out).
 	Deprecated bool
+	// Detail is what the label names: a method's signature, the type of a
+	// variable, field or enum constant, a type's qualified name.
+	Detail string
+	// Documentation is the declaration's Javadoc, cleaned.
+	Documentation string
+	// Snippet, when set, is inserted in place of the label, in LSP snippet
+	// syntax: a method's call with a placeholder per parameter, or a template.
+	Snippet string
+	// SortText orders the list: the names whose type fits where the
+	// completion goes, then the other names, then the types that need an
+	// import; by name within each, a method's overloads in declaration order.
+	SortText string
+	// AdditionalChanges add the import a type from another package needs.
+	AdditionalChanges []TextChange
+}
+
+// CompletionList is the answer to a completion request. Incomplete marks a
+// list that leaves out what only a typed prefix selects (the types to
+// import), so the client asks again once a prefix is typed.
+type CompletionList struct {
+	Items      []CompletionItem
+	Incomplete bool
 }
 
 func completionKind(flags compiler.SymbolFlags) CompletionItemKind {
@@ -82,12 +107,280 @@ func (o *orderedSymbols) set(name string, symbol *compiler.Symbol) {
 	o.names = append(o.names, name)
 }
 
-func (o *orderedSymbols) items() []CompletionItem {
+func (o *orderedSymbols) items(ctx completionContext) []CompletionItem {
 	out := make([]CompletionItem, 0, len(o.names))
 	for _, name := range o.names {
-		symbol := o.byKey[name]
+		out = append(out, ctx.symbolItems(name, o.byKey[name])...)
+	}
+	return out
+}
+
+// The ranks SortText starts with.
+const (
+	rankExpected = iota // a name whose type fits where the completion goes
+	rankVisible         // any other name in scope, and the templates
+	rankImport          // a type that needs an import
+)
+
+func sortText(rank int, label, tiebreak string) string {
+	return strconv.Itoa(rank) + strings.ToLower(label) + " " + tiebreak
+}
+
+// completionContext is what an item depends on besides its symbol.
+type completionContext struct {
+	checker *compiler.Checker
+	// expected is the type the completed expression must have, or nil.
+	expected *compiler.Type
+	// call is set where a method's name starts a call: no "(" follows and
+	// no "::" precedes it.
+	call bool
+}
+
+func (ctx completionContext) rank(t *compiler.Type) int {
+	if ctx.expected != nil && t != nil && t.Kind != compiler.TypeKindError && !isVoid(t) &&
+		ctx.checker.IsAssignableTo(t, ctx.expected) {
+		return rankExpected
+	}
+	return rankVisible
+}
+
+func isVoid(t *compiler.Type) bool { return t.Kind == compiler.TypeKindPrimitive && t.Name == "void" }
+
+const valueFlags = compiler.SymbolFlagsField | compiler.SymbolFlagsEnumConstant |
+	compiler.SymbolFlagsParameter | compiler.SymbolFlagsLocalVariable
+
+// symbolItems renders a symbol: a method as one item per overload, anything
+// else as one item.
+func (ctx completionContext) symbolItems(name string, symbol *compiler.Symbol) []CompletionItem {
+	_, deprecated := compiler.SymbolDeprecation(symbol)
+	kind := completionKind(symbol.Flags)
+	var out []CompletionItem
+	if kind == CompletionItemKindMethod {
+		for _, d := range symbol.Declarations {
+			if d.Kind != compiler.MethodDeclaration {
+				continue
+			}
+			md := d.AsMethodDeclaration()
+			signature, _ := ctx.checker.SignatureOfDeclaration(d)
+			var returns *compiler.Type
+			if md.ReturnType != nil {
+				returns = ctx.checker.ResolveType(md.ReturnType, d)
+			}
+			item := CompletionItem{
+				Label: name, Kind: kind, Deprecated: deprecated, Detail: signature,
+				Documentation: documentation(ctx.checker, d),
+				SortText:      sortText(ctx.rank(returns), name, fmt.Sprintf("%04d", len(out))),
+			}
+			if ctx.call {
+				item.Snippet = callSnippet(name, md)
+			}
+			out = append(out, item)
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	item := CompletionItem{Label: name, Kind: kind, Deprecated: deprecated, Documentation: documentation(ctx.checker, symbolDeclaration(symbol))}
+	var value *compiler.Type
+	switch {
+	case symbol.Flags&typeFlags != 0:
+		item.Detail = qualifiedName(symbol)
+	case symbol.Flags&valueFlags != 0:
+		if t := ctx.checker.TypeStringOfSymbol(symbol); t != "<error>" {
+			item.Detail = t
+		}
+		value = ctx.checker.GetTypeOfSymbol(symbol)
+	}
+	item.SortText = sortText(ctx.rank(value), name, "")
+	return []CompletionItem{item}
+}
+
+// documentation is a declaration's Javadoc. A field's stands before the
+// field declaration, so its first declarator takes it from there.
+func documentation(checker *compiler.Checker, declaration *compiler.Node) string {
+	if declaration == nil {
+		return ""
+	}
+	if parent := declaration.Parent; declaration.Kind == compiler.VariableDeclarator && parent != nil &&
+		parent.Kind == compiler.FieldDeclaration && parent.AsFieldDeclaration().Declarators.Nodes[0] == declaration {
+		declaration = parent
+	}
+	doc, _ := checker.GetDocumentationOfNode(declaration)
+	return doc
+}
+
+// qualifiedName is a type's name behind its package and enclosing types.
+func qualifiedName(symbol *compiler.Symbol) string {
+	name := symbol.EscapedName
+	for p := symbol.Parent; p != nil && p.EscapedName != "" && p.Flags&(typeFlags|compiler.SymbolFlagsPackage) != 0; p = p.Parent {
+		name = p.EscapedName + "." + name
+	}
+	return name
+}
+
+var snippetEscaper = strings.NewReplacer(`\`, `\\`, `$`, `\$`, `}`, `\}`)
+
+// callSnippet calls the method with a placeholder per parameter, named like
+// the parameter: add(${1:a}, ${2:b}).
+func callSnippet(name string, method *compiler.MethodDeclarationData) string {
+	var params []string
+	if method.Parameters != nil {
+		for i, p := range method.Parameters.Nodes {
+			label := "arg" + strconv.Itoa(i)
+			if n := p.AsParameter().Name; n != nil {
+				label = n.AsIdentifier().Text
+			}
+			params = append(params, "${"+strconv.Itoa(i+1)+":"+snippetEscaper.Replace(label)+"}")
+		}
+	}
+	return snippetEscaper.Replace(name) + "(" + strings.Join(params, ", ") + ")"
+}
+
+// templates are snippets for common code, offered by where they can stand.
+var (
+	statementTemplates = []CompletionItem{
+		{Label: "sout", Detail: "System.out.println", Snippet: "System.out.println($0);"},
+		{Label: "fori", Detail: "for loop over an index", Snippet: "for (int ${1:i} = 0; ${1:i} < ${2:n}; ${1:i}++) {\n\t$0\n}"},
+		{Label: "foreach", Detail: "for loop over the elements", Snippet: "for (${1:var} ${2:item} : ${3:items}) {\n\t$0\n}"},
+		{Label: "try", Detail: "try/catch", Snippet: "try {\n\t$0\n} catch (${1:Exception} ${2:e}) {\n}"},
+	}
+	memberTemplates = []CompletionItem{
+		{Label: "main", Detail: "main method", Snippet: "public static void main(String[] args) {\n\t$0\n}"},
+	}
+)
+
+func templateItems(templates []CompletionItem) []CompletionItem {
+	out := make([]CompletionItem, len(templates))
+	for i, t := range templates {
+		t.Kind = CompletionItemKindSnippet
+		t.SortText = sortText(rankVisible, t.Label, "")
+		out[i] = t
+	}
+	return out
+}
+
+// prevNonSpace is the last byte before offset that is no whitespace, 0 at
+// the start of the text.
+func prevNonSpace(text string, offset int) byte {
+	for i := offset - 1; i >= 0; i-- {
+		if !isSpace(text[i]) {
+			return text[i]
+		}
+	}
+	return 0
+}
+
+// atStatementStart reports whether a statement can start where the word
+// being typed is: node is that word, an expression statement of its own, or,
+// with nothing typed, the block itself after a `{`, `}` or `;`.
+func atStatementStart(node *compiler.Node, text string, wordStart int) bool {
+	if node.Kind == compiler.Identifier {
+		p := node.Parent
+		return p != nil && p.Kind == compiler.ExpressionStatement && p.AsExpressionStatement().Expression == node
+	}
+	return node.Kind == compiler.Block && strings.IndexByte("{};", prevNonSpace(text, wordStart)) >= 0
+}
+
+// atMemberStart is atStatementStart for a member of a type: the word is the
+// type of a field declaration of nothing else (its one declarator has no
+// name), or with nothing typed, the type's body after a `{`, `}` or `;`.
+func atMemberStart(node *compiler.Node, text string, wordStart int) bool {
+	if node.Kind == compiler.Identifier {
+		ref := node.Parent
+		if ref == nil || ref.Kind != compiler.TypeReference || ref.Parent == nil || ref.Parent.Kind != compiler.FieldDeclaration {
+			return false
+		}
+		field := ref.Parent.AsFieldDeclaration()
+		nameless := field.Declarators.Len() == 0 || field.Declarators.Len() == 1 && field.Declarators.Nodes[0].Pos == field.Declarators.Nodes[0].End
+		return field.Type == ref && field.Modifiers.Len() == 0 && nameless && completionsIsTypeDeclaration(ref.Parent.Parent.Kind)
+	}
+	return completionsIsTypeDeclaration(node.Kind) && strings.IndexByte("{};", prevNonSpace(text, wordStart)) >= 0
+}
+
+// expectedType is the type the completed expression must have, or nil: a
+// variable's declared type for its initializer, the left side's for the
+// right side of an assignment, the method's return type for a return value.
+// e is the expression being completed and context its parent; with nothing
+// typed, e is nil and context the node before the cursor.
+func expectedType(checker *compiler.Checker, e, context *compiler.Node, after byte) *compiler.Type {
+	var t *compiler.Type
+	switch context.Kind {
+	case compiler.VariableDeclarator:
+		if d := context.AsVariableDeclarator(); context.Symbol != nil && (e == nil && after == '=' || e != nil && d.Initializer == e) {
+			t = checker.GetTypeOfSymbol(context.Symbol)
+		}
+	case compiler.AssignmentExpression:
+		if a := context.AsAssignmentExpression(); a.OperatorToken == compiler.EqualsToken && (e == nil && after == '=' || e != nil && a.Right == e) {
+			t = checker.GetTypeOfExpression(a.Left)
+		}
+	case compiler.ReturnStatement:
+		if e == nil || context.AsReturnStatement().Expression == e {
+			t = returnTypeOf(checker, context)
+		}
+	}
+	if t == nil || t.Kind == compiler.TypeKindError || isVoid(t) {
+		return nil
+	}
+	return t
+}
+
+// returnTypeOf is the return type of the method a return statement is in,
+// nil in a lambda.
+func returnTypeOf(checker *compiler.Checker, statement *compiler.Node) *compiler.Type {
+	for n := statement.Parent; n != nil; n = n.Parent {
+		switch n.Kind {
+		case compiler.MethodDeclaration:
+			if rt := n.AsMethodDeclaration().ReturnType; rt != nil {
+				return checker.ResolveType(rt, n)
+			}
+			return nil
+		case compiler.LambdaExpression, compiler.ConstructorDeclaration, compiler.InitializerBlock:
+			return nil
+		}
+	}
+	return nil
+}
+
+func inImportOrPackage(node *compiler.Node) bool {
+	for n := node; n != nil; n = n.Parent {
+		if n.Kind == compiler.ImportDeclaration || n.Kind == compiler.PackageDeclaration {
+			return true
+		}
+	}
+	return false
+}
+
+// importableTypes are the types of other packages whose simple name starts
+// with prefix (ignoring case) and is no type in scope yet, each with the
+// import it needs.
+func importableTypes(program *compiler.Program, checker *compiler.Checker, sourceFile *compiler.SourceFileData, prefix string, visible *orderedSymbols) []CompletionItem {
+	index := program.GetGlobalIndex()
+	here := filePackage(sourceFile)
+	var fqns []string
+	for _, fqn := range index.GetAllTypeFqns() {
+		name := string(fqn)
+		pkg := packageOf(name)
+		simple := name[len(pkg)+1:]
+		if pkg == "" || pkg == here || pkg == "java.lang" || len(simple) < len(prefix) || !strings.EqualFold(simple[:len(prefix)], prefix) {
+			continue
+		}
+		if v, ok := visible.byKey[simple]; ok && v.Flags&(typeFlags|compiler.SymbolFlagsTypeParameter) != 0 {
+			continue
+		}
+		fqns = append(fqns, name)
+	}
+	slices.Sort(fqns)
+	out := make([]CompletionItem, 0, len(fqns))
+	for _, fqn := range fqns {
+		symbol := index.GetType(compiler.Fqn(fqn))
+		simple := fqn[strings.LastIndex(fqn, ".")+1:]
 		_, deprecated := compiler.SymbolDeprecation(symbol)
-		out = append(out, CompletionItem{Label: name, Kind: completionKind(symbol.Flags), Deprecated: deprecated})
+		out = append(out, CompletionItem{
+			Label: simple, Kind: completionKind(symbol.Flags), Deprecated: deprecated, Detail: fqn,
+			Documentation:     documentation(checker, symbolDeclaration(symbol)),
+			SortText:          sortText(rankImport, simple, fqn),
+			AdditionalChanges: []TextChange{importInsertion(sourceFile, "import "+fqn+";")},
+		})
 	}
 	return out
 }
@@ -225,8 +518,9 @@ func isIdentChar(b byte) bool {
 
 // GetCompletions returns completions at an offset. cfg (may be nil) enables the
 // classpath-resource completion inside getResource(AsStream) strings.
-func GetCompletions(program *compiler.Program, checker *compiler.Checker, sourceFile *compiler.Node, offset int, cfg *config.Config) []CompletionItem {
-	text := sourceFile.AsSourceFile().Text
+func GetCompletions(program *compiler.Program, checker *compiler.Checker, sourceFile *compiler.Node, offset int, cfg *config.Config) CompletionList {
+	data := sourceFile.AsSourceFile()
+	text := data.Text
 
 	if cfg != nil {
 		back := offset - 1
@@ -235,21 +529,32 @@ func GetCompletions(program *compiler.Program, checker *compiler.Checker, source
 		}
 		str := enclosingStringLiteral(compiler.GetNodeAtPosition(sourceFile, back))
 		if str != nil && isResourceArgument(str) {
-			return classpathResources(cfg)
+			return CompletionList{Items: classpathResources(cfg)}
 		}
 	}
 
-	i := offset - 1
-	for i >= 0 && isIdentChar(text[i]) {
-		i--
+	wordStart := offset
+	for wordStart > 0 && isIdentChar(text[wordStart-1]) {
+		wordStart--
 	}
+	wordEnd := offset
+	for wordEnd < len(text) && isIdentChar(text[wordEnd]) {
+		wordEnd++
+	}
+	next := wordEnd
+	for next < len(text) && isSpace(text[next]) {
+		next++
+	}
+	i := wordStart - 1
 	for i >= 0 && isSpace(text[i]) {
 		i--
 	}
+	ctx := completionContext{checker: checker, call: (next >= len(text) || text[next] != '(') && (i < 1 || text[i-1:i+1] != "::")}
+
 	if i >= 0 && text[i] == '.' {
 		dot := i
 		if dot == 0 {
-			return nil
+			return CompletionList{}
 		}
 		expr := compiler.GetNodeAtPosition(sourceFile, dot-1)
 		for expr.Parent != nil && expr.Parent.End == dot && isExpressionKind(expr.Parent.Kind) {
@@ -257,11 +562,14 @@ func GetCompletions(program *compiler.Program, checker *compiler.Checker, source
 		}
 		typ := checker.GetTypeOfExpression(expr)
 		if typ.Kind != compiler.TypeKindClass {
-			return nil
+			return CompletionList{}
+		}
+		if access := expr.Parent; access != nil && access.Kind == compiler.PropertyAccessExpression && access.AsPropertyAccessExpression().Expression == expr {
+			ctx.expected = expectedType(checker, access, access.Parent, 0)
 		}
 		members := newOrderedSymbols()
 		gatherTypeMembers(typ.Symbol, program, members, map[*compiler.Symbol]bool{}, false)
-		return members.items()
+		return CompletionList{Items: members.items(ctx)}
 	}
 
 	back := offset - 1
@@ -269,5 +577,26 @@ func GetCompletions(program *compiler.Program, checker *compiler.Checker, source
 		back = 0
 	}
 	node := compiler.GetNodeAtPosition(sourceFile, back)
-	return collectScopeSymbols(node, program).items()
+	switch {
+	case node.Kind == compiler.Identifier && node.Parent != nil:
+		ctx.expected = expectedType(checker, node, node.Parent, 0)
+	case wordStart == offset && i >= 0:
+		ctx.expected = expectedType(checker, nil, compiler.GetNodeAtPosition(sourceFile, i), text[i])
+	}
+	visible := collectScopeSymbols(node, program)
+	list := CompletionList{Items: visible.items(ctx)}
+	if atStatementStart(node, text, wordStart) {
+		list.Items = append(list.Items, templateItems(statementTemplates)...)
+	}
+	if atMemberStart(node, text, wordStart) {
+		list.Items = append(list.Items, templateItems(memberTemplates)...)
+	}
+	if !inImportOrPackage(node) {
+		if wordStart == offset {
+			list.Incomplete = true
+		} else {
+			list.Items = append(list.Items, importableTypes(program, checker, data, text[wordStart:offset], visible)...)
+		}
+	}
+	return list
 }

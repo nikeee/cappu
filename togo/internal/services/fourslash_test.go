@@ -82,6 +82,7 @@ var completionKindNames = map[CompletionItemKind]string{
 	CompletionItemKindEnum:          "enum",
 	CompletionItemKindEnumMember:    "enum-constant",
 	CompletionItemKindTypeParameter: "type-parameter",
+	CompletionItemKindSnippet:       "snippet",
 }
 
 func serializeCompletions(items []CompletionItem) string {
@@ -117,7 +118,7 @@ func TestFourslashCompletions(t *testing.T) {
 
 			var sections []string
 			for _, m := range markers {
-				items := GetCompletions(program, checker, sourceFile, m.offset, nil)
+				items := GetCompletions(program, checker, sourceFile, m.offset, nil).Items
 				sections = append(sections, "=== "+m.name+" ===\n"+serializeCompletions(items))
 			}
 			actual := strings.Join(sections, "\n\n") + "\n"

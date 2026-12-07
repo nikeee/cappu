@@ -61,5 +61,9 @@
   method helper
   method m
   method toString
+  snippet foreach
+  snippet fori
+  snippet sout
+  snippet try
   variable local
   variable param

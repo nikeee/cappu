@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -210,18 +211,93 @@ func TestServerCompletion(t *testing.T) {
 		TextDocument: lsp.TextDocumentIdentifier{URI: "file:///C.java"},
 		Position:     posOf(serverSrc, "count = twice"), // scope completion
 	})
-	var items []lsp.CompletionItem
-	if err := json.Unmarshal(result, &items); err != nil {
+	var list lsp.CompletionList
+	if err := json.Unmarshal(result, &list); err != nil {
 		t.Fatal(err)
 	}
 	found := false
-	for _, it := range items {
+	for _, it := range list.Items {
 		if it.Label == "twice" {
 			found = true
 		}
 	}
 	if !found {
-		t.Errorf("completion should offer 'twice', got %d items", len(items))
+		t.Errorf("completion should offer 'twice', got %d items", len(list.Items))
+	}
+}
+
+// completionItems completes at the end of needle in the open document src.
+func completionItems(t *testing.T, c *testClient, uri, src, needle string) lsp.CompletionList {
+	t.Helper()
+	pos := posOf(src, needle)
+	pos.Character += len(needle)
+	var list lsp.CompletionList
+	if err := json.Unmarshal(c.request(t, "textDocument/completion", lsp.TextDocumentPositionParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: uri},
+		Position:     pos,
+	}), &list); err != nil {
+		t.Fatal(err)
+	}
+	return list
+}
+
+func completionItemsLabeled(list lsp.CompletionList, label string) []lsp.CompletionItem {
+	var out []lsp.CompletionItem
+	for _, it := range list.Items {
+		if it.Label == label {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// Items carry their signature or type, their Javadoc, a sort key, the call
+// as a snippet for a client that takes snippets, and the import a type from
+// another package needs (nikeee/cappu#90).
+func TestServerCompletionItemDetails(t *testing.T) {
+	src := "package app;\n\nclass C {\n  /** Adds them. */\n  int add(int a, int b) { return a + b; }\n  void m() { ad }\n  void n() { Hel }\n}\n"
+	helper := "package util;\npublic class Helper {}\n"
+	snippets := map[string]any{"capabilities": map[string]any{"textDocument": map[string]any{
+		"completion": map[string]any{"completionItem": map[string]any{"snippetSupport": true}},
+	}}}
+
+	c := startTestServer(t)
+	c.request(t, "initialize", snippets)
+	openDoc(t, c, "file:///util/Helper.java", helper)
+	openDoc(t, c, "file:///app/C.java", src)
+	adds := completionItemsLabeled(completionItems(t, c, "file:///app/C.java", src, "{ ad"), "add")
+	if len(adds) != 1 {
+		t.Fatalf("add items = %+v", adds)
+	}
+	want := lsp.CompletionItem{
+		Label: "add", Kind: 2, Detail: "int add(int a, int b)",
+		Documentation: &lsp.MarkupContent{Kind: lsp.MarkupKindMarkdown, Value: "Adds them."},
+		SortText:      adds[0].SortText, FilterText: "add",
+		InsertText: "add(${1:a}, ${2:b})", InsertTextFormat: lsp.InsertTextFormatSnippet,
+	}
+	if !reflect.DeepEqual(adds[0], want) || adds[0].SortText == "" {
+		t.Errorf("add = %+v, want %+v", adds[0], want)
+	}
+	helpers := completionItemsLabeled(completionItems(t, c, "file:///app/C.java", src, "{ Hel"), "Helper")
+	importEdit := []lsp.TextEdit{{Range: lsp.Range{Start: lsp.Position{Line: 0, Character: 12}, End: lsp.Position{Line: 0, Character: 12}}, NewText: "\n\nimport util.Helper;"}}
+	if len(helpers) != 1 || helpers[0].Detail != "util.Helper" || !reflect.DeepEqual(helpers[0].AdditionalTextEdits, importEdit) {
+		t.Errorf("Helper = %+v, want detail util.Helper and the edit %+v", helpers, importEdit)
+	}
+	blank := completionItems(t, c, "file:///app/C.java", src, "void m() {")
+	if !blank.IsIncomplete || len(completionItemsLabeled(blank, "sout")) != 1 {
+		t.Errorf("blank list: incomplete=%v sout=%v, want an incomplete list with the templates", blank.IsIncomplete, completionItemsLabeled(blank, "sout"))
+	}
+
+	// Without snippet support the label is inserted, and there are no templates.
+	c = startTestServer(t)
+	c.request(t, "initialize", lsp.InitializeParams{})
+	openDoc(t, c, "file:///app/C.java", src)
+	adds = completionItemsLabeled(completionItems(t, c, "file:///app/C.java", src, "{ ad"), "add")
+	if len(adds) != 1 || adds[0].InsertText != "" || adds[0].InsertTextFormat != 0 || adds[0].Detail != "int add(int a, int b)" {
+		t.Errorf("add without snippets = %+v", adds)
+	}
+	if sout := completionItemsLabeled(completionItems(t, c, "file:///app/C.java", src, "void m() {"), "sout"); len(sout) != 0 {
+		t.Errorf("sout without snippets = %+v, want none", sout)
 	}
 }
 
