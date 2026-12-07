@@ -8,6 +8,7 @@
 package processors
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -97,20 +98,27 @@ type Exec func(name string, args []string) ExecResult
 
 // DefaultExec runs name with args, capturing stderr.
 func DefaultExec(name string, args []string) ExecResult {
-	cmd := exec.Command(name, args...)
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	err := cmd.Run()
-	if err == nil {
-		zero := 0
-		return ExecResult{Status: &zero, Stderr: stderr.String()}
+	return ContextExec(context.Background())(name, args)
+}
+
+// ContextExec is DefaultExec with a process that ctx's end kills.
+func ContextExec(ctx context.Context) Exec {
+	return func(name string, args []string) ExecResult {
+		cmd := exec.CommandContext(ctx, name, args...)
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+		if err == nil {
+			zero := 0
+			return ExecResult{Status: &zero, Stderr: stderr.String()}
+		}
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			code := ee.ExitCode()
+			return ExecResult{Status: &code, Stderr: stderr.String()}
+		}
+		return ExecResult{Status: nil, Stderr: stderr.String(), Err: err} // spawn failure
 	}
-	var ee *exec.ExitError
-	if errors.As(err, &ee) {
-		code := ee.ExitCode()
-		return ExecResult{Status: &code, Stderr: stderr.String()}
-	}
-	return ExecResult{Status: nil, Stderr: stderr.String(), Err: err} // spawn failure
 }
 
 // ProcOnlyArgs builds the -proc:only generation arguments.

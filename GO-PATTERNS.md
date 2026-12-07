@@ -655,8 +655,23 @@ deliver `run/readStdin` to the running program. They share the output tree and
 the diagnostics bookkeeping, so a server mutex still runs them one at a time;
 async buys responsiveness, not parallel builds. A cancelled request answers
 normally with StatusCode 3 (BSP's Cancelled) rather than a JSON-RPC error, and
-the child is killed through `exec.CommandContext`; javac itself takes no
-context, so a cancelled compile finishes before it notices.
+the child is killed through `exec.CommandContext`. That includes javac:
+`compile.RunCompile` and `testing.CompileTests` take the request's context
+(callers without one pass `context.Background()`), and a killed javac must
+leave nothing a later build trusts. The main compile gets that for free, since
+javac writes into a temp dir that is copied out only after a run that was not
+cancelled; the test compile writes in place, so it removes its class dir when
+cancelled. Testing a cancel needs javac to be provably busy: an annotation
+processor (built by the test) that creates a marker file and then waits for a
+release file never ends on its own, so a response proves the kill.
+
+javac prints no column, only a caret line under the source line; javac writes a
+tab there for each tab before the caret and a space for every other char, so
+the caret's index is the column in Java chars: UTF-16 code units, the unit BSP
+(and LSP) positions use, whatever the console encoding did to the source line
+itself. `javacdiag` reads it into `CompileDiagnostic.Column`; cappu's own
+compiler counts code points there, which differs past the Basic Multilingual
+Plane.
 
 ## Source formatter (src/format -> internal/format)
 

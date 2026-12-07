@@ -2,6 +2,7 @@ package compile
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,7 +36,7 @@ func TestRunCompileExperimentalClasses(t *testing.T) {
 		t.Fatal(err)
 	}
 	outDir := filepath.Join(dir, "dist")
-	result := RunCompile([]string{src}, Options{OutDir: outDir, Config: cfg})
+	result := RunCompile(context.Background(), []string{src}, Options{OutDir: outDir, Config: cfg})
 	if !result.Success {
 		t.Fatalf("compile failed: %+v", result.Diagnostics)
 	}
@@ -64,7 +65,7 @@ func TestRunCompileReportsErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg, _ := config.Load("", dir)
-	result := RunCompile([]string{src}, Options{OutDir: filepath.Join(dir, "dist"), Config: cfg})
+	result := RunCompile(context.Background(), []string{src}, Options{OutDir: filepath.Join(dir, "dist"), Config: cfg})
 	if result.Success {
 		t.Error("expected a failing compile for an undefined symbol")
 	}
@@ -112,7 +113,7 @@ func TestRunCompileDebugInfoEmitsLocalVariableTable(t *testing.T) {
 		src := writeFile(t, dir, "L.java", "class L { int f() { int x = 1; return x; } }")
 		writeFile(t, dir, "cappu.json",
 			`{"compilerOptions":{"experimentalCompiler":{"enabled":true,"debugInfo":`+strconv.FormatBool(debugInfo)+`}}}`)
-		r := RunCompile([]string{src}, Options{OutDir: dir, Config: loadCfg(t, dir)})
+		r := RunCompile(context.Background(), []string{src}, Options{OutDir: dir, Config: loadCfg(t, dir)})
 		if !r.Success {
 			t.Fatalf("compile failed: %+v", r)
 		}
@@ -141,7 +142,7 @@ func TestRunCompileFullyQualifiedStaticCall(t *testing.T) {
 		"public class Main { public static void main(String[] a) { System.out.println(gen.Greeting.text()); } }")
 	greeting := filepath.Join(dir, "src/main/java/gen/Greeting.java")
 	writeFile(t, dir, "cappu.json", "{}")
-	r := RunCompile([]string{main, greeting}, Options{Experimental: boolp(true), OutDir: filepath.Join(dir, "dist"), Config: loadCfg(t, dir)})
+	r := RunCompile(context.Background(), []string{main, greeting}, Options{Experimental: boolp(true), OutDir: filepath.Join(dir, "dist"), Config: loadCfg(t, dir)})
 	if !r.Success {
 		t.Fatalf("fully-qualified static call should compile, got %+v", r)
 	}
@@ -166,7 +167,7 @@ func TestValidateAgainstJavac(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg, _ := config.Load("", dir)
-	result := RunCompile([]string{src}, Options{OutDir: dir, Config: cfg})
+	result := RunCompile(context.Background(), []string{src}, Options{OutDir: dir, Config: cfg})
 	if !result.Success {
 		t.Fatalf("compile failed: %+v", result.Diagnostics)
 	}
@@ -224,7 +225,7 @@ func zipNames(t *testing.T, jar string) []string {
 func TestRunCompileCleanReturnsWritten(t *testing.T) {
 	dir := t.TempDir()
 	src := writeFile(t, dir, "A.java", "class A { int x = 1; }")
-	r := RunCompile([]string{src}, Options{Experimental: boolp(true), OutDir: dir, Config: loadCfg(t, dir)})
+	r := RunCompile(context.Background(), []string{src}, Options{Experimental: boolp(true), OutDir: dir, Config: loadCfg(t, dir)})
 	if !r.Success || len(r.Written) != 1 || r.Written[0] != filepath.Join(dir, "A.class") {
 		t.Errorf("result = %+v", r)
 	}
@@ -236,7 +237,7 @@ func TestRunCompileCleanReturnsWritten(t *testing.T) {
 func TestRunCompileParseErrorLocated(t *testing.T) {
 	dir := t.TempDir()
 	src := writeFile(t, dir, "Broken.java", "class Broken {")
-	r := RunCompile([]string{src}, Options{Experimental: boolp(true), OutDir: dir, Config: loadCfg(t, dir)})
+	r := RunCompile(context.Background(), []string{src}, Options{Experimental: boolp(true), OutDir: dir, Config: loadCfg(t, dir)})
 	if r.Success || len(r.Written) != 0 || len(r.Diagnostics) == 0 {
 		t.Fatalf("expected a failing located diagnostic, got %+v", r)
 	}
@@ -249,11 +250,11 @@ func TestRunCompileParseErrorLocated(t *testing.T) {
 func TestRunCompileCheckerDiagAndTypeCheckOff(t *testing.T) {
 	dir := t.TempDir()
 	src := writeFile(t, dir, "C.java", `class C { int x = "s"; }`)
-	checked := RunCompile([]string{src}, Options{Experimental: boolp(true), OutDir: dir, Config: loadCfg(t, dir)})
+	checked := RunCompile(context.Background(), []string{src}, Options{Experimental: boolp(true), OutDir: dir, Config: loadCfg(t, dir)})
 	if checked.Success || !hasError(checked.Diagnostics) {
 		t.Errorf("checked compile should fail, got %+v", checked)
 	}
-	unchecked := RunCompile([]string{src}, Options{Experimental: boolp(true), OutDir: dir, TypeCheck: boolp(false), Config: loadCfg(t, dir)})
+	unchecked := RunCompile(context.Background(), []string{src}, Options{Experimental: boolp(true), OutDir: dir, TypeCheck: boolp(false), Config: loadCfg(t, dir)})
 	if !unchecked.Success {
 		t.Errorf("typeCheck:false should succeed, got %+v", unchecked)
 	}
@@ -262,7 +263,7 @@ func TestRunCompileCheckerDiagAndTypeCheckOff(t *testing.T) {
 func TestRunCompileFailOnDegrade(t *testing.T) {
 	dir := t.TempDir()
 	src := writeFile(t, dir, "D.java", "class D { D() { this(1); } D(int x) { } }")
-	r := RunCompile([]string{src}, Options{Experimental: boolp(true), OutDir: dir, FailOnDegrade: boolp(true), Config: loadCfg(t, dir)})
+	r := RunCompile(context.Background(), []string{src}, Options{Experimental: boolp(true), OutDir: dir, FailOnDegrade: boolp(true), Config: loadCfg(t, dir)})
 	if len(r.Degraded) == 0 {
 		return // construct became supported; nothing to assert
 	}
@@ -276,7 +277,7 @@ func TestRunCompileNullnessWarning(t *testing.T) {
 	dir := t.TempDir()
 	src := writeFile(t, dir, "A.java", "@NullMarked class A { void f(String s) {} void g() { f(null); } }")
 	writeFile(t, dir, "cappu.json", `{"compilerOptions":{"nullness":{"enabled":true}}}`)
-	r := RunCompile([]string{src}, Options{Experimental: boolp(true), OutDir: dir, Config: loadCfg(t, dir)})
+	r := RunCompile(context.Background(), []string{src}, Options{Experimental: boolp(true), OutDir: dir, Config: loadCfg(t, dir)})
 	if !r.Success { // warnings do not fail the build
 		t.Fatalf("expected success, got %+v", r)
 	}
@@ -291,7 +292,7 @@ func TestRunCompileNullnessWarning(t *testing.T) {
 func TestRunCompileNullnessOffByDefault(t *testing.T) {
 	dir := t.TempDir()
 	src := writeFile(t, dir, "A.java", "@NullMarked class A { void f(String s) {} void g() { f(null); } }")
-	r := RunCompile([]string{src}, Options{Experimental: boolp(true), OutDir: dir, Config: loadCfg(t, dir)})
+	r := RunCompile(context.Background(), []string{src}, Options{Experimental: boolp(true), OutDir: dir, Config: loadCfg(t, dir)})
 	if !r.Success {
 		t.Fatalf("expected success, got %+v", r)
 	}
@@ -328,7 +329,7 @@ func TestRunCompileAbsentDirsNoThrow(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, "cappu.json", `{ "compilerOptions": { "classPath": ["./nope"], "sourcePaths": ["./nada"] } }`)
 	src := writeFile(t, dir, "A.java", "class A { }")
-	r := RunCompile([]string{src}, Options{Experimental: boolp(true), OutDir: dir, Config: loadCfg(t, dir)})
+	r := RunCompile(context.Background(), []string{src}, Options{Experimental: boolp(true), OutDir: dir, Config: loadCfg(t, dir)})
 	if !r.Success {
 		t.Errorf("compile with absent dirs should succeed, got %+v", r)
 	}
@@ -337,7 +338,7 @@ func TestRunCompileAbsentDirsNoThrow(t *testing.T) {
 func TestRunCompileJarPacksClasses(t *testing.T) {
 	dir := t.TempDir()
 	src := writeFile(t, dir, "A.java", "package app; class A { }")
-	r := RunCompile([]string{src}, Options{Experimental: boolp(true), OutDir: filepath.Join(dir, "dist"), Output: "jar", Config: loadCfg(t, dir)})
+	r := RunCompile(context.Background(), []string{src}, Options{Experimental: boolp(true), OutDir: filepath.Join(dir, "dist"), Output: "jar", Config: loadCfg(t, dir)})
 	if !r.Success || len(r.Written) == 0 || !strings.HasSuffix(r.Written[0], ".jar") {
 		t.Fatalf("result = %+v", r)
 	}
@@ -352,14 +353,14 @@ func TestRunCompileReportsMainClass(t *testing.T) {
 	// an application: a single main(String[]) entry point is detected
 	app := t.TempDir()
 	src := writeFile(t, app, "App.java", "package app; public class App { public static void main(String[] a) {} }")
-	r := RunCompile([]string{src}, Options{Experimental: boolp(true), OutDir: filepath.Join(app, "dist"), Output: "jar", Config: loadCfg(t, app)})
+	r := RunCompile(context.Background(), []string{src}, Options{Experimental: boolp(true), OutDir: filepath.Join(app, "dist"), Output: "jar", Config: loadCfg(t, app)})
 	if !r.Success || r.MainClass != "app.App" {
 		t.Fatalf("app: MainClass = %q (success=%v)", r.MainClass, r.Success)
 	}
 	// a library: no main, so no Main-Class and no run hint
 	lib := t.TempDir()
 	libSrc := writeFile(t, lib, "Lib.java", "package app; public class Lib { }")
-	r = RunCompile([]string{libSrc}, Options{Experimental: boolp(true), OutDir: filepath.Join(lib, "dist"), Output: "jar", Config: loadCfg(t, lib)})
+	r = RunCompile(context.Background(), []string{libSrc}, Options{Experimental: boolp(true), OutDir: filepath.Join(lib, "dist"), Output: "jar", Config: loadCfg(t, lib)})
 	if !r.Success || r.MainClass != "" {
 		t.Fatalf("library: MainClass = %q (success=%v)", r.MainClass, r.Success)
 	}
@@ -371,7 +372,7 @@ func TestRunCompileResourcesCopied(t *testing.T) {
 	writeFile(t, dir, "src/main/resources/conf/app.properties", "k=v\n")
 	writeFile(t, dir, "src/main/resources/top.txt", "hi")
 	out := filepath.Join(dir, "dist")
-	r := RunCompile([]string{src}, Options{Experimental: boolp(true), OutDir: out, Config: loadCfg(t, dir)})
+	r := RunCompile(context.Background(), []string{src}, Options{Experimental: boolp(true), OutDir: out, Config: loadCfg(t, dir)})
 	if !r.Success {
 		t.Fatalf("compile failed: %+v", r)
 	}
@@ -381,7 +382,7 @@ func TestRunCompileResourcesCopied(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(out, "top.txt")); string(b) != "hi" {
 		t.Errorf("top.txt = %q", b)
 	}
-	jarred := RunCompile([]string{src}, Options{Experimental: boolp(true), OutDir: out, Output: "jar", Config: loadCfg(t, dir)})
+	jarred := RunCompile(context.Background(), []string{src}, Options{Experimental: boolp(true), OutDir: out, Output: "jar", Config: loadCfg(t, dir)})
 	got := append([]string{}, zipNames(t, jarred.Written[0])...)
 	sortStrings(got)
 	want := []string{"META-INF/MANIFEST.MF", "app/A.class", "conf/app.properties", "top.txt"}
@@ -398,7 +399,7 @@ func TestRunCompileMainClass(t *testing.T) {
 	// unique main -> detected
 	dir := t.TempDir()
 	src := writeFile(t, dir, "M.java", "package app; public class M { public static void main(String[] a) {} }")
-	r := RunCompile([]string{src}, Options{Experimental: boolp(true), OutDir: dir, Output: "jar", Config: loadCfg(t, dir)})
+	r := RunCompile(context.Background(), []string{src}, Options{Experimental: boolp(true), OutDir: dir, Output: "jar", Config: loadCfg(t, dir)})
 	if !r.Success || decodeManifest(t, r.Written[0]) != "Manifest-Version: 1.0\r\nMain-Class: app.M\r\n\r\n" {
 		t.Errorf("unique main manifest = %q", decodeManifest(t, r.Written[0]))
 	}
@@ -406,7 +407,7 @@ func TestRunCompileMainClass(t *testing.T) {
 	dir2 := t.TempDir()
 	a := writeFile(t, dir2, "A.java", "public class A { public static void main(String[] a) {} }")
 	b := writeFile(t, dir2, "B.java", "public class B { public static void main(String... a) {} }")
-	r2 := RunCompile([]string{a, b}, Options{Experimental: boolp(true), OutDir: dir2, Output: "jar", Config: loadCfg(t, dir2)})
+	r2 := RunCompile(context.Background(), []string{a, b}, Options{Experimental: boolp(true), OutDir: dir2, Output: "jar", Config: loadCfg(t, dir2)})
 	if !r2.Success || decodeManifest(t, r2.Written[0]) != "Manifest-Version: 1.0\r\n\r\n" {
 		t.Errorf("two-mains manifest = %q", decodeManifest(t, r2.Written[0]))
 	}
@@ -415,7 +416,7 @@ func TestRunCompileMainClass(t *testing.T) {
 	writeFile(t, dir3, "cappu.json", `{ "compilerOptions": { "mainClass": "B" } }`)
 	a3 := writeFile(t, dir3, "A.java", "public class A { public static void main(String[] a) {} }")
 	b3 := writeFile(t, dir3, "B.java", "public class B { public static void main(String[] a) {} }")
-	r3 := RunCompile([]string{a3, b3}, Options{Experimental: boolp(true), OutDir: dir3, Output: "jar", Config: loadCfg(t, dir3)})
+	r3 := RunCompile(context.Background(), []string{a3, b3}, Options{Experimental: boolp(true), OutDir: dir3, Output: "jar", Config: loadCfg(t, dir3)})
 	if !r3.Success || decodeManifest(t, r3.Written[0]) != "Manifest-Version: 1.0\r\nMain-Class: B\r\n\r\n" {
 		t.Errorf("configured-main manifest = %q", decodeManifest(t, r3.Written[0]))
 	}
@@ -425,7 +426,7 @@ func TestRunCompileMultipleMainsWarn(t *testing.T) {
 	dir := t.TempDir()
 	a := writeFile(t, dir, "A.java", "public class A { public static void main(String[] a) {} }")
 	b := writeFile(t, dir, "B.java", "public class B { public static void main(String[] a) {} }")
-	r := RunCompile([]string{a, b}, Options{Experimental: boolp(true), OutDir: filepath.Join(dir, "dist"), Output: "jar", Config: loadCfg(t, dir)})
+	r := RunCompile(context.Background(), []string{a, b}, Options{Experimental: boolp(true), OutDir: filepath.Join(dir, "dist"), Output: "jar", Config: loadCfg(t, dir)})
 	if !r.Success {
 		t.Fatalf("compile failed: %+v", r)
 	}
@@ -454,7 +455,7 @@ func TestRunCompileFatJarMergesDeps(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, dir, "cappu.json", "{}")
-	r := RunCompile([]string{src}, Options{Experimental: boolp(true), OutDir: filepath.Join(dir, "dist"), Output: "fat-jar", Config: loadCfg(t, dir)})
+	r := RunCompile(context.Background(), []string{src}, Options{Experimental: boolp(true), OutDir: filepath.Join(dir, "dist"), Output: "fat-jar", Config: loadCfg(t, dir)})
 	if !r.Success {
 		t.Fatalf("compile failed: %+v", r)
 	}
@@ -497,7 +498,7 @@ func TestRunCompileFatJarMergesDescriptors(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, dir, "cappu.json", "{}")
-	r := RunCompile([]string{src}, Options{Experimental: boolp(true), OutDir: filepath.Join(dir, "dist"), Output: "fat-jar", Config: loadCfg(t, dir)})
+	r := RunCompile(context.Background(), []string{src}, Options{Experimental: boolp(true), OutDir: filepath.Join(dir, "dist"), Output: "fat-jar", Config: loadCfg(t, dir)})
 	if !r.Success {
 		t.Fatalf("compile failed: %+v", r)
 	}
@@ -552,7 +553,7 @@ func TestDefaultCompileDelegatesToJavac(t *testing.T) {
 	}
 	dir := t.TempDir()
 	src := writeFile(t, dir, "M.java", "package app; public class M { public static void main(String[] a) {} }")
-	r := RunCompile([]string{src}, Options{OutDir: filepath.Join(dir, "dist"), Config: loadCfg(t, dir)})
+	r := RunCompile(context.Background(), []string{src}, Options{OutDir: filepath.Join(dir, "dist"), Config: loadCfg(t, dir)})
 	if !r.Success || len(r.Written) != 1 || r.Written[0] != filepath.Join(dir, "dist", "app", "M.class") {
 		t.Fatalf("result = %+v", r)
 	}
@@ -560,7 +561,7 @@ func TestDefaultCompileDelegatesToJavac(t *testing.T) {
 	if len(bs) < 4 || bs[0] != 0xca || bs[1] != 0xfe || bs[2] != 0xba || bs[3] != 0xbe {
 		t.Errorf("not a class file: % x", bs[:4])
 	}
-	jar := RunCompile([]string{src}, Options{OutDir: filepath.Join(dir, "dist2"), Output: "jar", Config: loadCfg(t, dir)})
+	jar := RunCompile(context.Background(), []string{src}, Options{OutDir: filepath.Join(dir, "dist2"), Output: "jar", Config: loadCfg(t, dir)})
 	if !jar.Success {
 		t.Fatalf("jar compile failed: %+v", jar)
 	}
@@ -577,7 +578,7 @@ func TestDefaultCompileReleaseTargetsOlderVersion(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, "cappu.json", `{ "compilerOptions": { "release": 17 } }`)
 	src := writeFile(t, dir, "R.java", "class R {}")
-	r := RunCompile([]string{src}, Options{OutDir: dir, Config: loadCfg(t, dir)})
+	r := RunCompile(context.Background(), []string{src}, Options{OutDir: dir, Config: loadCfg(t, dir)})
 	if !r.Success {
 		t.Fatalf("compile failed: %+v", r)
 	}
@@ -596,7 +597,7 @@ func TestDefaultCompilePassesJavacOptions(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, "cappu.json", `{ "compilerOptions": { "javacOptions": ["-parameters"] } }`)
 	src := writeFile(t, dir, "P.java", "class P { void m(int count) {} }")
-	r := RunCompile([]string{src}, Options{OutDir: dir, Config: loadCfg(t, dir)})
+	r := RunCompile(context.Background(), []string{src}, Options{OutDir: dir, Config: loadCfg(t, dir)})
 	if !r.Success {
 		t.Fatalf("compile failed: %+v", r)
 	}
@@ -612,7 +613,7 @@ func TestDefaultCompileSurfacesJavacDiagnostics(t *testing.T) {
 	}
 	dir := t.TempDir()
 	src := writeFile(t, dir, "B.java", `class B { void m() { int x = "s"; } }`)
-	r := RunCompile([]string{src}, Options{OutDir: dir, Config: loadCfg(t, dir)})
+	r := RunCompile(context.Background(), []string{src}, Options{OutDir: dir, Config: loadCfg(t, dir)})
 	if r.Success || len(r.Diagnostics) == 0 {
 		t.Fatalf("expected a javac diagnostic, got %+v", r)
 	}
@@ -726,7 +727,7 @@ func TestProcessorGeneratesSourceBothModes(t *testing.T) {
 	}
 
 	// default mode: one javac invocation runs the processor and compiles
-	byJavac := RunCompile([]string{main}, Options{OutDir: filepath.Join(project, "dist"), Config: cfg})
+	byJavac := RunCompile(context.Background(), []string{main}, Options{OutDir: filepath.Join(project, "dist"), Config: cfg})
 	if !byJavac.Success || !hasGreeting(byJavac.Written) {
 		t.Fatalf("javac mode = %+v", byJavac)
 	}
@@ -736,7 +737,7 @@ func TestProcessorGeneratesSourceBothModes(t *testing.T) {
 
 	// experimental mode: -proc:only generates, our compiler compiles both
 	_ = os.RemoveAll(filepath.Join(project, "dist"))
-	byOurs := RunCompile([]string{main}, Options{Experimental: boolp(true), OutDir: filepath.Join(project, "dist"), Config: cfg})
+	byOurs := RunCompile(context.Background(), []string{main}, Options{Experimental: boolp(true), OutDir: filepath.Join(project, "dist"), Config: cfg})
 	if !byOurs.Success || !hasGreeting(byOurs.Written) {
 		t.Fatalf("experimental mode = %+v", byOurs)
 	}
@@ -775,7 +776,51 @@ func TestParseJavacDiagnostics(t *testing.T) {
 	if len(out) != 1 {
 		t.Fatalf("got %d diagnostics, want 1: %+v", len(out), out)
 	}
-	if out[0].File != "A.java" || out[0].Line != 3 || out[0].Severity != "error" || out[0].Message != "cannot find symbol" {
+	if out[0].File != "A.java" || out[0].Line != 3 || out[0].Column != 11 || out[0].Severity != "error" || out[0].Message != "cannot find symbol" {
 		t.Errorf("parsed = %+v", out[0])
+	}
+}
+
+// The column is read off the caret line javac prints under the source line: a
+// tab before the caret stays a tab there, and a character outside the Basic
+// Multilingual Plane takes two places, as Java counts chars (UTF-16 code
+// units). javac wrote "?" for the non-ASCII characters of the source line
+// itself (a C locale); the caret line does not depend on it. A diagnostic
+// without a caret line has no column.
+func TestParseJavacDiagnosticsColumn(t *testing.T) {
+	out := ParseJavacDiagnostics("A.java:2: error: incompatible types: String cannot be converted to int\r\n" +
+		"\tint x = \"s\";\r\n\t        ^\r\n" +
+		"A.java:3: error: cannot find symbol\n  String s = \"??\"; int y = zz;\n                            ^\n" +
+		"  symbol:   variable zz\n  location: class A\n" +
+		"A.java:1: warning: [serial] serializable class A has no definition of serialVersionUID\n" +
+		"2 errors\n1 warning\n")
+	var columns []int
+	for _, d := range out {
+		columns = append(columns, d.Column)
+	}
+	if want := []int{10, 29, 0}; !slices.Equal(columns, want) {
+		t.Errorf("columns = %v, want %v (%+v)", columns, want, out)
+	}
+}
+
+// A cancelled compile stops before anything reaches the output directory, on
+// both the javac and the experimental path.
+func TestRunCompileCancelledWritesNothing(t *testing.T) {
+	if !hasJDK() {
+		t.Skip("javac not available")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, experimental := range []bool{false, true} {
+		dir := t.TempDir()
+		src := writeFile(t, dir, "M.java", "package app; public class M { public static void main(String[] a) {} }")
+		out := filepath.Join(dir, "out")
+		r := RunCompile(ctx, []string{src}, Options{OutDir: out, Experimental: boolp(experimental), Config: loadCfg(t, dir)})
+		if r.Success || len(r.Written) != 0 {
+			t.Errorf("experimental %v: result = %+v", experimental, r)
+		}
+		if _, err := os.Stat(out); !os.IsNotExist(err) {
+			t.Errorf("experimental %v: the output directory was created: %v", experimental, err)
+		}
 	}
 }

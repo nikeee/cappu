@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -84,7 +85,7 @@ func RunTest(cfg *config.Config, flags TestFlags) int {
 	// 1. main classes (annotation processors and resources included), into the
 	// derived .cappu/test-build/classes tree
 	if mainSources := build.SourceJavaFiles(cfg); len(mainSources) > 0 {
-		main := compile.RunCompile(mainSources, compile.Options{
+		main := compile.RunCompile(context.Background(), mainSources, compile.Options{
 			OutDir: testing.MainClassesDir(cfg),
 			Output: "classes",
 			Config: cfg,
@@ -100,7 +101,7 @@ func RunTest(cfg *config.Config, flags TestFlags) int {
 	}
 
 	// 2. test classes against main + .cappu/lib/classes + .cappu/lib/test-classes
-	if diagnostics := testing.CompileTests(cfg, testSources); len(diagnostics) > 0 {
+	if diagnostics := testing.CompileTests(context.Background(), cfg, testSources); len(diagnostics) > 0 {
 		renderDiagnostics(diagnostics)
 		for _, d := range diagnostics {
 			if d.Severity == "error" {

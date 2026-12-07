@@ -199,24 +199,43 @@ func (s *Server) onSources(params json.RawMessage) (any, *lsp.ResponseError) {
 	return map[string]any{"items": items}, nil
 }
 
+// onJavacOptions reports each target's javac run as the build makes it
+// (compile.JavacArgs for main, testing.CompileTestsArgs for test): its -d is the
+// class directory, its -cp the classpath, -sourcepath is left out
+// (buildTarget/sources lists the roots), and the rest are the options,
+// compilerOptions.javacOptions last and as written.
 func (s *Server) onJavacOptions(params json.RawMessage) (any, *lsp.ResponseError) {
 	items := []map[string]any{}
 	for _, id := range decode(params).Targets {
-		var classpath []string
-		var classDir string
+		var args []string
 		switch s.targetName(id) {
 		case "main":
-			classpath, classDir = build.CompileClassPath(s.cfg), testing.MainClassesDir(s.cfg)
+			args = compile.JavacArgs(s.cfg, testing.MainClassesDir(s.cfg))
 		case "test":
-			classpath, classDir = testing.TestRuntimeClassPath(s.cfg), testing.TestClassesDir(s.cfg)
+			args = testing.CompileTestsArgs(s.cfg, nil)
 		default:
 			continue
 		}
-		uris := make([]string, len(classpath))
-		for i, p := range classpath {
-			uris[i] = pathToURI(p)
+		own := len(args) - len(s.cfg.CompilerOptions.JavacOptions)
+		options, classpath, classDir := []string{}, []string{}, ""
+		for i := 0; i < own; i++ {
+			switch args[i] {
+			case "-d":
+				i++
+				classDir = args[i]
+			case "-cp":
+				i++
+				for _, p := range filepath.SplitList(args[i]) {
+					classpath = append(classpath, pathToURI(p))
+				}
+			case "-sourcepath":
+				i++
+			default:
+				options = append(options, args[i])
+			}
 		}
-		items = append(items, map[string]any{"target": id, "options": s.cfg.CompilerOptions.JavacOptions, "classpath": uris, "classDirectory": pathToURI(classDir)})
+		options = append(options, args[own:]...)
+		items = append(items, map[string]any{"target": id, "options": options, "classpath": classpath, "classDirectory": pathToURI(classDir)})
 	}
 	return map[string]any{"items": items}, nil
 }
@@ -253,30 +272,40 @@ func (s *Server) onTestClasses(params json.RawMessage) (any, *lsp.ResponseError)
 
 // compileTargets builds the requested targets in dependency order (main before
 // test, main at most once) and publishes their diagnostics. Main compiles into
-// the tree `cappu test` compiles tests against, so a test build reuses it.
-func (s *Server) compileTargets(p targetsParams) bool {
+// the tree `cappu test` compiles tests against, so a test build reuses it. The
+// end of ctx kills javac: the main classes stay as they were, the test classes
+// are gone (a test compile starts by wiping them), and nothing is published, so
+// the diagnostics of the last finished compile stay.
+func (s *Server) compileTargets(ctx context.Context, p targetsParams) bool {
 	want := map[string]bool{}
 	for _, id := range p.Targets {
 		want[s.targetName(id)] = true
 	}
 	if want["main"] || want["test"] {
 		var diags []compile.CompileDiagnostic
+		var written []string
 		ok := true
-		s.mainWritten = nil
 		if sources := build.SourceJavaFiles(s.cfg); len(sources) > 0 {
-			result := compile.RunCompile(sources, compile.Options{OutDir: testing.MainClassesDir(s.cfg), Output: "classes", Config: s.cfg})
+			result := compile.RunCompile(ctx, sources, compile.Options{OutDir: testing.MainClassesDir(s.cfg), Output: "classes", Config: s.cfg})
+			if ctx.Err() != nil {
+				return false
+			}
 			for _, w := range result.Warnings {
 				s.log(p.OriginID, 2, w)
 			}
-			diags, ok, s.mainWritten = result.Diagnostics, result.Success, result.Written
+			diags, ok, written = result.Diagnostics, result.Success, result.Written
 		}
+		s.mainWritten = written
 		s.publish("main", p.OriginID, diags)
 		if !ok {
 			return false
 		}
 	}
 	if want["test"] {
-		diags := testing.CompileTests(s.cfg, testing.FindTestSources(s.cfg))
+		diags := testing.CompileTests(ctx, s.cfg, testing.FindTestSources(s.cfg))
+		if ctx.Err() != nil {
+			return false
+		}
 		s.publish("test", p.OriginID, diags)
 		for _, d := range diags {
 			if d.Severity == "error" {
@@ -298,12 +327,11 @@ func status(ctx context.Context, ok bool) int {
 	return statusError
 }
 
-// ponytail: a cancelled compile still finishes its javac run (the compile
-// pipeline takes no context); the cancellation shows in the status code, and
-// test / run skip starting their child.
+// onCompile compiles the requested targets; a cancel kills javac and answers
+// StatusCode 3.
 func (s *Server) onCompile(ctx context.Context, params json.RawMessage) (any, *lsp.ResponseError) {
 	p := decode(params)
-	return map[string]any{"originId": p.OriginID, "statusCode": status(ctx, s.compileTargets(p))}, nil
+	return map[string]any{"originId": p.OriginID, "statusCode": status(ctx, s.compileTargets(ctx, p))}, nil
 }
 
 // testParams is buildTarget/test's TestParams beyond the targets: the
@@ -392,7 +420,7 @@ func (s *Server) onTest(ctx context.Context, params json.RawMessage) (any, *lsp.
 	if !isTest {
 		return result(true) // main has no tests
 	}
-	if !s.compileTargets(targetsParams{Targets: []targetID{s.id("test")}, OriginID: p.OriginID}) || ctx.Err() != nil {
+	if !s.compileTargets(ctx, targetsParams{Targets: []targetID{s.id("test")}, OriginID: p.OriginID}) || ctx.Err() != nil {
 		return result(false)
 	}
 	launcher, err := testing.ConsoleLauncherJar(s.cfg)
@@ -446,7 +474,7 @@ func (s *Server) onRun(ctx context.Context, params json.RawMessage) (any, *lsp.R
 	result := func(ok bool) (any, *lsp.ResponseError) {
 		return map[string]any{"originId": p.OriginID, "statusCode": status(ctx, ok)}, nil
 	}
-	if !s.compileTargets(targetsParams{Targets: []targetID{p.Target}, OriginID: p.OriginID}) || ctx.Err() != nil {
+	if !s.compileTargets(ctx, targetsParams{Targets: []targetID{p.Target}, OriginID: p.OriginID}) || ctx.Err() != nil {
 		return result(false)
 	}
 	outDir := testing.MainClassesDir(s.cfg)
@@ -557,8 +585,11 @@ func (s *Server) log(originID string, typ int, message string) {
 // publish sends one build/publishDiagnostics per file with diagnostics (reset:
 // true replaces the previous set), plus an empty reset for every file the
 // target reported last time but not now. Located-less diagnostics go to the log.
+// The range is the token the diagnostic points at (diagnosticRange), read from
+// the file as it is now.
 func (s *Server) publish(target, originID string, diags []compile.CompileDiagnostic) {
 	byFile := map[string][]lsp.Diagnostic{}
+	texts := map[string][]byte{} // nil: unreadable
 	for _, d := range diags {
 		severity := 1
 		if d.Severity == "warning" {
@@ -572,10 +603,18 @@ func (s *Server) publish(target, originID string, diags []compile.CompileDiagnos
 		if err != nil {
 			file = d.File
 		}
-		line, col := max(d.Line-1, 0), max(d.Column-1, 0)
-		pos := lsp.Position{Line: line, Character: col}
+		text, known := texts[file]
+		if !known {
+			text, _ = os.ReadFile(file)
+			texts[file] = text
+		}
+		pos := lsp.Position{Line: max(d.Line-1, 0), Character: max(d.Column-1, 0)}
+		rng := lsp.Range{Start: pos, End: pos} // javac's position, when the file cannot be read
+		if text != nil {
+			rng = diagnosticRange(string(text), d.Line, d.Column)
+		}
 		byFile[file] = append(byFile[file], lsp.Diagnostic{
-			Range: lsp.Range{Start: pos, End: pos}, Severity: severity, Code: d.Code, Source: "cappu", Message: d.Message,
+			Range: rng, Severity: severity, Code: d.Code, Source: "cappu", Message: d.Message,
 		})
 	}
 	previous := s.reported[target]

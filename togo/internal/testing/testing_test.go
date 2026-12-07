@@ -1,7 +1,9 @@
 package testing
 
 import (
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -49,9 +51,32 @@ func TestFindTestSources(t *testing.T) {
 func TestCompileTestsJavacUnavailable(t *testing.T) {
 	cfg := project(t)
 	cfg.CompilerOptions.Javac = "cappu-no-such-javac"
-	diags := CompileTests(cfg, []string{"X.java"})
+	diags := CompileTests(context.Background(), cfg, []string{"X.java"})
 	if len(diags) != 1 || diags[0].Severity != "error" || !strings.Contains(diags[0].Message, "compiling tests needs javac") {
 		t.Errorf("diags = %+v", diags)
+	}
+}
+
+// A cancelled test compile fails and leaves no test classes behind.
+func TestCompileTestsCancelled(t *testing.T) {
+	if _, err := exec.LookPath("javac"); err != nil {
+		t.Skip("javac not available")
+	}
+	cfg := project(t)
+	src := filepath.Join(cfg.BaseDir, "src", "test", "java", "T.java")
+	if err := os.MkdirAll(filepath.Dir(src), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src, []byte("class T {}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if diags := CompileTests(ctx, cfg, []string{src}); len(diags) != 1 || diags[0].Severity != "error" {
+		t.Errorf("diags = %+v", diags)
+	}
+	if _, err := os.Stat(TestClassesDir(cfg)); !os.IsNotExist(err) {
+		t.Errorf("the test classes directory is left behind: %v", err)
 	}
 }
 
@@ -59,7 +84,7 @@ func TestCompileTestsJavacUnavailable(t *testing.T) {
 func TestCompileTestsArgsPassJavacOptions(t *testing.T) {
 	cfg := project(t)
 	cfg.CompilerOptions.JavacOptions = []string{"-parameters", "-Xlint:all"}
-	args := compileTestsArgs(cfg, []string{"T.java"})
+	args := CompileTestsArgs(cfg, []string{"T.java"})
 	if got := args[len(args)-3:]; got[0] != "-parameters" || got[1] != "-Xlint:all" || got[2] != "T.java" {
 		t.Errorf("args = %v", args)
 	}
