@@ -42,7 +42,7 @@ the trace are usually enough.
    | 4 | `configurationDone` | the program runs |
    | 5 | wait for `stopped` | `body.reason` is `breakpoint`, `entry`, `step` or `exception`; `body.threadId` |
    | 6 | `threads`, `stackTrace { threadId, startFrame?, levels? }`, `scopes { frameId }`, `variables { variablesReference }` | frame `name` is `pkg.Class.method`, `line` is 1-based, `column` is the first column (1, or 0 after `initialize { columnsStartAt1: false }`); `levels` frames from `startFrame` are returned (all without `levels`), `totalFrames` is the depth of the whole stack; variables are `name`/`value`/`type` strings, see "Inspecting values" |
-   | 7 | `next { threadId }`, `stepIn`, `stepOut` or `continue { threadId }` | a step yields another `stopped` with reason `step`, see "Stepping" |
+   | 7 | `next { threadId }`, `stepIn`, `stepOut` or `continue { threadId }` | a step yields another `stopped` with reason `step`, see "Stepping". Either resumes every thread, from a `pause` too. A breakpoint that another thread hit while you looked at a stop waits for it to end and then is a `stopped` of its own, right after the response |
    | 8 | wait for `terminated`, then `disconnect`, then close stdin | program stdout arrives as `output` events during the run |
 
 4. **Stop cleanly.** The JVM exits when the program ends; after `disconnect`

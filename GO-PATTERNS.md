@@ -671,6 +671,23 @@ stay byte-comparable, like the LSP pair.
   never ends, once in 15 runs). An event that stops nothing (a false
   condition, a logpoint, a caught exception the JDK handles) is answered with
   exactly one `VirtualMachine.Resume`.
+- **A stop holds every other suspending event back until the client
+  resumes.** The other thread's event that a call lets in (the `size()` of a
+  summary is enough) is no stop of its own while the client looks at the
+  first: handled, it took the first stop's frames away, sent a second
+  `stopped`, and the one `continue` the client sends then took off one of two
+  suspensions: the VM stayed suspended for good. So from a `stopped` (`Session.inStop`) such composites
+  stay at the head of the queue (`Session.waiting`), the invocation code
+  takes their shares off a calling thread as for any queued composite, and
+  `continue`/a step resumes until `held` is 0 (a `pause` on top of a stop
+  included) and hands them to `processEvents` with `conn.AfterResponse`: a
+  `stopped` of one of them before the `continue` response would be overtaken
+  by the client's own "continued". One whose breakpoint the client removed
+  meanwhile passes. A call given up on belongs to the stop or the event it
+  was made for; its late return asks `Session.releases`, bumped where the VM
+  is resumed for those (continue, step, the resume that answers a logpoint),
+  whether to resume the thread, not a counter of stops: a condition that
+  timed out stops, and the program must stay where it stopped.
 - **A hit count of `== n` is a JDWP `Count` modifier** on the breakpoint
   request (the VM stays silent for the first n-1 hits and the request expires
   after the n-th); every other form, and any hit count next to a condition, is

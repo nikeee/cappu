@@ -140,19 +140,29 @@ type Session struct {
 	// suspended, the only ones a method can be invoked on. invoking are the
 	// threads running an invocation that is waited for, timedOut the ones
 	// whose invocation was given up on and has not returned yet. frameGen
-	// counts a thread's invocations (see frameHandle), stops the stops and
-	// resumes, so a late return can tell that the program went on. pinned are
-	// the objects kept from the collector until the next resume.
+	// counts a thread's invocations (see frameHandle). releases counts the
+	// resumes that end a stop (continue, a step) or answer an event that
+	// stopped nothing: a call belongs to the stop or the event in effect when
+	// it is made, and the late return of one given up on tells by it whether
+	// that was released (lateReturn). pinned are the objects kept from the
+	// collector until the next resume.
 	eventThreads map[uint64]bool
 	invoking     map[uint64]int
 	timedOut     map[uint64]bool
 	frameGen     map[uint64]int
-	stops        int
+	releases     int
 	pinned       []uint64
 	// held counts the suspensions of the whole VM that are in effect: one of
 	// each event that suspended it and was not answered with a resume yet, and
-	// of each pause. It is what every thread's suspend count should be.
+	// of each pause. With one for each composite still queued that suspended
+	// the VM, it is what every thread's suspend count should be.
 	held int
+	// inStop is set from a `stopped` event until the response to the continue
+	// or step that ends the stop is written. Meanwhile the composites that
+	// suspended the VM wait in the queue (waiting), except the ones of methods
+	// invoked for the debugger: the client looks at the program as it was
+	// stopped, and a second stop would take the first one's frames away.
+	inStop bool
 	// summaryThread is the thread a value's summary may run a method on
 	// (invokedSize) while a request renders values; 0 when it must not, as
 	// for a hover.
@@ -181,11 +191,14 @@ type Session struct {
 	// would never arrive - a deadlock. Enqueue never blocks.
 	// evNotify wakes a method invocation that waits under mu: the events its
 	// method causes (a class it loads) have to be handled for it to return.
+	// waiting is the number of composites at the head of the queue that wait
+	// for the stop to end (inStop).
 	evMu     sync.Mutex
 	evCond   *sync.Cond
 	evQueue  [][]byte
 	evClosed bool
 	evNotify chan struct{}
+	waiting  int
 }
 
 func NewSession(conn *dap.Conn, cfg *config.Config) *Session {
@@ -914,10 +927,36 @@ func (s *Session) onContinue(json.RawMessage) (any, error) {
 		return nil, errNotLaunched
 	}
 	s.clearStopState()
-	if err := s.resumeVM(); err != nil {
+	if err := s.release(); err != nil {
 		return nil, err
 	}
 	return dap.ContinueResponseBody{AllThreadsContinued: true}, nil
+}
+
+// release resumes the program from the stop and every pause in effect, and
+// lets the events that waited for the stop to end be handled once the
+// response is written: a `stopped` event of one of them must not overtake it.
+// Caller holds s.mu.
+func (s *Session) release() error {
+	s.releases++
+	s.conn.AfterResponse(s.endStop)
+	for s.held > 0 {
+		if err := s.resumeVM(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// endStop hands the composites that waited for the stop to processEvents.
+func (s *Session) endStop() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.inStop = false
+	s.evMu.Lock()
+	s.waiting = 0
+	s.evMu.Unlock()
+	s.evCond.Signal()
 }
 
 func (s *Session) onStep(raw json.RawMessage, depth int32) (any, error) {
@@ -937,7 +976,7 @@ func (s *Session) onStep(raw json.RawMessage, depth int32) (any, error) {
 	}
 	s.stepDepth = depth
 	s.clearStopState()
-	if err := s.resumeVM(); err != nil {
+	if err := s.release(); err != nil {
 		return nil, err
 	}
 	return struct{}{}, nil
@@ -1008,6 +1047,7 @@ func (s *Session) onPause(raw json.RawMessage) (any, error) {
 		return nil, err
 	}
 	s.held++
+	s.inStop = true
 	s.conn.SendEvent("stopped", dap.StoppedEventBody{Reason: "pause", ThreadID: args.ThreadID, AllThreadsStopped: true})
 	return struct{}{}, nil
 }
@@ -1060,10 +1100,10 @@ func (s *Session) stopEvents() {
 func (s *Session) processEvents() {
 	for {
 		s.evMu.Lock()
-		for len(s.evQueue) == 0 && !s.evClosed {
+		for len(s.evQueue) <= s.waiting && !s.evClosed {
 			s.evCond.Wait()
 		}
-		if len(s.evQueue) == 0 && s.evClosed {
+		if len(s.evQueue) <= s.waiting && s.evClosed {
 			s.evMu.Unlock()
 			return
 		}
@@ -1077,23 +1117,44 @@ func (s *Session) processEvents() {
 	}
 }
 
-// drainEvents handles the queued events. Caller holds s.mu.
+// drainEvents handles the queued events, but while a stop is in effect, the
+// ones that suspended the VM wait for its end (inStop). Caller holds s.mu.
 func (s *Session) drainEvents() {
+	s.handleQueued(&s.waiting, func(comp jdwp.Composite) bool {
+		return s.inStop && !s.ofInvocation(comp)
+	})
+}
+
+// handleQueued handles the queued composites from index *next on, but one
+// that wait holds back stays queued, and *next moves past it. Only the holder
+// of s.mu takes events off the queue, so *next keeps its meaning; it is
+// changed under s.evMu. wait runs without s.evMu: the JDWP read goroutine
+// takes it to queue an event, and must not block while a command waits for
+// its reply. Caller holds s.mu.
+func (s *Session) handleQueued(next *int, wait func(jdwp.Composite) bool) {
 	for {
 		s.evMu.Lock()
-		if len(s.evQueue) == 0 {
+		if len(s.evQueue) <= *next {
 			s.evMu.Unlock()
 			return
 		}
-		data := s.evQueue[0]
-		s.evQueue = s.evQueue[1:]
+		data := s.evQueue[*next]
 		s.evMu.Unlock()
-
 		// A malformed event must not panic this goroutine and kill event
 		// handling; the byte-reader codec panics on a truncated packet. Only
 		// the decode is guarded (like the TS build) so a real bug in the
 		// dispatch below still surfaces as a panic.
-		if comp, ok := decodeEvent(data, s.client.IDSizes); ok {
+		comp, ok := decodeEvent(data, s.client.IDSizes)
+		if ok && wait(comp) {
+			s.evMu.Lock()
+			*next++
+			s.evMu.Unlock()
+			continue
+		}
+		s.evMu.Lock()
+		s.evQueue = append(s.evQueue[:*next:*next], s.evQueue[*next+1:]...)
+		s.evMu.Unlock()
+		if ok {
 			s.handleJdwpEvent(comp)
 		}
 	}
@@ -1120,9 +1181,10 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 	// composite stops there.
 	stepsOn := false
 	// passed: an event that suspended the VM and stops nothing, like a
-	// breakpoint in a method the debugger itself invoked. evaluated: one of
-	// them was a breakpoint whose condition or log message was evaluated.
-	passed, evaluated := false, false
+	// breakpoint in a method the debugger itself invoked (invoked).
+	// evaluated: one of them was a breakpoint whose condition or log message
+	// was evaluated.
+	passed, invoked, evaluated := false, false, false
 	defer func() {
 		if stepsOn && stopped {
 			_ = jdwp.EventRequestClear(s.client, jdwp.EKSingleStep, s.stepRequestID)
@@ -1136,6 +1198,9 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 		if classPrepared || ((stepsOn || passed) && !stopped) {
 			_ = s.resumeVM()
 		}
+		if passed && !invoked && !stopped {
+			s.releases++ // what a condition or a log message called belongs to it
+		}
 	}()
 	if comp.SuspendPolicy == jdwp.SuspendAll {
 		s.held++
@@ -1144,7 +1209,7 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 		if (ev.Kind == jdwp.EKBreakpoint || ev.Kind == jdwp.EKSingleStep || ev.Kind == jdwp.EKException) && s.inInvocation(ev.Thread) {
 			// The method runs for an evaluation: it returns to where the thread
 			// was stopped, and there is nothing to show before that.
-			passed = true
+			passed, invoked = true, true
 			continue
 		}
 		switch ev.Kind {
@@ -1156,7 +1221,14 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 			if stopped {
 				continue
 			}
-			if bp := s.bpByRequest[ev.RequestID]; bp != nil && !entry {
+			bp := s.bpByRequest[ev.RequestID]
+			if bp == nil && !entry {
+				// The client removed the breakpoint since the VM reported the
+				// hit (the event waited for a stop to end).
+				passed = true
+				continue
+			}
+			if !entry {
 				// The condition may call methods, which only a thread that an
 				// event suspended can.
 				s.eventThreads[ev.Thread] = true
@@ -1172,6 +1244,7 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 				reason = "entry"
 			}
 			s.clearStopState()
+			s.inStop = true
 			s.eventThreads[ev.Thread] = true
 			s.conn.SendEvent("stopped", dap.StoppedEventBody{Reason: reason, ThreadID: s.threadDapID(ev.Thread), AllThreadsStopped: true})
 		case jdwp.EKSingleStep:
@@ -1188,6 +1261,7 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 			}
 			stopped = true
 			s.clearStopState()
+			s.inStop = true
 			s.eventThreads[ev.Thread] = true
 			s.conn.SendEvent("stopped", dap.StoppedEventBody{Reason: "step", ThreadID: s.threadDapID(ev.Thread), AllThreadsStopped: true})
 		case jdwp.EKException:
@@ -1195,12 +1269,16 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 				continue
 			}
 			uncaught := ev.CatchLocation.ClassID == 0
-			if !uncaught && s.caughtInFilteredClass(ev.CatchLocation) {
+			// Passed over too: an exception of filters the client changed since
+			// the VM reported it (the event waited for a stop to end).
+			stale := !s.hasExceptionRequest || ev.RequestID != s.exceptionRequestID
+			if stale || (!uncaught && s.caughtInFilteredClass(ev.CatchLocation)) {
 				passed = true
 				continue
 			}
 			stopped = true
 			s.clearStopState()
+			s.inStop = true
 			s.eventThreads[ev.Thread] = true
 			s.exceptions[ev.Thread] = exceptionStop{objectID: ev.Exception, uncaught: uncaught}
 			typeName, message := s.throwableParts(ev.Exception)
@@ -1262,7 +1340,6 @@ func (s *Session) clearStopState() {
 	s.varNodes = map[int]varNode{}
 	s.eventThreads = map[uint64]bool{}
 	s.exceptions = map[uint64]exceptionStop{}
-	s.stops++
 	s.releasePinned()
 }
 
