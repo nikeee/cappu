@@ -164,7 +164,7 @@ A launch builds the program like `cappu compile` does (annotation processors inc
 Steps do not stop in the JDK's classes. `dapOptions.stepFilters` in `cappu.json` replaces that list (default `["java.*", "javax.*", "jdk.*", "sun.*"]`, `[]` to step into everything).
 
 ### BSP Server
-[BSP](https://build-server-protocol.github.io) lets an IDE (IntelliJ, Metals, ...) import the project and drive its builds through cappu. The project shows up as two build targets, `main` and `test`; the server compiles them (diagnostics go to the IDE; cancelling a build stops javac), runs the JUnit tests (all of them, or the class or method you run from the gutter) and runs the application. The IDE gets the javac options of each target as the build passes them.
+[BSP](https://build-server-protocol.github.io) lets an IDE (IntelliJ, Metals, ...) import the project and drive its builds through cappu. The project shows up as two build targets, `main` and `test`; the server compiles them (diagnostics go to the IDE; cancelling a build stops javac), runs the JUnit tests (all of them, or the class or method you run from the gutter) and runs the application. The IDE gets the javac options of each target as the build passes them, the JDK the build uses (for the project SDK), and for running a main class or a test itself the classpath, `jvmArgs` and `env` that `buildTarget/run` and `buildTarget/test` would use, in the project directory.
 ```sh
 cappu bsp --install # writes .bsp/cappu.json, which the IDE discovers
 ```

@@ -60,6 +60,9 @@ type Server struct {
 	// `$/cancelRequest` and run/readStdin get through) but share the output
 	// tree, reported and mainWritten.
 	buildMu sync.Mutex
+	// stateMu guards mainWritten for the requests that read it outside buildMu
+	// (buildTarget/jvmRunEnvironment); a compile writes it holding both.
+	stateMu sync.Mutex
 	// stdin holds the running programs' stdin by originId, for run/readStdin.
 	stdinMu sync.Mutex
 	stdin   map[string]io.Writer
@@ -86,9 +89,11 @@ func (s *Server) run(r io.Reader, w io.Writer) error {
 			"version":     meta.Version,
 			"bspVersion":  BSPVersion,
 			"capabilities": map[string]any{
-				"compileProvider": map[string]any{"languageIds": []string{"java"}},
-				"testProvider":    map[string]any{"languageIds": []string{"java"}},
-				"runProvider":     map[string]any{"languageIds": []string{"java"}},
+				"compileProvider":            map[string]any{"languageIds": []string{"java"}},
+				"testProvider":               map[string]any{"languageIds": []string{"java"}},
+				"runProvider":                map[string]any{"languageIds": []string{"java"}},
+				"jvmRunEnvironmentProvider":  true,
+				"jvmTestEnvironmentProvider": true,
 			},
 		}, nil
 	})
@@ -100,6 +105,8 @@ func (s *Server) run(r io.Reader, w io.Writer) error {
 	c.OnRequest("buildTarget/sources", s.onSources)
 	c.OnRequest("buildTarget/javacOptions", s.onJavacOptions)
 	c.OnRequest("buildTarget/scalaTestClasses", s.onTestClasses)
+	c.OnRequest("buildTarget/jvmRunEnvironment", s.onJvmRunEnvironment)
+	c.OnRequest("buildTarget/jvmTestEnvironment", s.onJvmTestEnvironment)
 	c.OnRequestAsync("buildTarget/compile", s.serialized(s.onCompile))
 	c.OnRequestAsync("buildTarget/test", s.serialized(s.onTest))
 	c.OnRequestAsync("buildTarget/run", s.serialized(s.onRun))
@@ -138,6 +145,7 @@ func (s *Server) hasTests() bool {
 }
 
 func (s *Server) buildTargets() []map[string]any {
+	jvm := jvmBuildTarget(s.cfg)
 	target := func(name string, tags []string, deps []targetID, isTest bool) map[string]any {
 		return map[string]any{
 			"id":            s.id(name),
@@ -147,6 +155,8 @@ func (s *Server) buildTargets() []map[string]any {
 			"languageIds":   []string{"java"},
 			"dependencies":  deps,
 			"capabilities":  map[string]bool{"canCompile": true, "canTest": isTest, "canRun": !isTest, "canDebug": false},
+			"dataKind":      "jvm",
+			"data":          jvm,
 		}
 	}
 	targets := []map[string]any{target("main", []string{}, []targetID{}, false)}
@@ -295,7 +305,9 @@ func (s *Server) compileTargets(ctx context.Context, p targetsParams) bool {
 			}
 			diags, ok, written = result.Diagnostics, result.Success, result.Written
 		}
+		s.stateMu.Lock()
 		s.mainWritten = written
+		s.stateMu.Unlock()
 		s.publish("main", p.OriginID, diags)
 		if !ok {
 			return false
@@ -405,7 +417,8 @@ func (p testParams) selection() testing.Selection {
 // selects (see testParams.selection), else over the whole test tree. With
 // testOptions.coverage on, the JaCoCo agent is attached like `cappu test` does.
 // The JVM gets testOptions.jvmArgs and env, then the request's own
-// (environmentVariables, and the data's jvmOptions / environmentVariables).
+// (environmentVariables, and the data's jvmOptions / environmentVariables),
+// and runs in the project directory.
 func (s *Server) onTest(ctx context.Context, params json.RawMessage) (any, *lsp.ResponseError) {
 	p := decode(params)
 	var selected testParams
@@ -442,6 +455,7 @@ func (s *Server) onTest(ctx context.Context, params json.RawMessage) (any, *lsp.
 		jvmOptions, dataEnv = jvmData(selected.Data)
 	}
 	cmd := exec.CommandContext(ctx, testing.ResolveJava(s.cfg), testing.TestRunArgs(s.cfg, launcher, agent, jvmOptions, selected.selection())...)
+	cmd.Dir = s.cfg.BaseDir
 	cmd.Env = testing.Environ(s.cfg.TestOptions.Env, selected.EnvironmentVariables, dataEnv)
 	cmd.Stdout, cmd.Stderr = out, out
 	err = cmd.Run()
@@ -483,7 +497,7 @@ func (s *Server) onRun(ctx context.Context, params json.RawMessage) (any, *lsp.R
 		s.log(p.OriginID, 1, reason)
 		return result(false)
 	}
-	classPath := append([]string{outDir}, build.RuntimeClassPath(s.cfg)...)
+	classPath := runClassPath(s.cfg)
 	var jvmOptions []string
 	var dataEnv map[string]string
 	if p.DataKind == "scala-main-class" {

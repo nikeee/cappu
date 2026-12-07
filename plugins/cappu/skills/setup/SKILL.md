@@ -137,7 +137,11 @@ there are visible to the language server.
 For an IDE that speaks the Build Server Protocol, `cappu bsp --install` writes
 `.bsp/cappu.json`; the IDE then runs `cappu bsp` (stdio) to compile the `main`
 and `test` targets, run the JUnit tests (all, or the classes and methods the
-IDE selects) and run the main class.
+IDE selects) and run the main class. The targets carry the JDK the build uses
+(`dataKind: "jvm"`), and `buildTarget/jvmRunEnvironment` /
+`buildTarget/jvmTestEnvironment` give an IDE that runs code itself the
+classpath, `runOptions` / `testOptions` `jvmArgs` and `env`, and the project
+directory as working directory.
 
 ## Agent mode
 
