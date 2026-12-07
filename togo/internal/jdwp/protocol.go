@@ -160,8 +160,9 @@ const (
 
 // Field and method modifier bits (the class file access flags).
 const (
-	ModBitStatic int32 = 0x0008
-	ModBitFinal  int32 = 0x0010
+	ModBitStatic    int32 = 0x0008
+	ModBitFinal     int32 = 0x0010
+	ModBitSynthetic int32 = 0x1000
 )
 
 // Event commands.
@@ -203,6 +204,7 @@ const (
 const (
 	ModCount        byte = 1
 	ModClassMatch   byte = 5
+	ModClassExclude byte = 6
 	ModLocationOnly byte = 7
 	ModStep         byte = 10
 	// ModSourceNameMatch needs the VM's canUseSourceNameFilters capability.

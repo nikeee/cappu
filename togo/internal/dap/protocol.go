@@ -13,6 +13,8 @@ type Capabilities struct {
 // InitializeArguments is what the adapter reads of the client's capabilities.
 type InitializeArguments struct {
 	SupportsRunInTerminalRequest bool `json:"supportsRunInTerminalRequest,omitempty"`
+	// ColumnsStartAt1 is true when absent.
+	ColumnsStartAt1 *bool `json:"columnsStartAt1,omitempty"`
 }
 
 // LaunchArguments is the launch request. Console is where the program runs:

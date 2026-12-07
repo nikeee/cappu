@@ -1,6 +1,6 @@
 ---
 name: debug
-description: "Use when you need to debug a running Java program in a cappu project with breakpoints, stepping and local variable inspection by driving cappu dap over the Debug Adapter Protocol, or when configuring debug launches (mainClass, args, vmArgs, env, cwd, stopOnEntry, noDebug, console, assertions). Not for compile errors or failing tests without a debugger - see build-test."
+description: "Use when you need to debug a running Java program in a cappu project with breakpoints, stepping and local variable inspection by driving cappu dap over the Debug Adapter Protocol, or when configuring debug launches (mainClass, args, vmArgs, env, cwd, stopOnEntry, noDebug, console, assertions, step filters). Not for compile errors or failing tests without a debugger - see build-test."
 ---
 
 # Debug a cappu project over DAP
@@ -38,8 +38,8 @@ the trace are usually enough.
    | 3 | `setBreakpoints` `{ source: { path: "/abs/App.java" }, breakpoints: [{ line: 8 }] }` | absolute path; one request per file, it replaces that file's breakpoints. Each answer has `verified` and the `line` it bound to; lines in nested, anonymous and local classes and lambdas work, and one whose class is not loaded yet is `verified: false` until a `breakpoint` event (`reason: "changed"`) reports it |
    | 4 | `configurationDone` | the program runs |
    | 5 | wait for `stopped` | `body.reason` is `breakpoint`, `entry` or `step`; `body.threadId` |
-   | 6 | `threads`, `stackTrace { threadId }`, `scopes { frameId }`, `variables { variablesReference }` | frame `name` is `pkg.Class.method`, `line` is 1-based; variables are `name`/`value`/`type` strings, see "Inspecting values" |
-   | 7 | `next { threadId }` or `continue { threadId }` | `next` yields another `stopped` with reason `step` |
+   | 6 | `threads`, `stackTrace { threadId, startFrame?, levels? }`, `scopes { frameId }`, `variables { variablesReference }` | frame `name` is `pkg.Class.method`, `line` is 1-based, `column` is the first column (1, or 0 after `initialize { columnsStartAt1: false }`); `levels` frames from `startFrame` are returned (all without `levels`), `totalFrames` is the depth of the whole stack; variables are `name`/`value`/`type` strings, see "Inspecting values" |
+   | 7 | `next { threadId }`, `stepIn`, `stepOut` or `continue { threadId }` | a step yields another `stopped` with reason `step`, see "Stepping" |
    | 8 | wait for `terminated`, then `disconnect`, then close stdin | program stdout arrives as `output` events during the run |
 
 4. **Stop cleanly.** The JVM exits when the program ends; after `disconnect`
@@ -74,6 +74,22 @@ the trace are usually enough.
   `String`, `Object`, `CharSequence`, `Comparable` or `Serializable`. `this`,
   `final` fields and array elements cannot be set, and nothing is evaluated: no
   `new`, no calls, no other variable's name.
+
+## Stepping
+
+`next`, `stepIn` and `stepOut` move by source line and stop only where there
+is source to show:
+
+- Not in the JDK: `stepIn` on `list.add(x)` goes to the next line instead of
+  into `java.util.ArrayList`. The classes are `dapOptions.stepFilters` in
+  `cappu.json`, default `["java.*", "javax.*", "jdk.*", "sun.*"]`; each entry
+  is a class name or one with a leading or trailing `*`. A list replaces the
+  default: keep the JDK entries when adding your own, `[]` steps into
+  everything. The filter is per class, not per call: project code that a
+  filtered class calls (a lambda passed to `forEach`) is still stopped in.
+- Not in synthetic methods (the bridge method of a generic override) and not
+  in code without line numbers (the class the JVM generates for a lambda): the
+  step runs on through them. A lambda's own body is stopped in.
 
 ## Launch request fields
 
@@ -114,7 +130,7 @@ default console:
   not connected within 60 seconds.
 
 Project-wide assertions: `{ "dapOptions": { "enableAssertions": true } }` in
-`cappu.json`.
+`cappu.json`. `dapOptions.stepFilters` is described under "Stepping".
 
 ## Troubleshooting
 

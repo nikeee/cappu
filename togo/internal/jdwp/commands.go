@@ -232,6 +232,17 @@ func ThreadName(c *Client, threadID uint64) (string, error) {
 	return NewReader(data).String(), nil
 }
 
+// ThreadFrameCount is the depth of a suspended thread's stack.
+func ThreadFrameCount(c *Client, threadID uint64) (int32, error) {
+	w := &Writer{}
+	w.ID(threadID, c.IDSizes.ObjectID)
+	data, err := c.Send(CSThreadReference, TRFrameCount, w.Buffer())
+	if err != nil {
+		return 0, err
+	}
+	return NewReader(data).I4(), nil
+}
+
 func ThreadFrames(c *Client, threadID uint64, start, length int32) ([]Frame, error) {
 	w := &Writer{}
 	w.ID(threadID, c.IDSizes.ObjectID).I4(start).I4(length)
@@ -352,7 +363,7 @@ func writeModifier(w *Writer, s IDSizes, m Modifier) {
 	switch m.Kind {
 	case ModCount:
 		w.I4(m.Count)
-	case ModClassMatch, ModSourceNameMatch:
+	case ModClassMatch, ModClassExclude, ModSourceNameMatch:
 		w.String(m.Pattern)
 	case ModLocationOnly:
 		writeLocation(w, s, m.Location)

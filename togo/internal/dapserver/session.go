@@ -104,6 +104,11 @@ type Session struct {
 	nextBpID      int
 	stepRequestID int32
 	hasStep       bool
+	// stepDepth is the depth of the step under way, for a step that has to go
+	// on from a synthetic method.
+	stepDepth int32
+	// firstColumn is the client's number for a line's first column.
+	firstColumn int
 
 	// stopOnEntry: a one-shot breakpoint on main()'s first line; its requestID
 	// is matched in the breakpoint event to report reason "entry".
@@ -151,6 +156,7 @@ func NewSession(conn *dap.Conn, cfg *config.Config) *Session {
 		classPrepared: map[string]bool{},
 		bpByRequest:   map[int32]int{},
 		nextBpID:      1,
+		firstColumn:   1,
 		sigCache:      map[uint64]string{},
 		methodsCache:  map[uint64][]jdwp.MethodInfo{},
 		sourceFiles:   map[uint64]string{},
@@ -182,6 +188,9 @@ func (s *Session) onInitialize(raw json.RawMessage) (any, error) {
 	_ = json.Unmarshal(raw, &args)
 	s.mu.Lock()
 	s.runInTerminal = args.SupportsRunInTerminalRequest
+	if args.ColumnsStartAt1 != nil && !*args.ColumnsStartAt1 {
+		s.firstColumn = 0
+	}
 	s.mu.Unlock()
 	// The initialized event must follow the initialize response: a client that
 	// sees it first configures the session before it knows the capabilities.
@@ -695,9 +704,22 @@ func (s *Session) onStackTrace(raw json.RawMessage) (any, error) {
 	if !ok || s.client == nil {
 		return nil, fmt.Errorf("unknown thread %d", args.ThreadID)
 	}
-	frames, err := jdwp.ThreadFrames(s.client, jid, 0, -1)
+	// Only the frames asked for are fetched, so a deep stack costs what the
+	// client shows of it. JDWP rejects a range that reaches past the stack.
+	total, err := jdwp.ThreadFrameCount(s.client, jid)
 	if err != nil {
 		return nil, err
+	}
+	start := int32(min(max(args.StartFrame, 0), int(total)))
+	length := total - start
+	if args.Levels > 0 && int32(args.Levels) < length {
+		length = int32(args.Levels)
+	}
+	var frames []jdwp.Frame
+	if length > 0 {
+		if frames, err = jdwp.ThreadFrames(s.client, jid, start, length); err != nil {
+			return nil, err
+		}
 	}
 	out := make([]dap.StackFrame, 0, len(frames))
 	for _, f := range frames {
@@ -715,10 +737,10 @@ func (s *Session) onStackTrace(raw json.RawMessage) (any, error) {
 			Name:   fqcn + "." + methodName,
 			Source: src,
 			Line:   int(s.lineForLocation(f.Location)),
-			Column: 0,
+			Column: s.firstColumn,
 		})
 	}
-	return dap.StackTraceResponseBody{StackFrames: out, TotalFrames: len(out)}, nil
+	return dap.StackTraceResponseBody{StackFrames: out, TotalFrames: int(total)}, nil
 }
 
 func (s *Session) onScopes(raw json.RawMessage) (any, error) {
@@ -828,18 +850,48 @@ func (s *Session) onStep(raw json.RawMessage, depth int32) (any, error) {
 	if !ok {
 		return nil, fmt.Errorf("unknown thread %d", args.ThreadID)
 	}
-	requestID, err := jdwp.EventRequestSet(s.client, jdwp.EKSingleStep, jdwp.SuspendAll,
-		[]jdwp.Modifier{{Kind: jdwp.ModStep, ThreadID: jid, StepSize: jdwp.StepSizeLine, StepDepth: depth}})
-	if err != nil {
+	if err := s.requestStep(jid, depth); err != nil {
 		return nil, err
 	}
-	s.stepRequestID = requestID
-	s.hasStep = true
 	s.clearStopState()
 	if err := jdwp.VMResumeCmd(s.client); err != nil {
 		return nil, err
 	}
 	return struct{}{}, nil
+}
+
+// requestStep asks for the end of a line step of the thread. The step does not
+// stop in the classes of dapOptions.stepFilters (the JDK's by default): the VM
+// runs through them, into the project's code they call or back out. Caller
+// holds s.mu.
+func (s *Session) requestStep(threadID uint64, depth int32) error {
+	modifiers := []jdwp.Modifier{{Kind: jdwp.ModStep, ThreadID: threadID, StepSize: jdwp.StepSizeLine, StepDepth: depth}}
+	for _, pattern := range s.cfg.DapOptions.StepFilters {
+		modifiers = append(modifiers, jdwp.Modifier{Kind: jdwp.ModClassExclude, Pattern: pattern})
+	}
+	requestID, err := jdwp.EventRequestSet(s.client, jdwp.EKSingleStep, jdwp.SuspendAll, modifiers)
+	if err != nil {
+		return err
+	}
+	s.stepRequestID = requestID
+	s.hasStep = true
+	s.stepDepth = depth
+	return nil
+}
+
+// stepsThrough reports whether a step that ended at loc goes on, because
+// there is no source to show for it: in a synthetic method (a bridge method,
+// an accessor), and in code without line numbers (the class the JVM spins for
+// a lambda, which a step leaving the lambda's body returns into). JDWP has no
+// filter for those. A lambda's body is compiled to a synthetic method too, and
+// is the user's code.
+func (s *Session) stepsThrough(loc jdwp.Location) bool {
+	for _, m := range s.classMethods(loc.ClassID) {
+		if m.MethodID == loc.MethodID && m.ModBits&jdwp.ModBitSynthetic != 0 && !strings.HasPrefix(m.Name, "lambda$") {
+			return true
+		}
+	}
+	return s.lineForLocation(loc) == 0
 }
 
 func (s *Session) onPause(raw json.RawMessage) (any, error) {
@@ -934,15 +986,22 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 	// the main class); they arrive in one composite that suspended the VM once,
 	// so it is resumed once.
 	classPrepared := false
-	defer func() {
-		if classPrepared {
-			_ = jdwp.VMResumeCmd(s.client)
-		}
-	}()
 	// Two breakpoints of the client can sit on one location (a line and the
 	// line above it that moved there), and a step can end on a breakpoint: one
 	// composite, one stop.
 	stopped := false
+	// stepsOn: a step ended in a synthetic method and was asked for again. It
+	// goes on unless a breakpoint of the same composite stops there.
+	stepsOn := false
+	defer func() {
+		if stepsOn && stopped {
+			_ = jdwp.EventRequestClear(s.client, jdwp.EKSingleStep, s.stepRequestID)
+			s.hasStep = false
+		}
+		if classPrepared || (stepsOn && !stopped) {
+			_ = jdwp.VMResumeCmd(s.client)
+		}
+	}()
 	for _, ev := range comp.Events {
 		switch ev.Kind {
 		case jdwp.EKBreakpoint:
@@ -966,6 +1025,10 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 				s.hasStep = false
 			}
 			if stopped {
+				continue
+			}
+			if s.stepsThrough(ev.Location) && s.requestStep(ev.Thread, s.stepDepth) == nil {
+				stepsOn = true
 				continue
 			}
 			stopped = true

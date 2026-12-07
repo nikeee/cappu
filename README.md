@@ -161,6 +161,8 @@ In VS Code, the development extension in `vscode-extension/` (open that folder i
 ```
 A launch builds the program like `cappu compile` does (annotation processors included) and starts it like `cappu run`. "Run Without Debugging" (`noDebug`) starts a plain `java` without the debugger. In a terminal the program's exit code is not reported.
 
+Steps do not stop in the JDK's classes. `dapOptions.stepFilters` in `cappu.json` replaces that list (default `["java.*", "javax.*", "jdk.*", "sun.*"]`, `[]` to step into everything).
+
 ### BSP Server
 [BSP](https://build-server-protocol.github.io) lets an IDE (IntelliJ, Metals, ...) import the project and drive its builds through cappu. The project shows up as two build targets, `main` and `test`; the server compiles them (diagnostics go to the IDE), runs the JUnit tests (all of them, or the class or method you run from the gutter) and runs the application.
 ```sh

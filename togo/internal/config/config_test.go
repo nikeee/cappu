@@ -167,6 +167,28 @@ func TestNullnessDefaults(t *testing.T) {
 	}
 }
 
+// dapOptions.stepFilters defaults to the JDK's packages; a list in the file,
+// the empty one included, replaces the default.
+func TestDapStepFiltersDefault(t *testing.T) {
+	for _, tc := range []struct {
+		json string
+		want []string
+	}{
+		{`{}`, []string{"java.*", "javax.*", "jdk.*", "sun.*"}},
+		{`{ "dapOptions": { "enableAssertions": true } }`, []string{"java.*", "javax.*", "jdk.*", "sun.*"}},
+		{`{ "dapOptions": { "stepFilters": [] } }`, []string{}},
+		{`{ "dapOptions": { "stepFilters": ["com.acme.*"] } }`, []string{"com.acme.*"}},
+	} {
+		cfg, err := Load(writeConfig(t, tc.json), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.DapOptions.StepFilters; got == nil || !slices.Equal(got, tc.want) {
+			t.Errorf("%s: stepFilters = %#v, want %#v", tc.json, got, tc.want)
+		}
+	}
+}
+
 func TestInlayHintsDefaults(t *testing.T) {
 	// Absent means undefined (nil pointer): the server uses its own defaults.
 	absent, _ := Load(writeConfig(t, `{}`), "")

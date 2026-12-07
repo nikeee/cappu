@@ -567,6 +567,20 @@ stay byte-comparable, like the LSP pair.
   that connection is also the only way to see it end (`Client.Done`) and to end
   it (`VirtualMachine.Exit`): a run without debugging in a terminal gets the
   agent too, with `suspend=n` and no event requests. There is no exit code.
+- **Step filters: `ClassExclude` on the step request, and a second step for
+  what JDWP cannot filter.** `dapOptions.stepFilters` become `ClassExclude`
+  modifiers of the `SingleStep` request, so the VM itself runs through the JDK.
+  The exclusion is per location, not per call: code a filtered class calls is
+  stopped in unless it is filtered too (drop `jdk.*` and a `stepIn` on
+  `Integer.parseInt` ends in `jdk.internal.util.Preconditions`). JDWP has no
+  filter for synthetic methods, so a step that ends in one (a bridge method),
+  or at a location without a line (a step leaving a lambda's body returns into
+  the hidden `Outer$$Lambda` class the JVM spun), is requested again with the
+  same depth and the VM resumed, without a `stopped` event. `lambda$...`
+  methods are synthetic too and are the user's code: they are exempt.
+- **`ThreadReference.Frames` rejects a range past the stack** (INVALID_INDEX, INVALID_LENGTH),
+  so `stackTrace` paging asks `FrameCount` first and clamps `startFrame` /
+  `levels` to it; the count is also `totalFrames`.
 - **`dapserver` imports `cli`** (`SelectMainClass` / `DetectMainClasses`, like
   `bspserver`), so `cli` must not import `dapserver`: `cappu dap` is wired in
   `cmd/cappu`, and `cli/clean.go` spells the debug build's path out.

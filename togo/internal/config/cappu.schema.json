@@ -161,6 +161,18 @@
         "enableAssertions": {
           "default": false,
           "type": "boolean"
+        },
+        "stepFilters": {
+          "default": [
+            "java.*",
+            "javax.*",
+            "jdk.*",
+            "sun.*"
+          ],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },
