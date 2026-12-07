@@ -116,3 +116,35 @@ deps) and we degrade methods using unstubbed types, so the baseline
 regression guard over that set. It has no `UPDATE_BASELINES` write mode (see
 "Regenerating baselines" above for why); the run just reads the JSON and
 disassembles the baselined classes (seconds).
+## The decompiler's JDK sweep (`togo/internal/cli/decompile_sweep_test.go`)
+
+The widest oracle of the decompiler, and opt-in: it decompiles every top-level
+class of a JDK module (nested classes are written into their file) and
+compiles the output again with javac, one run per package, patched into the
+module. It needs a JDK with its `jmods` behind the `javac` on PATH and takes
+about a minute and a half for both modules on a 22-core machine.
+
+```bash
+cd togo && CAPPU_DECOMPILE_SWEEP=java.base,java.desktop \
+  CAPPU_DECOMPILE_SWEEP_OUT=/tmp/sweep-before \
+  go test ./internal/cli/ -run TestDecompileSweep -v -timeout 60m
+```
+
+Per module the test logs one line, `module=java.base files=3493 failed=0
+javac_errors=575 refused_bodies=999` (JDK 21.0.13, 2026-12-07), and with
+`CAPPU_DECOMPILE_SWEEP_OUT` it keeps, under `<out>/<module>/`:
+
+| file | holds |
+|---|---|
+| `summary.txt` | the line above |
+| `errors.txt` | every javac error with its source line and without its line number, sorted (diff it before and after) |
+| `refusals.txt` | refused bodies counted by reason, digits folded to `N` |
+| `logs/<package>.log` | javac's full output for one package |
+| `src/` | the decompiled sources |
+
+It asserts nothing about the numbers. Run it before and after every change to
+the decompiler's output: `javac_errors` must not go up, and `refused_bodies`
+may only go down for a reason that is sound ("refuse, not guess"). A package
+whose first error is a syntax error is never attributed by javac, so a fix
+there can uncover errors that were hidden before: compare `errors.txt`, not
+only the count.
