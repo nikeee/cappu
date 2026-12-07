@@ -29,7 +29,8 @@ the job:
 Not a gate: `cappu outdated` exits 0 regardless of findings. `cappu verify`
 re-checks installed jars against the lock and is useful after a cache restore.
 
-Diagnostics print `::error file=...,line=...::msg` automatically when
+Diagnostics print `::error file=...,line=...,col=...::msg` (`col` only when
+the column is known) automatically when
 `GITHUB_ACTIONS`, `FORGEJO_ACTIONS` or `GITEA_ACTIONS` is `true`.
 
 ## Procedure: GitHub Actions

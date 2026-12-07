@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -41,7 +42,7 @@ func RunPublish(cfg *config.Config, repoFlag string) int {
 		emitAnnotation("error", "no sources to compile (configured sourcePaths are empty)", AnnotationLocation{})
 		return 2
 	}
-	result := compile.RunCompile(inputs, compile.Options{Output: "jar", Config: cfg})
+	result := compile.RunCompile(context.Background(), inputs, compile.Options{Output: "jar", Config: cfg})
 	for _, w := range result.Warnings {
 		fmt.Fprint(os.Stderr, errp("yellow", "warning: "+w+"\n"))
 		emitAnnotation("warning", w, AnnotationLocation{})

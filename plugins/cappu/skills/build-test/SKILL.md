@@ -24,7 +24,10 @@ two can disagree in both directions. `cappu test` runs the whole suite unless
 | `cappu clean` | deletes the build output: `./dist` and the build trees under `.cappu/` (`test-build`, `run-build`, `debug-build`, `generated-sources` and its leftover `generated-sources.next-*` staging dirs); keeps `.cappu/lib`, `.cappu/jdks`, the lockfile and everything else; prints each removed path | 0 ok (also when nothing to clean), 1 refused, failed or no `cappu.json` found (nothing deleted on a refusal), 2 unreadable or invalid config |
 
 `-q` hides the per-class listing of `compile`. A `done in ...` timing line goes
-to stderr on every command, so piping stdout is safe.
+to stderr on every command, so piping stdout is safe. Compile errors go to
+stderr as `file:line:col: error: message`; the column is 1-based, counted in
+UTF-16 units like javac counts, and left out (`file:line: ...`) when javac
+prints no caret for the diagnostic.
 
 `cappu clean` checks every target before deleting any: an existing one that is
 or is reached through a symlink or junction (a `dist` on a ramdisk, a linked
@@ -117,7 +120,8 @@ supported. Test results and `jacoco.exec` land in `testOptions.reportsDir`.
 
 With `GITHUB_ACTIONS=true`, `FORGEJO_ACTIONS=true` or `GITEA_ACTIONS=true`,
 diagnostics and unformatted files are additionally printed as
-`::error file=...,line=...::message` so the platform annotates the diff. A bare
+`::error file=...,line=...,col=...::message` (`col` only when the column is
+known) so the platform annotates the diff. A bare
 `CI=true` does not trigger this. The `ci-release` skill has the full pipeline.
 
 ## Gotchas checklist

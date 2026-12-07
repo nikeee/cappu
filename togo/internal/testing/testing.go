@@ -6,6 +6,7 @@ package testing
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -17,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nikeee/cappu/internal/build"
 	"github.com/nikeee/cappu/internal/compiler"
@@ -70,9 +72,10 @@ func TestRuntimeClassPath(cfg *config.Config) []string {
 	return cp
 }
 
-// compileTestsArgs builds the javac arguments for the test compile. Port of
+// CompileTestsArgs builds the javac arguments for the test compile (the build
+// server reports them as the test target's javac options). Port of
 // compileTestsArgs.
-func compileTestsArgs(cfg *config.Config, sources []string) []string {
+func CompileTestsArgs(cfg *config.Config, sources []string) []string {
 	args := []string{"-d", TestClassesDir(cfg), "-encoding", "UTF-8"}
 	if cfg.CompilerOptions.Release != nil {
 		args = append(args, "--release", strconv.Itoa(*cfg.CompilerOptions.Release))
@@ -84,17 +87,26 @@ func compileTestsArgs(cfg *config.Config, sources []string) []string {
 
 // CompileTests compiles src/test/java; the returned diagnostics are non-empty on
 // failure (empty on success). The test-classes dir is wiped first so a
-// since-deleted test cannot still be discovered by --scan-class-path. Port of
+// since-deleted test cannot still be discovered by --scan-class-path. The end
+// of ctx kills javac, and whatever it wrote is removed with the dir. Port of
 // compileTests.
-func CompileTests(cfg *config.Config, testSources []string) []javacdiag.CompileDiagnostic {
+func CompileTests(ctx context.Context, cfg *config.Config, testSources []string) []javacdiag.CompileDiagnostic {
 	dir := TestClassesDir(cfg)
 	_ = os.RemoveAll(dir)
 	_ = os.MkdirAll(dir, 0o755)
 	javac := build.Javac(cfg)
-	cmd := exec.Command(javac, compileTestsArgs(cfg, testSources)...)
+	cmd := exec.CommandContext(ctx, javac, CompileTestsArgs(cfg, testSources)...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
+	cmd.WaitDelay = time.Second // a wrapper's child may hold stderr past the kill
 	err := cmd.Run()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		err = nil // javac exited 0, a child it left behind held stderr
+	}
+	if ctx.Err() != nil {
+		_ = os.RemoveAll(dir)
+		return []javacdiag.CompileDiagnostic{{Severity: "error", Message: "test compile cancelled"}}
+	}
 	if err == nil {
 		return nil
 	}

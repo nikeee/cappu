@@ -25,6 +25,8 @@ import (
 	"github.com/nikeee/cappu/internal/config"
 	"github.com/nikeee/cappu/internal/lsp"
 	"github.com/nikeee/cappu/internal/meta"
+	"github.com/nikeee/cappu/internal/packages"
+	"github.com/nikeee/cappu/internal/processors"
 	"github.com/nikeee/cappu/internal/testing"
 )
 
@@ -56,13 +58,24 @@ type Server struct {
 	reported map[string]map[string]bool
 	// mainWritten is what the last main compile wrote, for main-class detection.
 	mainWritten []string
-	// buildMu serializes compile / test / run: they run off the read loop (so
-	// `$/cancelRequest` and run/readStdin get through) but share the output
-	// tree, reported and mainWritten.
+	// buildMu serializes compile / test / run / reload: they run off the read
+	// loop (so `$/cancelRequest` and run/readStdin get through) but share the
+	// output tree, cfg, reported, mainWritten and views.
 	buildMu sync.Mutex
+	// stateMu guards cfg and mainWritten for the requests answered on the read
+	// loop, which hold it for reading (shared); a reload or a compile changes
+	// them holding buildMu and stateMu.
+	stateMu sync.RWMutex
+	// views is what each target looked like after the start or the last reload
+	// (targetViews), for telling which ones the next reload changes.
+	views map[string]string
 	// stdin holds the running programs' stdin by originId, for run/readStdin.
 	stdinMu sync.Mutex
 	stdin   map[string]io.Writer
+	// noSources holds the packages no package source had a sources jar for,
+	// so buildTarget/dependencySources asks for each once; a reload forgets them.
+	sourcesMu sync.Mutex
+	noSources map[packages.Coordinates]bool
 }
 
 // Serve runs a session on stdio.
@@ -86,20 +99,37 @@ func (s *Server) run(r io.Reader, w io.Writer) error {
 			"version":     meta.Version,
 			"bspVersion":  BSPVersion,
 			"capabilities": map[string]any{
-				"compileProvider": map[string]any{"languageIds": []string{"java"}},
-				"testProvider":    map[string]any{"languageIds": []string{"java"}},
-				"runProvider":     map[string]any{"languageIds": []string{"java"}},
+				"compileProvider":            map[string]any{"languageIds": []string{"java"}},
+				"testProvider":               map[string]any{"languageIds": []string{"java"}},
+				"runProvider":                map[string]any{"languageIds": []string{"java"}},
+				"jvmRunEnvironmentProvider":  true,
+				"jvmTestEnvironmentProvider": true,
+				"canReload":                  true,
+				"buildTargetChangedProvider": true,
+				"resourcesProvider":          true,
+				"outputPathsProvider":        true,
+				"inverseSourcesProvider":     true,
+				"dependencyModulesProvider":  true,
+				"dependencySourcesProvider":  true,
 			},
 		}, nil
 	})
 	c.OnNotification("build/initialized", func(json.RawMessage) {})
-	c.OnRequest("workspace/buildTargets", func(json.RawMessage) (any, *lsp.ResponseError) {
+	c.OnRequest("workspace/buildTargets", s.shared(func(json.RawMessage) (any, *lsp.ResponseError) {
 		return map[string]any{"targets": s.buildTargets()}, nil
-	})
-	c.OnRequest("workspace/reload", func(json.RawMessage) (any, *lsp.ResponseError) { return nil, nil })
-	c.OnRequest("buildTarget/sources", s.onSources)
-	c.OnRequest("buildTarget/javacOptions", s.onJavacOptions)
-	c.OnRequest("buildTarget/scalaTestClasses", s.onTestClasses)
+	}))
+	c.OnRequestAsync("workspace/reload", s.serialized(s.onReload))
+	c.OnRequest("buildTarget/sources", s.shared(s.onSources))
+	c.OnRequest("buildTarget/javacOptions", s.shared(s.onJavacOptions))
+	c.OnRequest("buildTarget/scalaTestClasses", s.shared(s.onTestClasses))
+	c.OnRequest("buildTarget/jvmRunEnvironment", s.shared(s.onJvmRunEnvironment))
+	c.OnRequest("buildTarget/jvmTestEnvironment", s.shared(s.onJvmTestEnvironment))
+	c.OnRequest("buildTarget/resources", s.shared(s.onResources))
+	c.OnRequest("buildTarget/outputPaths", s.shared(s.onOutputPaths))
+	c.OnRequest("buildTarget/inverseSources", s.shared(s.onInverseSources))
+	c.OnRequest("buildTarget/dependencyModules", s.shared(s.onDependencyModules))
+	c.OnRequestAsync("buildTarget/dependencySources", s.onDependencySources)
+	c.OnRequestAsync("buildTarget/cleanCache", s.serialized(s.onCleanCache))
 	c.OnRequestAsync("buildTarget/compile", s.serialized(s.onCompile))
 	c.OnRequestAsync("buildTarget/test", s.serialized(s.onTest))
 	c.OnRequestAsync("buildTarget/run", s.serialized(s.onRun))
@@ -115,6 +145,7 @@ func (s *Server) run(r io.Reader, w io.Writer) error {
 			c.Stop(ErrExitWithoutShutdown)
 		}
 	})
+	s.views = s.targetViews()
 	return c.Run()
 }
 
@@ -124,6 +155,16 @@ func (s *Server) serialized(h lsp.AsyncRequestHandler) lsp.AsyncRequestHandler {
 		s.buildMu.Lock()
 		defer s.buildMu.Unlock()
 		return h(ctx, params)
+	}
+}
+
+// shared answers a request on the read loop holding stateMu for reading, so it
+// sees cfg and mainWritten either before a reload or compile or after it.
+func (s *Server) shared(h lsp.RequestHandler) lsp.RequestHandler {
+	return func(params json.RawMessage) (any, *lsp.ResponseError) {
+		s.stateMu.RLock()
+		defer s.stateMu.RUnlock()
+		return h(params)
 	}
 }
 
@@ -138,6 +179,7 @@ func (s *Server) hasTests() bool {
 }
 
 func (s *Server) buildTargets() []map[string]any {
+	jvm := jvmBuildTarget(s.cfg)
 	target := func(name string, tags []string, deps []targetID, isTest bool) map[string]any {
 		return map[string]any{
 			"id":            s.id(name),
@@ -147,6 +189,8 @@ func (s *Server) buildTargets() []map[string]any {
 			"languageIds":   []string{"java"},
 			"dependencies":  deps,
 			"capabilities":  map[string]bool{"canCompile": true, "canTest": isTest, "canRun": !isTest, "canDebug": false},
+			"dataKind":      "jvm",
+			"data":          jvm,
 		}
 	}
 	targets := []map[string]any{target("main", []string{}, []targetID{}, false)}
@@ -177,46 +221,81 @@ func (s *Server) targetName(id targetID) string {
 	return ""
 }
 
+type sourceRoot struct {
+	dir       string
+	generated bool
+}
+
+// sourceRoots are a target's source directories: for main the sourcePaths,
+// then the annotation processors' output (generated), for test src/test/java.
+func (s *Server) sourceRoots(name string) []sourceRoot {
+	switch name {
+	case "main":
+		var roots []sourceRoot
+		for _, d := range s.cfg.CompilerOptions.SourcePaths {
+			roots = append(roots, sourceRoot{s.cfg.ResolvePath(d), false})
+		}
+		return append(roots, sourceRoot{processors.GeneratedSourcesDir(s.cfg), true})
+	case "test":
+		return []sourceRoot{{s.cfg.ResolvePath(config.DefaultTestSourcePath), false}}
+	}
+	return nil
+}
+
 func (s *Server) onSources(params json.RawMessage) (any, *lsp.ResponseError) {
 	items := []map[string]any{}
 	for _, id := range decode(params).Targets {
-		var dirs []string
-		switch s.targetName(id) {
-		case "main":
-			dirs = s.cfg.CompilerOptions.SourcePaths
-		case "test":
-			dirs = []string{config.DefaultTestSourcePath}
-		default:
+		roots := s.sourceRoots(s.targetName(id))
+		if roots == nil {
 			continue
 		}
 		sources := []map[string]any{}
-		for _, d := range dirs {
+		for _, root := range roots {
 			// SourceItemKind 2 = directory
-			sources = append(sources, map[string]any{"uri": pathToURI(s.cfg.ResolvePath(d)) + "/", "kind": 2, "generated": false})
+			sources = append(sources, map[string]any{"uri": pathToURI(root.dir) + "/", "kind": 2, "generated": root.generated})
 		}
 		items = append(items, map[string]any{"target": id, "sources": sources})
 	}
 	return map[string]any{"items": items}, nil
 }
 
+// onJavacOptions reports each target's javac run as the build makes it
+// (compile.JavacArgs for main, testing.CompileTestsArgs for test): its -d is the
+// class directory, its -cp the classpath, -sourcepath is left out
+// (buildTarget/sources lists the roots), and the rest are the options,
+// compilerOptions.javacOptions last and as written.
 func (s *Server) onJavacOptions(params json.RawMessage) (any, *lsp.ResponseError) {
 	items := []map[string]any{}
 	for _, id := range decode(params).Targets {
-		var classpath []string
-		var classDir string
+		var args []string
 		switch s.targetName(id) {
 		case "main":
-			classpath, classDir = build.CompileClassPath(s.cfg), testing.MainClassesDir(s.cfg)
+			args = compile.JavacArgs(s.cfg, testing.MainClassesDir(s.cfg))
 		case "test":
-			classpath, classDir = testing.TestRuntimeClassPath(s.cfg), testing.TestClassesDir(s.cfg)
+			args = testing.CompileTestsArgs(s.cfg, nil)
 		default:
 			continue
 		}
-		uris := make([]string, len(classpath))
-		for i, p := range classpath {
-			uris[i] = pathToURI(p)
+		own := len(args) - len(s.cfg.CompilerOptions.JavacOptions)
+		options, classpath, classDir := []string{}, []string{}, ""
+		for i := 0; i < own; i++ {
+			switch args[i] {
+			case "-d":
+				i++
+				classDir = args[i]
+			case "-cp":
+				i++
+				for _, p := range filepath.SplitList(args[i]) {
+					classpath = append(classpath, pathToURI(p))
+				}
+			case "-sourcepath":
+				i++
+			default:
+				options = append(options, args[i])
+			}
 		}
-		items = append(items, map[string]any{"target": id, "options": s.cfg.CompilerOptions.JavacOptions, "classpath": uris, "classDirectory": pathToURI(classDir)})
+		options = append(options, args[own:]...)
+		items = append(items, map[string]any{"target": id, "options": options, "classpath": classpath, "classDirectory": pathToURI(classDir)})
 	}
 	return map[string]any{"items": items}, nil
 }
@@ -253,22 +332,33 @@ func (s *Server) onTestClasses(params json.RawMessage) (any, *lsp.ResponseError)
 
 // compileTargets builds the requested targets in dependency order (main before
 // test, main at most once) and publishes their diagnostics. Main compiles into
-// the tree `cappu test` compiles tests against, so a test build reuses it.
-func (s *Server) compileTargets(p targetsParams) bool {
+// the tree `cappu test` compiles tests against, so a test build reuses it. The
+// end of ctx kills javac: the main classes stay as they were, the test classes
+// are gone (a test compile starts by wiping them), and nothing is published, so
+// the diagnostics of the last finished compile stay.
+func (s *Server) compileTargets(ctx context.Context, p targetsParams) bool {
 	want := map[string]bool{}
 	for _, id := range p.Targets {
 		want[s.targetName(id)] = true
 	}
 	if want["main"] || want["test"] {
 		var diags []compile.CompileDiagnostic
+		var written []string
 		ok := true
-		s.mainWritten = nil
 		if sources := build.SourceJavaFiles(s.cfg); len(sources) > 0 {
-			result := compile.RunCompile(sources, compile.Options{OutDir: testing.MainClassesDir(s.cfg), Output: "classes", Config: s.cfg})
+			result := compile.RunCompile(ctx, sources, compile.Options{OutDir: testing.MainClassesDir(s.cfg), Output: "classes", Config: s.cfg})
+			if ctx.Err() != nil {
+				return false
+			}
 			for _, w := range result.Warnings {
 				s.log(p.OriginID, 2, w)
 			}
-			diags, ok, s.mainWritten = result.Diagnostics, result.Success, result.Written
+			diags, ok, written = result.Diagnostics, result.Success, result.Written
+		}
+		if ok { // a failed compile leaves the class dir, and so its main classes, as they were
+			s.stateMu.Lock()
+			s.mainWritten = written
+			s.stateMu.Unlock()
 		}
 		s.publish("main", p.OriginID, diags)
 		if !ok {
@@ -276,7 +366,10 @@ func (s *Server) compileTargets(p targetsParams) bool {
 		}
 	}
 	if want["test"] {
-		diags := testing.CompileTests(s.cfg, testing.FindTestSources(s.cfg))
+		diags := testing.CompileTests(ctx, s.cfg, testing.FindTestSources(s.cfg))
+		if ctx.Err() != nil {
+			return false
+		}
 		s.publish("test", p.OriginID, diags)
 		for _, d := range diags {
 			if d.Severity == "error" {
@@ -298,12 +391,11 @@ func status(ctx context.Context, ok bool) int {
 	return statusError
 }
 
-// ponytail: a cancelled compile still finishes its javac run (the compile
-// pipeline takes no context); the cancellation shows in the status code, and
-// test / run skip starting their child.
+// onCompile compiles the requested targets; a cancel kills javac and answers
+// StatusCode 3.
 func (s *Server) onCompile(ctx context.Context, params json.RawMessage) (any, *lsp.ResponseError) {
 	p := decode(params)
-	return map[string]any{"originId": p.OriginID, "statusCode": status(ctx, s.compileTargets(p))}, nil
+	return map[string]any{"originId": p.OriginID, "statusCode": status(ctx, s.compileTargets(ctx, p))}, nil
 }
 
 // testParams is buildTarget/test's TestParams beyond the targets: the
@@ -377,7 +469,8 @@ func (p testParams) selection() testing.Selection {
 // selects (see testParams.selection), else over the whole test tree. With
 // testOptions.coverage on, the JaCoCo agent is attached like `cappu test` does.
 // The JVM gets testOptions.jvmArgs and env, then the request's own
-// (environmentVariables, and the data's jvmOptions / environmentVariables).
+// (environmentVariables, and the data's jvmOptions / environmentVariables),
+// and runs in the project directory.
 func (s *Server) onTest(ctx context.Context, params json.RawMessage) (any, *lsp.ResponseError) {
 	p := decode(params)
 	var selected testParams
@@ -392,7 +485,7 @@ func (s *Server) onTest(ctx context.Context, params json.RawMessage) (any, *lsp.
 	if !isTest {
 		return result(true) // main has no tests
 	}
-	if !s.compileTargets(targetsParams{Targets: []targetID{s.id("test")}, OriginID: p.OriginID}) || ctx.Err() != nil {
+	if !s.compileTargets(ctx, targetsParams{Targets: []targetID{s.id("test")}, OriginID: p.OriginID}) || ctx.Err() != nil {
 		return result(false)
 	}
 	launcher, err := testing.ConsoleLauncherJar(s.cfg)
@@ -414,6 +507,7 @@ func (s *Server) onTest(ctx context.Context, params json.RawMessage) (any, *lsp.
 		jvmOptions, dataEnv = jvmData(selected.Data)
 	}
 	cmd := exec.CommandContext(ctx, testing.ResolveJava(s.cfg), testing.TestRunArgs(s.cfg, launcher, agent, jvmOptions, selected.selection())...)
+	cmd.Dir = s.cfg.BaseDir
 	cmd.Env = testing.Environ(s.cfg.TestOptions.Env, selected.EnvironmentVariables, dataEnv)
 	cmd.Stdout, cmd.Stderr = out, out
 	err = cmd.Run()
@@ -446,7 +540,7 @@ func (s *Server) onRun(ctx context.Context, params json.RawMessage) (any, *lsp.R
 	result := func(ok bool) (any, *lsp.ResponseError) {
 		return map[string]any{"originId": p.OriginID, "statusCode": status(ctx, ok)}, nil
 	}
-	if !s.compileTargets(targetsParams{Targets: []targetID{p.Target}, OriginID: p.OriginID}) || ctx.Err() != nil {
+	if !s.compileTargets(ctx, targetsParams{Targets: []targetID{p.Target}, OriginID: p.OriginID}) || ctx.Err() != nil {
 		return result(false)
 	}
 	outDir := testing.MainClassesDir(s.cfg)
@@ -455,7 +549,7 @@ func (s *Server) onRun(ctx context.Context, params json.RawMessage) (any, *lsp.R
 		s.log(p.OriginID, 1, reason)
 		return result(false)
 	}
-	classPath := append([]string{outDir}, build.RuntimeClassPath(s.cfg)...)
+	classPath := runClassPath(s.cfg)
 	var jvmOptions []string
 	var dataEnv map[string]string
 	if p.DataKind == "scala-main-class" {
@@ -557,8 +651,11 @@ func (s *Server) log(originID string, typ int, message string) {
 // publish sends one build/publishDiagnostics per file with diagnostics (reset:
 // true replaces the previous set), plus an empty reset for every file the
 // target reported last time but not now. Located-less diagnostics go to the log.
+// The range is the token the diagnostic points at (diagnosticRange), read from
+// the file as it is now.
 func (s *Server) publish(target, originID string, diags []compile.CompileDiagnostic) {
 	byFile := map[string][]lsp.Diagnostic{}
+	texts := map[string][]byte{} // nil: unreadable
 	for _, d := range diags {
 		severity := 1
 		if d.Severity == "warning" {
@@ -572,10 +669,18 @@ func (s *Server) publish(target, originID string, diags []compile.CompileDiagnos
 		if err != nil {
 			file = d.File
 		}
-		line, col := max(d.Line-1, 0), max(d.Column-1, 0)
-		pos := lsp.Position{Line: line, Character: col}
+		text, known := texts[file]
+		if !known {
+			text, _ = os.ReadFile(file)
+			texts[file] = text
+		}
+		pos := lsp.Position{Line: max(d.Line-1, 0), Character: max(d.Column-1, 0)}
+		rng := lsp.Range{Start: pos, End: pos} // javac's position, when the file cannot be read
+		if text != nil {
+			rng = diagnosticRange(string(text), d.Line, d.Column)
+		}
 		byFile[file] = append(byFile[file], lsp.Diagnostic{
-			Range: lsp.Range{Start: pos, End: pos}, Severity: severity, Code: d.Code, Source: "cappu", Message: d.Message,
+			Range: rng, Severity: severity, Code: d.Code, Source: "cappu", Message: d.Message,
 		})
 	}
 	previous := s.reported[target]

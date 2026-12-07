@@ -1,10 +1,13 @@
 package processors
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nikeee/cappu/internal/compiler"
 	"github.com/nikeee/cappu/internal/config"
@@ -165,5 +168,34 @@ func TestFailureModesAndSuccess(t *testing.T) {
 	}
 	if _, err := os.Stat(GeneratedSourcesDir(cfg)); err != nil {
 		t.Errorf("generated sources dir should exist after a successful run: %v", err)
+	}
+}
+
+// ContextExec returns soon after ctx ends even when the process is a wrapper
+// whose child keeps stderr open (#56 review).
+func TestContextExecDoesNotWaitForAWrapperChild(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a shell script")
+	}
+	script := filepath.Join(t.TempDir(), "javac.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nsleep 8\necho done >&2\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	result := ContextExec(ctx)(script, nil)
+	if elapsed := time.Since(start); elapsed > 5*time.Second || (result.Status != nil && *result.Status == 0) {
+		t.Errorf("ContextExec took %v: %+v", elapsed, result)
+	}
+
+	// A process that exits 0 but leaves a child holding stderr succeeded.
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nsleep 8 &\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	start = time.Now()
+	result = ContextExec(context.Background())(script, nil)
+	if elapsed := time.Since(start); elapsed > 5*time.Second || result.Status == nil || *result.Status != 0 || result.Err != nil {
+		t.Errorf("exit 0 with a child holding stderr, after %v: %+v", elapsed, result)
 	}
 }

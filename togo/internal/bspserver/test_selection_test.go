@@ -183,7 +183,8 @@ func TestTestParamsSelection(t *testing.T) {
 }
 
 // buildTarget/test starts the test JVM with testOptions.jvmArgs and env, then
-// the request's jvmOptions and environmentVariables (nikeee/cappu#87).
+// the request's jvmOptions and environmentVariables (nikeee/cappu#87), in the
+// project directory (what jvmTestEnvironment reports, #51).
 func TestTestPassesJvmArgsAndEnv(t *testing.T) {
 	dir := junitProject(t)
 	write(t, filepath.Join(dir, "cappu.json"), `{ "testOptions": {
@@ -191,25 +192,30 @@ func TestTestPassesJvmArgsAndEnv(t *testing.T) {
 	write(t, filepath.Join(dir, "src/test/java/p/EnvTest.java"), `package p;
 import org.junit.jupiter.api.*;
 class EnvTest {
-  @Test void show() {
+  @Test void show() throws Exception {
     System.out.println("RAN config=" + System.getProperty("from.config") + " both=" + System.getProperty("both")
-        + " env=" + System.getenv("CAPPU_T_CONFIG") + " bothenv=" + System.getenv("CAPPU_T_BOTH") + " req=" + System.getenv("CAPPU_T_REQ"));
+        + " env=" + System.getenv("CAPPU_T_CONFIG") + " bothenv=" + System.getenv("CAPPU_T_BOTH") + " req=" + System.getenv("CAPPU_T_REQ")
+        + " dir=" + new java.io.File(".").getCanonicalPath());
   }
 }
 `)
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	c := start(t, dir)
 	c.call("build/initialize", map[string]any{})
 	only := map[string]any{"testClasses": []map[string]any{{"classes": []string{"p.EnvTest"}}}}
 
 	status, ran := runTests(t, c, dir, map[string]any{"dataKind": "scala-test", "data": only})
-	if status != statusOK || !slices.Equal(ran, []string{"config=c both=config env=e bothenv=config req=null"}) {
+	if status != statusOK || !slices.Equal(ran, []string{"config=c both=config env=e bothenv=config req=null dir=" + realDir}) {
 		t.Errorf("config only: status %d, ran %q", status, ran)
 	}
 
 	only["jvmOptions"] = []string{"-Dboth=request"}
 	status, ran = runTests(t, c, dir, map[string]any{"dataKind": "scala-test", "data": only,
 		"environmentVariables": map[string]string{"CAPPU_T_BOTH": "request", "CAPPU_T_REQ": "r"}})
-	if status != statusOK || !slices.Equal(ran, []string{"config=c both=request env=e bothenv=request req=r"}) {
+	if status != statusOK || !slices.Equal(ran, []string{"config=c both=request env=e bothenv=request req=r dir=" + realDir}) {
 		t.Errorf("with the request's own: status %d, ran %q", status, ran)
 	}
 
@@ -217,7 +223,7 @@ class EnvTest {
 		"suites": []map[string]any{{"className": "p.EnvTest", "tests": []string{"show"}}}, "jvmOptions": []string{"-Dboth=suites"},
 		"environmentVariables": []string{"CAPPU_T_BOTH=suites=x", "CAPPU_T_REQ=s", "=ignored", "ignored"},
 	}})
-	if status != statusOK || !slices.Equal(ran, []string{"config=c both=suites env=e bothenv=suites=x req=s"}) {
+	if status != statusOK || !slices.Equal(ran, []string{"config=c both=suites env=e bothenv=suites=x req=s dir=" + realDir}) {
 		t.Errorf("suites selection: status %d, ran %q", status, ran)
 	}
 }

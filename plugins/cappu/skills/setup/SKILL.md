@@ -137,7 +137,23 @@ there are visible to the language server.
 For an IDE that speaks the Build Server Protocol, `cappu bsp --install` writes
 `.bsp/cappu.json`; the IDE then runs `cappu bsp` (stdio) to compile the `main`
 and `test` targets, run the JUnit tests (all, or the classes and methods the
-IDE selects) and run the main class.
+IDE selects) and run the main class. The targets carry the JDK the build uses
+(`dataKind: "jvm"`), and `buildTarget/jvmRunEnvironment` /
+`buildTarget/jvmTestEnvironment` give an IDE that runs code itself the
+classpath, `runOptions` / `testOptions` `jvmArgs` and `env`, and the project
+directory as working directory. The server does not watch files: after
+editing `cappu.json`, `cappu install` or creating `src/test/java`, reload the
+project in the IDE (`workspace/reload`); the server answers with
+`buildTarget/didChange` for the targets that changed. A reload during a
+build waits for it, and a `cappu.json` that does not parse fails the reload
+and keeps the previous config. The server also reports generated sources
+(`.cappu/generated-sources/sources`), `resourcePaths`, the locked
+dependencies as Maven modules, `.cappu/` and `dist/` as output paths, and on
+`buildTarget/dependencySources` downloads each dependency's `-sources.jar`
+into the package store (`CAPPU_PACKAGE_STORE`), skipping those without one
+(asked once per session, again after a reload).
+`buildTarget/cleanCache` runs `cappu clean` for the whole project, whichever
+target it names.
 
 ## Agent mode
 
