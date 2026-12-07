@@ -3,6 +3,7 @@ package lspserver
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -314,35 +315,126 @@ func TestServerRunCodeLensesOnlyOnRequest(t *testing.T) {
 	}
 }
 
-// Run and Debug where cappu dap compiles the class (the source paths), Run
-// test where cappu test does (src/test/java).
-func TestServerRunCodeLensesBySourcePath(t *testing.T) {
-	dir := t.TempDir()
-	cfg, err := config.Parse([]byte(`{"compilerOptions": {"sourcePaths": ["src/main/java", "gen"]}}`), filepath.Join(dir, "cappu.json"))
+// runLensServer starts a server the way `cappu lsp` does, its config loaded
+// from serverCwd (cmd/cappu/main.go: config.Load("", cwd)), for a client
+// that asks for the run lenses. titles renders a file's run lenses as
+// "<line> <title>".
+func runLensServer(t *testing.T, serverCwd string) (titles func(path string) []string) {
+	t.Helper()
+	cfg, err := config.Load("", serverCwd)
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := startTestServerWith(t, cfg)
 	c.request(t, "initialize", lsp.InitializeParams{InitializationOptions: json.RawMessage(`{"runLenses": true}`)})
-	titles := func(rel string) []string {
-		uri := string(pathToURI(FsPath(filepath.Join(dir, rel))))
-		got, _ := runCodeLenses(t, c, uri, runLensSource)
+	return func(path string) []string {
+		got, _ := runCodeLenses(t, c, string(pathToURI(FsPath(path))), runLensSource)
 		var out []string
 		for _, l := range got {
 			out = append(out, strings.SplitN(l, ":", 2)[0])
 		}
 		return out
 	}
+}
+
+func writeConfig(t *testing.T, dir, text string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "cappu.json"), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+var (
+	mainLenses = []string{"2 Run", "2 Debug"}
+	testLenses = []string{"1 Run test", "3 Run test"}
+)
+
+// Run and Debug where cappu dap compiles the class (its project's source
+// paths), Run test where cappu test does (src/test/java), whatever directory
+// the server runs in: each file goes by the nearest cappu.json above it.
+func TestServerRunCodeLensesByProject(t *testing.T) {
+	project := t.TempDir()
+	writeConfig(t, project, `{"compilerOptions": {"sourcePaths": ["src/main/java", "gen"]}}`)
+	titles := runLensServer(t, t.TempDir())
 	for rel, want := range map[string][]string{
-		"src/main/java/app/AppTest.java": {"2 Run", "2 Debug"},
-		"gen/app/AppTest.java":           {"2 Run", "2 Debug"},
-		"src/test/java/app/AppTest.java": {"1 Run test", "3 Run test"},
+		"src/main/java/app/AppTest.java": mainLenses,
+		"gen/app/AppTest.java":           mainLenses,
+		"src/test/java/app/AppTest.java": testLenses,
 		"other/app/AppTest.java":         nil,
 		"src/main/javax/AppTest.java":    nil,
 	} {
-		if got := titles(rel); !slices.Equal(got, want) {
+		if got := titles(filepath.Join(project, rel)); !slices.Equal(got, want) {
 			t.Errorf("%s: %q, want %q", rel, got, want)
 		}
+	}
+}
+
+// A project inside another one has its own source paths.
+func TestServerRunCodeLensesNestedProject(t *testing.T) {
+	root := t.TempDir()
+	writeConfig(t, root, `{}`)
+	writeConfig(t, filepath.Join(root, "sub"), `{"compilerOptions": {"sourcePaths": ["lib"]}}`)
+	titles := runLensServer(t, root)
+	for rel, want := range map[string][]string{
+		"src/main/java/app/AppTest.java":     mainLenses,
+		"sub/lib/app/AppTest.java":           mainLenses,
+		"sub/src/test/java/app/AppTest.java": testLenses,
+		"sub/src/main/java/app/AppTest.java": nil,
+	} {
+		if got := titles(filepath.Join(root, rel)); !slices.Equal(got, want) {
+			t.Errorf("%s: %q, want %q", rel, got, want)
+		}
+	}
+}
+
+// Paths compare with their symlinks resolved: the document's, the project's
+// and an absolute source path's.
+func TestServerRunCodeLensesThroughSymlinks(t *testing.T) {
+	real := t.TempDir()
+	gen := filepath.Join(real, "generated")
+	link, genLink := filepath.Join(t.TempDir(), "link"), filepath.Join(t.TempDir(), "gen")
+	if err := os.MkdirAll(gen, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for target, name := range map[string]string{real: link, gen: genLink} {
+		if err := os.Symlink(target, name); err != nil {
+			t.Skip("no symlinks:", err)
+		}
+	}
+	writeConfig(t, real, `{"compilerOptions": {"sourcePaths": ["src/main/java", "`+filepath.ToSlash(genLink)+`"]}}`)
+	titles := runLensServer(t, link)
+	for _, path := range []string{
+		filepath.Join(real, "src/main/java/app/AppTest.java"),
+		filepath.Join(link, "src/main/java/app/AppTest.java"),
+		filepath.Join(gen, "app/AppTest.java"),
+	} {
+		if got := titles(path); !slices.Equal(got, mainLenses) {
+			t.Errorf("%s: %q, want %q", path, got, mainLenses)
+		}
+	}
+	if got := titles(filepath.Join(link, "src/test/java/app/AppTest.java")); !slices.Equal(got, testLenses) {
+		t.Errorf("test source through the link: %q, want %q", got, testLenses)
+	}
+}
+
+// Without a cappu.json above the file there is nothing to tell where cappu
+// compiles it: both lenses.
+func TestServerRunCodeLensesOutsideProjects(t *testing.T) {
+	dir := t.TempDir()
+	for d := dir; ; d = filepath.Dir(d) {
+		if _, err := os.Stat(filepath.Join(d, "cappu.json")); err == nil {
+			t.Skip("cappu.json above the temp dir:", d)
+		}
+		if filepath.Dir(d) == d {
+			break
+		}
+	}
+	titles := runLensServer(t, t.TempDir())
+	if got, want := titles(filepath.Join(dir, "AppTest.java")), []string{"1 Run test", "2 Run", "2 Debug", "3 Run test"}; !slices.Equal(got, want) {
+		t.Errorf("%q, want %q", got, want)
 	}
 }
 

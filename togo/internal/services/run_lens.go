@@ -130,15 +130,49 @@ func isMainMethod(method, owner *compiler.Node) bool {
 }
 
 // isTestMethod reports whether JUnit Jupiter runs method as a test: it is
-// annotated as one, neither private nor static, and void but for a
-// @TestFactory, which returns its tests.
+// annotated as one, has a body (an interface's default method does), is
+// neither private nor static, and is void but for a @TestFactory, which
+// returns its tests.
 func isTestMethod(method *compiler.Node) bool {
 	md := method.AsMethodDeclaration()
-	if !annotatedWith(md.Modifiers, testAnnotations) ||
+	if !annotatedWith(md.Modifiers, testAnnotations) || md.Body == nil ||
 		hasKeyword(md.Modifiers, compiler.PrivateKeyword) || hasKeyword(md.Modifiers, compiler.StaticKeyword) {
 		return false
 	}
 	return returnsVoid(md) != annotatedWith(md.Modifiers, testFactoryAnnotation)
+}
+
+// methodShape is a method's name and parameter types as written, without
+// qualifiers and type arguments (assertAll(List, int[])): an override has
+// the shape of the method it overrides, unless that one's parameter is a
+// type variable of its class.
+func methodShape(method *compiler.Node) string {
+	md := method.AsMethodDeclaration()
+	var params []string
+	for _, p := range nodesOf(md.Parameters) {
+		pd := p.AsParameter()
+		shape := typeShape(pd.Type) + strings.Repeat("[]", pd.ArrayRankAfterName)
+		if pd.IsVarArgs {
+			shape += "[]"
+		}
+		params = append(params, shape)
+	}
+	return md.Name.AsIdentifier().Text + "(" + strings.Join(params, ", ") + ")"
+}
+
+func typeShape(t *compiler.Node) string {
+	switch {
+	case t == nil:
+		return ""
+	case t.Kind == compiler.ArrayType:
+		return typeShape(t.AsArrayType().ElementType) + "[]"
+	case t.Kind == compiler.TypeReference:
+		name := compiler.EntityNameToString(t.AsTypeReference().TypeName)
+		return name[strings.LastIndex(name, ".")+1:]
+	case t.Kind == compiler.PrimitiveType:
+		return compiler.TokenToString(t.AsPrimitiveType().Keyword)
+	}
+	return ""
 }
 
 func isConcreteClass(decl *compiler.Node) bool {
@@ -168,7 +202,7 @@ func isTestClass(program *compiler.Program, decl *compiler.Node) bool {
 	if !isConcreteClass(decl) {
 		return false
 	}
-	if hasTestMethods(program, decl, map[*compiler.Node]bool{}) {
+	if hasTestMethods(program, decl, map[*compiler.Node]bool{}, map[string]bool{}) {
 		return true
 	}
 	for _, m := range declMembers(decl) {
@@ -179,27 +213,40 @@ func isTestClass(program *compiler.Program, decl *compiler.Node) bool {
 	return false
 }
 
-// hasTestMethods reports whether a class declares a test method or inherits
-// one from a superclass declared in source (a class file's stub carries no
-// annotations).
-func hasTestMethods(program *compiler.Program, class *compiler.Node, seen map[*compiler.Node]bool) bool {
-	if seen[class] {
+// hasTestMethods reports whether a class or interface declares a test
+// method, or inherits one from a supertype declared in source (a class
+// file's stub carries no annotations), that the subtypes walked so far do
+// not override: overridden holds the shapes of their methods. JUnit runs an
+// override without @Test as no test. The superclass comes before the
+// interfaces, so a class's method also overrides an interface's default.
+func hasTestMethods(program *compiler.Program, decl *compiler.Node, seen map[*compiler.Node]bool, overridden map[string]bool) bool {
+	if seen[decl] {
 		return false
 	}
-	seen[class] = true
-	for _, m := range declMembers(class) {
-		if m.Kind == compiler.MethodDeclaration && isTestMethod(m) {
+	seen[decl] = true
+	members := declMembers(decl)
+	for _, m := range members {
+		if m.Kind == compiler.MethodDeclaration && isTestMethod(m) && !overridden[methodShape(m)] {
 			return true
 		}
 	}
-	extends := class.AsClassDeclaration().ExtendsType
-	if extends == nil || extends.Kind != compiler.TypeReference {
-		return false
+	for _, m := range members {
+		if m.Kind == compiler.MethodDeclaration {
+			overridden[methodShape(m)] = true
+		}
 	}
-	super := compiler.ResolveTypeEntityName(extends.AsTypeReference().TypeName, class, program)
-	if super == nil {
-		return false
+	for _, ref := range superTypeNodes(decl) {
+		if ref.Kind != compiler.TypeReference {
+			continue
+		}
+		super := compiler.ResolveTypeEntityName(ref.AsTypeReference().TypeName, decl, program)
+		if super == nil {
+			continue
+		}
+		if d := symbolDeclaration(super); d != nil && (d.Kind == compiler.ClassDeclaration || d.Kind == compiler.InterfaceDeclaration) &&
+			hasTestMethods(program, d, seen, overridden) {
+			return true
+		}
 	}
-	d := symbolDeclaration(super)
-	return d != nil && d.Kind == compiler.ClassDeclaration && hasTestMethods(program, d, seen)
+	return false
 }

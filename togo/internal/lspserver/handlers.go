@@ -652,21 +652,37 @@ func (s *Server) onCodeLens(params json.RawMessage) (any, *lsp.ResponseError) {
 
 // runLensPlaces reports which run lenses a document gets. None unless the
 // client asked for them (the runLenses initialization option), as it runs
-// their commands; Run and Debug in the configured sourcePaths, which cappu
-// dap compiles; Run test in the test source directory, which cappu test
-// compiles. Without a config, both anywhere.
+// their commands. Otherwise the document's own project decides, the nearest
+// cappu.json above it (the server's config is the one of the directory it
+// was started in, which need not be the document's project): Run and Debug
+// in its sourcePaths, which cappu dap compiles; Run test in its test source
+// directory, which cappu test compiles. Outside every project, or with a
+// cappu.json that does not load, both.
 func (s *Server) runLensPlaces(uri string) (main, test bool) {
 	if !s.runLenses {
 		return false, false
 	}
-	if s.config == nil {
+	path := realPath(string(uriToPath(compiler.URI(uri))))
+	cfg, err := config.Load("", filepath.Dir(path))
+	if err != nil || !cfg.FromFile {
 		return true, true
 	}
-	path := string(uriToPath(compiler.URI(uri)))
-	for _, sp := range s.config.CompilerOptions.SourcePaths {
-		main = main || isUnder(s.config.ResolvePath(sp), path)
+	for _, sp := range cfg.CompilerOptions.SourcePaths {
+		main = main || isUnder(realPath(cfg.ResolvePath(sp)), path)
 	}
-	return main, isUnder(s.config.ResolvePath(config.DefaultTestSourcePath), path)
+	return main, isUnder(realPath(cfg.ResolvePath(config.DefaultTestSourcePath)), path)
+}
+
+// realPath is path with its symlinks resolved, as far as it exists.
+func realPath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	parent := filepath.Dir(path)
+	if parent == path {
+		return path
+	}
+	return filepath.Join(realPath(parent), filepath.Base(path))
 }
 
 // isUnder reports whether path lies inside dir.

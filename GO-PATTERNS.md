@@ -433,6 +433,16 @@ Seeded from tsgo; not yet exercised here.
   Another client has no such commands, so the server sends the run lenses
   only when `initializationOptions.runLenses` asks for them (the extension
   sets it).
+- **A document's project is the nearest `cappu.json` above it.** The
+  server's config is the one of the directory `cappu lsp` started in
+  (`config.Load("", cwd)`, defaults when there is no file, never nil), and
+  the VS Code extension starts it in the cappu repo, not in the user's
+  project. So whatever depends on the document's project (where the run
+  lenses go: its `sourcePaths`, its `src/test/java`) loads the config from
+  the document's own directory upwards, and compares paths with their
+  symlinks resolved (`realPath`, which also copes with a file not on disk).
+  A test builds the server config with `config.Load("", otherDir)`, as
+  `main.go` does, never with a config of the document's project.
 - **A type's name is two symbols.** The binder merges every member named like
   its type into one member symbol: the constructors, and a method, field, enum
   constant or record component (with its accessor) of that name. Constructor

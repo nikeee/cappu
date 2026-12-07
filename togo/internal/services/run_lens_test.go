@@ -102,6 +102,7 @@ func TestRunLensesOnTests(t *testing.T) {
 		{"class Outer { class Mid { @Nested class B { @Test void t() {} } } }", nil},
 		{"class FooTest { @Test private void t() {} @Test static void s() {} }", nil},
 		{"class FooTest { @Test int value() { return 0; } @TestFactory void none() {} }", nil},
+		{"class FooTest { @Test abstract void t(); }", nil},
 	} {
 		if got := runLenses(tc.src); !slices.Equal(got, tc.want) {
 			t.Errorf("%s:\n got %v\nwant %v", tc.src, got, tc.want)
@@ -109,16 +110,25 @@ func TestRunLensesOnTests(t *testing.T) {
 	}
 }
 
-// A class whose test methods are all inherited from a superclass in source
-// is a test class too.
+// A class whose test methods are all inherited, from a superclass or as an
+// interface's default methods declared in source, is a test class too; not
+// so when it overrides them without @Test (JUnit then runs the override,
+// which is no test).
 func TestRunLensesOnInheritedTests(t *testing.T) {
 	files := map[string]string{
-		"app/BaseTest.java": "package app;\npublic abstract class BaseTest { @Test void shared() {} }\n",
-		"app/MidTest.java":  "package app;\npublic abstract class MidTest extends BaseTest {}\n",
-		"app/Hidden.java":   "package app;\npublic abstract class Hidden { @Test private void t() {} }\n",
-		"app/Loop.java":     "package app;\nclass Loop extends Loop2 {}\nclass Loop2 extends Loop {}\n",
-		"app/NoTests.java":  "package app;\npublic abstract class NoTests { void helper() {} }\n",
-		"lib/Contract.java": "package lib;\npublic abstract class Contract { @Test void holds() {} }\n",
+		"app/BaseTest.java":   "package app;\npublic abstract class BaseTest { @Test void shared() {} }\n",
+		"app/MidTest.java":    "package app;\npublic abstract class MidTest extends BaseTest {}\n",
+		"app/Hidden.java":     "package app;\npublic abstract class Hidden { @Test private void t() {} }\n",
+		"app/Loop.java":       "package app;\nclass Loop extends Loop2 {}\nclass Loop2 extends Loop {}\n",
+		"app/NoTests.java":    "package app;\npublic abstract class NoTests { void helper() {} }\n",
+		"lib/Contract.java":   "package lib;\npublic abstract class Contract { @Test void holds() {} }\n",
+		"app/Spec.java":       "package app;\npublic interface Spec { @Test default void works() {} }\n",
+		"app/SubSpec.java":    "package app;\npublic interface SubSpec extends Spec {}\n",
+		"app/Abstract.java":   "package app;\npublic interface Abstract { @Test void must(); }\n",
+		"app/Overrides.java":  "package app;\npublic abstract class Overrides extends BaseTest { @Override void shared() {} }\n",
+		"app/ClassWins.java":  "package app;\npublic abstract class ClassWins implements Spec { public void works() {} }\n",
+		"app/Overloads.java":  "package app;\npublic abstract class Overloads extends BaseTest { void shared(int x) {} }\n",
+		"app/Overloads2.java": "package app;\npublic abstract class Overloads2 extends BaseTest { void shared(String s) {} }\n",
 	}
 	for _, tc := range []struct {
 		src  string
@@ -132,6 +142,16 @@ func TestRunLensesOnInheritedTests(t *testing.T) {
 		{"package app;\nclass FooTest extends NoTests {}", nil},
 		{"package app;\nclass FooTest extends Missing {}", nil},
 		{"package app;\nabstract class FooTest extends BaseTest {}", nil},
+		{"package app;\nclass FooTest implements Spec {}", []string{"test FooTest: app.FooTest"}},
+		{"package app;\nclass FooTest implements SubSpec {}", []string{"test FooTest: app.FooTest"}},
+		{"package app;\nclass FooTest implements Abstract { public void must() {} }", nil},
+		{"package app;\nclass FooTest extends BaseTest { @Override void shared() {} }", nil},
+		{"package app;\nclass FooTest extends BaseTest { @Override @Test void shared() {} }",
+			[]string{"test FooTest: app.FooTest", "test shared: app.FooTest#shared"}},
+		{"package app;\nclass FooTest extends Overrides {}", nil},
+		{"package app;\nclass FooTest extends ClassWins {}", nil},
+		{"package app;\nclass FooTest extends Overloads {}", []string{"test FooTest: app.FooTest"}},
+		{"package app;\nclass FooTest extends Overloads2 {}", []string{"test FooTest: app.FooTest"}},
 	} {
 		if got := runLensesWith(files, tc.src); !slices.Equal(got, tc.want) {
 			t.Errorf("%s:\n got %v\nwant %v", tc.src, got, tc.want)
