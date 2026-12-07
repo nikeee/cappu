@@ -2635,10 +2635,42 @@ func loopFollow(blocks map[int]*block, header int, latches []int, body, enclosin
 			// out is the `break`, a lone `goto` to where the header leaves to -
 			// which is the end.
 			if hop := blocks[fromLatch[0]]; hop != nil && hop.Kind == blockGoto && len(hop.Instructions) == 1 {
+				end := hop.Successors[0]
 				if fromHeader := outside(header); blocks[header].Kind == blockConditional &&
-					len(fromHeader) == 1 && fromHeader[0] == hop.Successors[0] {
+					len(fromHeader) == 1 && fromHeader[0] == end {
 					return fromHeader[0], nil
 				}
+				// `while (true) { ..; if (a) break; ..; if (b) break; }`: every
+				// `break` is a lone `goto` to the end, the latch's way out among
+				// them, and the end is where they go.
+				hopsToEnd := func(at int) bool {
+					b := blocks[at]
+					return at == end || b != nil && b.Kind == blockGoto && len(b.Instructions) == 1 && b.Successors[0] == end
+				}
+				breaks, others := 0, false
+				for start := range body {
+					for _, successor := range outside(start) {
+						switch {
+						case successor == hop.Start:
+						case hopsToEnd(successor):
+							breaks++
+						case !terminates(blocks[successor]):
+							others = true
+						}
+					}
+				}
+				if breaks > 0 && !others {
+					return end, nil
+				}
+			}
+			// `for (Node q; (q = head) != null;) { if (c) { ..; break; } }`: the
+			// header is the test, an assignment in it and all, and the latch's
+			// way out is a `break` whose code runs on to where the test leaves
+			// to - the end, inside the loops around this one.
+			if fromHeader := outside(header); blocks[header].Kind == blockConditional &&
+				isValueBlock(blocks[header], true) && len(fromHeader) == 1 && fromHeader[0] != fromLatch[0] &&
+				(len(enclosing) == 0 || enclosing[fromHeader[0]]) && reachableBlocks(blocks, fromLatch[0])[fromHeader[0]] {
+				return fromHeader[0], nil
 			}
 			return fromLatch[0], nil
 		}

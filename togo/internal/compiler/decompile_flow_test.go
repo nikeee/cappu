@@ -133,3 +133,83 @@ func TestDecompileEndsAnArmWhereItsCatchGoesOn(t *testing.T) {
 	)
 	wantNoText(t, source, "cappu:")
 }
+
+// Where a loop ends when the latch's own way out is a `break`: javac writes
+// every `break` as a lone `goto` to the end, the latch's among them, and a
+// `for (Node q; (q = head) != null;) { if (c) { ..; break; } }` leaves its
+// test to the end while the latch leaves to the code of the `break`. Taking
+// the latch's way out for the end wrote the code after the loop inside it.
+func TestDecompileEndsALoopWhereItsBreaksGo(t *testing.T) {
+	source := roundTrip(t, "Breaks", `public class Breaks {
+  static class Node { Node next; String v; Node(String v, Node next) { this.v = v; this.next = next; } }
+  static Node head;
+  static int tries;
+  static boolean claim(Node q) { return ++tries % 2 == 0; }
+  static int read(int[] in, int at) { return at < in.length ? in[at] : 0; }
+  static String next(String s, int i) { return i < s.length() ? s.substring(i) : null; }
+  static String lines(int[] in, int line) {
+    StringBuilder out = new StringBuilder();
+    int at = 0;
+    int n;
+    while (true) {
+      n = read(in, at++);
+      if (n == 0) {
+        break;
+      }
+      out.append(n).append(',');
+      if (n < line) {
+        break;
+      }
+    }
+    return out.append("end").toString();
+  }
+  static String drain() {
+    StringBuilder out = new StringBuilder();
+    for (Node q; (q = head) != null;) {
+      if (claim(q)) {
+        head = null;
+        for (;;) {
+          out.append(q.v);
+          Node next = q.next;
+          if (next == null) {
+            break;
+          }
+          q = next;
+        }
+        break;
+      }
+    }
+    return out.toString();
+  }
+  // Inside another loop the end is in its body.
+  static String marks(String[] all) {
+    StringBuilder out = new StringBuilder();
+    for (String s : all) {
+      int i = 0;
+      String t;
+      while ((t = next(s, i)) != null) {
+        i++;
+        if (t.startsWith("!")) {
+          out.append('<').append(t).append('>');
+          break;
+        }
+      }
+      out.append(';');
+    }
+    return out.toString();
+  }
+  public static void main(String[] args) {
+    head = new Node("a", new Node("b", null));
+    System.out.println(lines(new int[] {5, 6, 2, 9}, 4) + " " + lines(new int[] {5, 0, 3}, 4) + " " + drain() + " "
+        + tries + " " + marks(new String[] {"ab!c", "xy", "!"}));
+  }
+}
+`)
+	wantText(t, source,
+		"break;\n}\nvar2.append(var4).append(',');",
+		"break;\n}\nreturn var2.append(\"end\").toString();",
+		"var1 = var2;\n}\n}\n}\nbreak;\n}\nreturn var0.toString();",
+		"var1.append('<').append(var7).append('>');\n}\n}\nbreak;\n}\nvar1.append(';');",
+	)
+	wantNoText(t, source, "cappu:")
+}
