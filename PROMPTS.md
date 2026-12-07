@@ -661,3 +661,4 @@ maybe the path should just be a directory and default to ./dist?
 - 2026-12-07 05:01 — alsways do a code review after a commit/task is done
 - 2026-12-07 05:10 — limitiere für die zukunft die parallelen agernts auf 3, damit bei tokenfenster-ende weniger abbrechen
 - 2026-12-07 16:03 — schließe gelöste issues. kommentiere in cappu-issues, wo es wichtige infos gibt. mach dann weiter. spawne außerdem einen subagent, der permanent an dem decompiler arbeitet. der darf auch gerne subagents spawnen
+- 2026-12-07 20:58 — fable ist alle, mach mit opus weiter
