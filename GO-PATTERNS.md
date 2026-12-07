@@ -651,6 +651,14 @@ stay byte-comparable, like the LSP pair.
   an object only the debugger holds (a result, a `CreateString`) can be
   collected by the next invocation: check argument types against the
   parameter signatures, and `DisableCollection` such objects until the resume.
+- **A summary may only invoke what cannot block or reach user code.** The
+  variables view renders every value on every stop, so `size()` runs only for
+  an allowlist of JDK classes by exact runtime class name (`sizeInvocable`:
+  no lock taken, no delegation to a wrapped collection, no user subclass),
+  only when reading fields did not give the size, and only on a thread an
+  event suspended. The thread to run on travels with the request in
+  `Session.summaryThread` (0 for a hover) and with each `varNode`, because an
+  object's children are asked for without a frame.
 - **A Java expression is parsed as a field initializer.** The parser has no
   entry point for an expression, so the evaluator parses
   `class C{Object v=<text>\n;}` with `compiler.ParseSourceFile` and takes the

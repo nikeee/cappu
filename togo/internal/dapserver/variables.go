@@ -32,6 +32,9 @@ type varNode struct {
 	kind     varKind
 	frameID  int    // varLocals, varStatics
 	objectID uint64 // varObject, varArray
+	// threadID is the thread of the frame the object was reached from
+	// (varObject, varArray), see Session.summaryThread.
+	threadID uint64
 }
 
 func (s *Session) newVarRef(n varNode) int {
@@ -52,10 +55,10 @@ func (s *Session) variable(name, signature string, v jdwp.Value) dap.Variable {
 	if v.Tag == jdwp.TagArray {
 		length, _ := jdwp.ArrayLength(s.client, v.ObjectID)
 		out.IndexedVariables = int(length)
-		out.VariablesReference = s.newVarRef(varNode{kind: varArray, objectID: v.ObjectID})
+		out.VariablesReference = s.newVarRef(varNode{kind: varArray, objectID: v.ObjectID, threadID: s.summaryThread})
 		return out
 	}
-	out.VariablesReference = s.newVarRef(varNode{kind: varObject, objectID: v.ObjectID})
+	out.VariablesReference = s.newVarRef(varNode{kind: varObject, objectID: v.ObjectID, threadID: s.summaryThread})
 	return out
 }
 
@@ -85,6 +88,7 @@ func (s *Session) localVariables(frame frameHandle) ([]dap.Variable, error) {
 	vars := []dap.Variable{}
 	if this, err := jdwp.StackFrameThisObject(s.client, frame.threadID, frame.frameID); err == nil && this.ObjectID != 0 {
 		vars = append(vars, s.variable("this", s.classSignature(frame.location.ClassID), this))
+		frame = s.freshFrame(frame) // the summary of `this` may have run its size()
 	}
 	visible, err := s.visibleSlots(frame)
 	if err != nil || len(visible) == 0 {
@@ -344,8 +348,9 @@ var boxedTypes = map[string]bool{
 
 // objectSummary shows an object by what is worth knowing at a glance: a boxed
 // primitive by its value, an enum constant by its name, a java.util collection
-// or map by its size; anything else as Type@id. It only reads fields, it never
-// runs code in the debuggee.
+// or map by its size; anything else as Type@id. It reads fields; the only code
+// it ever runs in the debuggee is the size() of the JDK classes in
+// sizeInvocable.
 func (s *Session) objectSummary(objectID uint64) string {
 	_, typeID, err := jdwp.ObjectReferenceType(s.client, objectID)
 	if err != nil {
@@ -372,7 +377,66 @@ func (s *Session) objectSummary(objectID uint64) string {
 			}
 		}
 	}
+	if size, ok := s.invokedSize(objectID, typeID, signature); ok {
+		return fmt.Sprintf("%s (size=%d)", typeName, size)
+	}
 	return fmt.Sprintf("%s@%x", typeName, objectID)
+}
+
+// sizeInvocable are JDK collections and maps that keep their size where
+// collectionSize does not find it, and whose size() is safe to run for a mere
+// summary: it takes no lock (the other threads are suspended, one of them
+// could hold it for good) and calls nothing but the JDK's own code. That
+// rules out the wrappers of java.util.Collections (unmodifiable, synchronized,
+// checked), which call the collection they wrap, and the blocking queues. The
+// classes are matched by their exact name, so a subclass of the program with
+// a size() of its own is not among them. The collections of List.of, Set.of
+// and Map.of (java.util.ImmutableCollections) are matched by prefix.
+var sizeInvocable = map[string]bool{
+	"Ljava/util/ArrayDeque;":                       true,
+	"Ljava/util/Arrays$ArrayList;":                 true,
+	"Ljava/util/Collections$EmptyList;":            true,
+	"Ljava/util/Collections$EmptySet;":             true,
+	"Ljava/util/Collections$EmptyMap;":             true,
+	"Ljava/util/Collections$SingletonList;":        true,
+	"Ljava/util/Collections$SingletonSet;":         true,
+	"Ljava/util/Collections$SingletonMap;":         true,
+	"Ljava/util/HashMap$KeySet;":                   true,
+	"Ljava/util/HashMap$Values;":                   true,
+	"Ljava/util/HashMap$EntrySet;":                 true,
+	"Ljava/util/LinkedHashMap$LinkedKeySet;":       true,
+	"Ljava/util/LinkedHashMap$LinkedValues;":       true,
+	"Ljava/util/LinkedHashMap$LinkedEntrySet;":     true,
+	"Ljava/util/concurrent/ConcurrentHashMap;":     true,
+	"Ljava/util/concurrent/ConcurrentLinkedQueue;": true,
+	"Ljava/util/concurrent/ConcurrentLinkedDeque;": true,
+	"Ljava/util/concurrent/CopyOnWriteArrayList;":  true,
+	"Ljava/util/concurrent/CopyOnWriteArraySet;":   true,
+}
+
+// invokedSize asks one of the sizeInvocable collections for its size() on
+// summaryThread. ok is false when the class is none of them, when there is no
+// thread to run it on, and when the call fails.
+func (s *Session) invokedSize(objectID, typeID uint64, signature string) (size int64, ok bool) {
+	thread := s.summaryThread
+	if thread == 0 || !s.eventThreads[thread] || s.timedOut[thread] {
+		return 0, false
+	}
+	if !sizeInvocable[signature] && !strings.HasPrefix(signature, "Ljava/util/ImmutableCollections$") {
+		return 0, false
+	}
+	for _, t := range s.typeChain(typeID, false) {
+		for _, m := range s.classMethods(t.typeID) {
+			if m.Name != "size" || m.Signature != "()I" {
+				continue
+			}
+			v, err := s.invoke(thread, func() (<-chan jdwp.Reply, error) {
+				return jdwp.ObjectInvokeMethod(s.client, objectID, thread, t.typeID, m.MethodID, nil)
+			})
+			return v.Int, err == nil
+		}
+	}
+	return 0, false
 }
 
 // collectionSize reads the element count of a java.util collection or map from

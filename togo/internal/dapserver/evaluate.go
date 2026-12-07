@@ -56,6 +56,10 @@ func (s *Session) onEvaluate(raw json.RawMessage) (any, error) {
 		}
 		signature = s.classSignature(typeID)
 	}
+	if args.Context != "hover" {
+		s.summaryThread = frame.threadID
+		defer func() { s.summaryThread = 0 }()
+	}
 	v := s.variable("", signature, o.v)
 	return dap.EvaluateResponseBody{
 		Result:             v.Value,

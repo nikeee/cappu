@@ -142,7 +142,11 @@ type Session struct {
 	frameGen     map[uint64]int
 	stops        int
 	pinned       []uint64
-	chains       map[chainType][]chainType
+	// summaryThread is the thread a value's summary may run a method on
+	// (invokedSize) while a request renders values; 0 when it must not, as
+	// for a hover.
+	summaryThread uint64
+	chains        map[chainType][]chainType
 
 	sigCache     map[uint64]string
 	methodsCache map[uint64][]jdwp.MethodInfo
@@ -818,12 +822,15 @@ func (s *Session) onVariables(raw json.RawMessage) (any, error) {
 	}
 	var vars []dap.Variable
 	var err error
+	s.summaryThread = node.threadID
+	defer func() { s.summaryThread = 0 }()
 	switch node.kind {
 	case varLocals, varStatics:
 		frame, ok := s.frame(node.frameID)
 		if !ok {
 			return dap.VariablesResponseBody{Variables: []dap.Variable{}}, nil
 		}
+		s.summaryThread = frame.threadID
 		if node.kind == varLocals {
 			vars, err = s.localVariables(frame)
 		} else {

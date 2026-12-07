@@ -64,10 +64,18 @@ the trace are usually enough.
   `Infinity`), `null`, arrays as `int[3]`, boxed primitives as their value
   (`42`), enum constants by name (`GREEN`), common `java.util` collections and
   maps with their size, `java.util.ArrayList (size=3)`, anything else as
-  `pkg.Type@<id>`. The size is read from fields, no code runs in the program,
-  so other implementations (`ArrayDeque`, `ConcurrentHashMap`, `List.of(x)`,
-  `Collections.emptyList()`, `Arrays.asList`, map views) stay `pkg.Type@<id>`:
-  expand them.
+  `pkg.Type@<id>`. The size is read from fields where the class keeps it in
+  one. For a fixed list of JDK classes that do not (`ArrayDeque`,
+  `ConcurrentHashMap`, `CopyOnWriteArrayList`, `List.of`/`Set.of`/`Map.of`,
+  `Collections.emptyList()` and `singleton...`, `Arrays.asList`, the key, value
+  and entry views of a `HashMap`) the adapter calls `size()` in the program,
+  on a thread that stopped at a breakpoint, step or exception. No other code
+  runs for a summary: a collection class of the project, a
+  `Collections.unmodifiable...`/`synchronized...` wrapper and a blocking queue
+  stay `pkg.Type@<id>` (expand them, or `evaluate` their `size()`), and so
+  does everything in the frames of a thread that did not stop at an event
+  (after `pause`, or another thread than the one that hit the breakpoint) and
+  in a `hover` evaluation.
 - **`setVariable { variablesReference, name, value }`** on the `Locals` or
   `Statics` scope or on an expanded object changes a local or a field. `value`
   is a Java literal for a primitive (`5`, `true`, `'c'`, `1.5`, `7L`); for an
