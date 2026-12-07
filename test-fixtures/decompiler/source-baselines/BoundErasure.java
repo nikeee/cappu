@@ -2,7 +2,7 @@ import java.lang.CharSequence;
 import java.lang.Comparable;
 import java.lang.Object;
 
-class BoundErasure<T> {
+class BoundErasure<T extends CharSequence> {
   CharSequence v;
 
   CharSequence get() {

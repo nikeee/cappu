@@ -651,52 +651,101 @@ func typeName(internal, self string) string {
 // a class with type parameters of its own, for one, which an anonymous class
 // never has.
 // classTypeParameters renders the type parameters a class declares - the
-// `<T, U>` a signature opens with - as source wrote them, bounds left off.
-// A bound is only a constraint on what may be written at a use; the members
-// here are the erased ones either way, so dropping it costs nothing a
-// reconstruction can tell, where writing one that names another type variable
-// would not compile.
-func classTypeParameters(signature string) (string, bool) {
-	if !strings.HasPrefix(signature, "<") {
+// `<T, U>` a signature opens with - as source wrote them, and the bound of
+// each where writing it cannot stop a file from compiling that compiled
+// without it. The members are the erased ones either way, and what a bound
+// erases to is what they are typed by, so a bound only says what a use may
+// write - and the uses are still written the erased way: a class extends its
+// supertypes raw, a type variable is written as its erasure. A bound those
+// uses stay within is a single one without type arguments, `T extends Number`
+// or `U extends T`. One that has them is not: `T extends Comparable<T>` takes
+// no class that implements a raw Comparable. And of several bounds Java asks
+// that their members agree, which the erased ones written here need not.
+//
+// alone says the class is a nested one written on its own, outside the class
+// whose private types its bounds may name.
+func classTypeParameters(signature, self string, alone bool) (string, bool) {
+	formals, ok := formalParameters(signature)
+	if !ok {
 		return "", false
 	}
-	var names []string
-	depth, at, name := 0, 0, strings.Builder{}
-	for ; at < len(signature); at++ {
-		switch c := signature[at]; {
-		case c == '<':
-			depth++
-			if depth == 1 {
-				name.Reset()
-			}
-		case c == '>' && depth == 1:
-			if names == nil {
-				return "", false
-			}
-			return "<" + strings.Join(names, ", ") + ">", true
-		case c == '>':
-			depth--
-		case depth == 1 && c == ':':
-			// The bounds run to the next parameter, which starts after the
-			// last `;` of this one.
-			if name.Len() > 0 {
-				names = append(names, name.String())
-				name.Reset()
-			}
-			for at+1 < len(signature) && signature[at+1] != ';' {
-				if signature[at+1] == '<' {
-					depth++
-				}
-				if signature[at+1] == '>' {
-					depth--
-				}
-				at++
-			}
-		case depth == 1 && c != ';':
-			name.WriteByte(c)
+	boundedBy := map[string]string{}
+	for _, one := range formals {
+		if len(one.bounds) == 1 && strings.HasPrefix(one.bounds[0], "T") {
+			boundedBy[one.name] = strings.TrimSuffix(one.bounds[0][1:], ";")
+		} else {
+			boundedBy[one.name] = ""
 		}
 	}
-	return "", false
+	written := make([]string, len(formals))
+	for i, one := range formals {
+		written[i] = one.name
+		if alone || len(one.bounds) != 1 || one.bounds[0] == "Ljava/lang/Object;" || !sourceName(one.name) {
+			continue
+		}
+		switch bound := one.bounds[0]; bound[0] {
+		case 'T':
+			// Another variable of the class, and no way round to this one.
+			by := boundedBy[one.name]
+			declared := sourceName(by)
+			for at, steps := by, 0; declared && at != ""; steps++ {
+				at, declared = boundedBy[at]
+				declared = declared && steps < len(formals)
+			}
+			if declared {
+				written[i] += " extends " + by
+			}
+		case 'L':
+			internal := bound[1 : len(bound)-1]
+			writable := !strings.ContainsAny(internal, "<.") && writableTypeName(internal)
+			for _, word := range strings.Split(strings.ReplaceAll(internal, "$", "/"), "/") {
+				writable = writable && sourceName(word)
+			}
+			if writable {
+				written[i] += " extends " + typeName(internal, self)
+			}
+		}
+	}
+	return "<" + strings.Join(written, ", ") + ">", true
+}
+
+// formalParameter is one type parameter a signature declares, with the
+// signatures of its bounds.
+type formalParameter struct {
+	name   string
+	bounds []string
+}
+
+// formalParameters reads the type parameters a signature opens with, and
+// reports false for one that declares none.
+func formalParameters(signature string) ([]formalParameter, bool) {
+	if !strings.HasPrefix(signature, "<") {
+		return nil, false
+	}
+	var formals []formalParameter
+	at := 1
+	for at < len(signature) && signature[at] != '>' {
+		colon := strings.IndexByte(signature[at:], ':')
+		if colon <= 0 {
+			return nil, false
+		}
+		one := formalParameter{name: signature[at : at+colon]}
+		at += colon
+		for at < len(signature) && signature[at] == ':' {
+			at++
+			if at < len(signature) && signature[at] == ':' {
+				continue // no class bound
+			}
+			end, ok := skipFieldType(signature, at)
+			if !ok {
+				return nil, false
+			}
+			one.bounds = append(one.bounds, signature[at:end])
+			at = end
+		}
+		formals = append(formals, one)
+	}
+	return formals, at < len(signature) && len(formals) > 0
 }
 
 // typeErasures maps each type variable the class and method signatures
@@ -705,7 +754,9 @@ func classTypeParameters(signature string) (string, bool) {
 // type variable. The class's are resolved among themselves, the method's
 // against their own first and the class's after, which they shadow. A
 // variable bounded by one neither declares - an enclosing class's, seen from
-// an inner class - is left out: its erasure is not in these signatures.
+// an inner class - is left out: its erasure is not in these signatures. So is
+// one with several bounds: it erases to the first, which is not within the
+// others, and so is no type argument for a parameter bounded by one of them.
 func typeErasures(classSignature, methodSignature string) map[string]string {
 	classBounds, ok := formalBounds(classSignature)
 	if !ok {
@@ -720,8 +771,8 @@ func typeErasures(classSignature, methodSignature string) map[string]string {
 	return erasures
 }
 
-// formalBounds reads the first bound of each type parameter a signature
-// declares, empty for one that declares none.
+// formalBounds reads the bound of each type parameter a signature declares,
+// empty for one that declares several.
 func formalBounds(signature string) (map[string]string, bool) {
 	bounds := map[string]string{}
 	if !strings.HasPrefix(signature, "<") {
@@ -735,7 +786,7 @@ func formalBounds(signature string) (map[string]string, bool) {
 		}
 		name := signature[at : at+colon]
 		at += colon
-		bound := ""
+		bound, count := "", 0
 		for at < len(signature) && signature[at] == ':' {
 			at++
 			if at < len(signature) && signature[at] == ':' {
@@ -745,10 +796,11 @@ func formalBounds(signature string) (map[string]string, bool) {
 			if !ok {
 				return nil, false
 			}
-			if bound == "" {
-				bound = signature[at:end]
-			}
+			bound, count = signature[at:end], count+1
 			at = end
+		}
+		if count > 1 {
+			bound = ""
 		}
 		bounds[name] = bound
 	}
@@ -11410,7 +11462,8 @@ func classHead(classFile *ClassFile, components []decompiledRecordComponent, not
 	// A generic class declares its type parameters, or a use that names type
 	// arguments has nothing to apply them to.
 	name := simpleClassName(classFile.ThisClass)
-	if parameters, ok := classTypeParameters(SignatureOf(classFile.Attributes, classFile.Pool)); ok {
+	alone := strings.Contains(name, "$") && !classFile.DeclaredNested
+	if parameters, ok := classTypeParameters(SignatureOf(classFile.Attributes, classFile.Pool), self, alone); ok {
 		name += parameters
 	}
 	head = append(head, keyword, name)

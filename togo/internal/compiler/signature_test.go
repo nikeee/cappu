@@ -54,23 +54,49 @@ func TestClassSignatureTypes(t *testing.T) {
 }
 
 // The type parameters a class declares are the `<T, U>` its signature opens
-// with. Bounds are read past, not written: they constrain a use, and the
-// members here are erased either way.
+// with, each with its bound where that is a single one without type arguments
+// (#70): the uses are written the erased way, and stay within such a bound.
 func TestClassTypeParameters(t *testing.T) {
 	for signature, want := range map[string]string{
 		"<T:Ljava/lang/Object;>Ljava/lang/Object;":                                  "<T>",
 		"<T:Ljava/lang/Object;U:Ljava/lang/Object;>Ljava/lang/Object;":              "<T, U>",
-		"<T::Ljava/lang/Comparable<TT;>;>Ljava/lang/Object;":                        "<T>",
 		"<K:Ljava/lang/Object;V:Ljava/lang/Object;>Ljava/util/AbstractMap<TK;TV;>;": "<K, V>",
+		"<T:Ljava/lang/Number;>Ljava/lang/Object;":                                  "<T extends java.lang.Number>",
+		"<T::Ljava/lang/Runnable;>Ljava/lang/Object;":                               "<T extends java.lang.Runnable>",
+		"<E:Ljava/util/Map$Entry;U:TE;V:TU;>Ljava/lang/Object;":                     "<E extends java.util.Map.Entry, U extends E, V extends U>",
+		"<TT:Ljava/lang/Number;LT:TTT;>Ljava/lang/Object;":                          "<TT extends java.lang.Number, LT extends TT>",
+		// Type arguments in a bound: a class written with raw supertypes is
+		// not within it.
+		"<T::Ljava/lang/Comparable<TT;>;U:Ljava/lang/Number;>Ljava/lang/Object;": "<T, U extends java.lang.Number>",
+		"<E:Ljava/lang/Enum<TE;>;U:TE;>Ljava/lang/Object;":                       "<E, U extends E>",
+		"<T:Lp/Outer<Ljava/lang/String;>.Inner;>Ljava/lang/Object;":              "<T>",
+		// Several bounds: their members have to agree, and are erased here.
+		"<T:Ljava/lang/Number;:Ljava/io/Serializable;>Ljava/lang/Object;": "<T>",
+		"<T:Ljava/lang/Object;:Ljava/lang/Runnable;>Ljava/lang/Object;":   "<T>",
+		// What source cannot write: a variable the class does not declare, one
+		// bounded by itself, a local class, a name that is none.
+		"<T:TX;U:Ljava/lang/Number;>Ljava/lang/Object;": "<T, U extends java.lang.Number>",
+		"<T:TT;>Ljava/lang/Object;":                     "<T>",
+		"<T:TU;U:TT;>Ljava/lang/Object;":                "<T, U>",
+		"<T:Lp/Outer$1Local;>Ljava/lang/Object;":        "<T>",
+		"<T:L;>Ljava/lang/Object;":                      "<T>",
+		"<T:La/;>Ljava/lang/Object;":                    "<T>",
+		"<T:La//b;>Ljava/lang/Object;":                  "<T>",
+		"<T:L1;>Ljava/lang/Object;":                     "<T>",
+		"<T:La/do;>Ljava/lang/Object;":                  "<T>",
 	} {
-		got, ok := classTypeParameters(signature)
+		got, ok := classTypeParameters(signature, "", false)
 		if !ok || got != want {
 			t.Errorf("%s -> %q %v, want %q", signature, got, ok, want)
 		}
 	}
+	// A nested class written on its own.
+	if got, _ := classTypeParameters("<T:Ljava/lang/Number;>Ljava/lang/Object;", "", true); got != "<T>" {
+		t.Errorf("written alone: %q, want <T>", got)
+	}
 	// A class with none says none, and so does a member's signature.
-	for _, signature := range []string{"Ljava/lang/Object;", "(I)V", ""} {
-		if got, ok := classTypeParameters(signature); ok {
+	for _, signature := range []string{"Ljava/lang/Object;", "(I)V", "", "<T:Ljava/lang/Object;", "<:Ljava/lang/Object;>Ljava/lang/Object;"} {
+		if got, ok := classTypeParameters(signature, "", false); ok {
 			t.Errorf("%q -> %q, want none", signature, got)
 		}
 	}
