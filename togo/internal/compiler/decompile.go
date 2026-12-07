@@ -3263,6 +3263,10 @@ type bodyDecompiler struct {
 	visited  map[int]bool
 	// pendingCount hands out the ids that tell the copies of one `new` apart.
 	pendingCount int
+	// speculating counts the folds under way that may still be undone: a chain
+	// under a test that does not line up yet, or a conditional that may not be
+	// a ternary. A store in a test is not folded under one (chainFrom).
+	speculating int
 	// initCount does the same for the copies of one array literal.
 	initCount int
 	// innerFlags are the access flags of the nested classes this file names.
@@ -8496,7 +8500,7 @@ func (d *bodyDecompiler) jumpConditionOf(b *block, taken *[]int, folded map[int]
 			// A test on the *fallthrough* path shares an outcome with this one:
 			// `a || b` when both jump to the same place, `a || !b` when the
 			// second falls into where the first jumped.
-			onFall, found, undo, bind, err := d.chainFrom(fallthrough_, taken, inChain, deep, condition)
+			onFall, found, undo, bind, err := d.chainFrom(fallthrough_, target, taken, inChain, deep, condition)
 			if err != nil {
 				return jump{}, err
 			}
@@ -8522,7 +8526,7 @@ func (d *bodyDecompiler) jumpConditionOf(b *block, taken *[]int, folded map[int]
 			}
 			// A test on the *target* path: landing on the fallthrough now means
 			// either this branch was not taken, or the second one sent us there.
-			onTarget, found, undo, bind, err := d.chainFrom(target, taken, inChain, deep, condition)
+			onTarget, found, undo, bind, err := d.chainFrom(target, fallthrough_, taken, inChain, deep, condition)
 			if err != nil {
 				return jump{}, err
 			}
@@ -8557,9 +8561,10 @@ func (d *bodyDecompiler) jumpConditionOf(b *block, taken *[]int, folded map[int]
 
 // chainFrom reports the branch start amounts to once its own chain is folded, or
 // nothing when it is not a test that belongs to this condition. It is
-// speculative: undo puts everything back when the outcomes do not line up.
+// speculative: undo puts everything back when the outcomes do not line up -
+// shared is the outcome the fold has to have in common with the test before it.
 func (d *bodyDecompiler) chainFrom(
-	start int,
+	start, shared int,
 	taken *[]int,
 	folded map[int]bool,
 	deep bool,
@@ -8573,18 +8578,28 @@ func (d *bodyDecompiler) chainFrom(
 	// guards: the cast and the store are javac's, and `o instanceof X x` is
 	// what source wrote in front of the rest of the condition.
 	steps, bind := next.Instructions, (*patternBinding)(nil)
-	if !isConditionBlock(next) {
+	if !isArmBlock(next) {
 		found, ok := d.bindingAt(next, condition)
 		if !ok {
 			return jump{}, false, nil, nil, nil
 		}
 		rest := &block{Start: next.Start, Instructions: steps[3:], Kind: next.Kind, Successors: next.Successors}
-		if len(rest.Instructions) == 0 || !isConditionBlock(rest) {
+		if len(rest.Instructions) == 0 || !isArmBlock(rest) {
 			return jump{}, false, nil, nil, nil
 		}
 		steps, bind = steps[3:], found
 	}
 	if folded[start] || d.visited[start] {
+		return jump{}, false, nil, nil, nil
+	}
+	// An assignment used as a value is a term too - `a == null || (b =
+	// a.get()) == null` - but running it declares and assigns the variable,
+	// which undo cannot take back. So a test that stores is only folded where
+	// the fold stays: on its own, not under a chain or a ternary that may still
+	// be undone, sharing the outcome asked for, and with no call in it that
+	// returns nothing, which would be a statement.
+	if !isConditionBlock(&block{Instructions: steps}) &&
+		(deep || d.speculating > 0 || !containsInt(next.Successors, shared) || d.callsAVoidMethod(steps)) {
 		return jump{}, false, nil, nil, nil
 	}
 	// A loop's own test is a statement, not a term of the condition in front of it.
@@ -8615,7 +8630,9 @@ func (d *bodyDecompiler) chainFrom(
 	var folded_ jump
 	var err error
 	if deep {
+		d.speculating++
 		folded_, err = d.jumpConditionOf(next, taken, folded)
+		d.speculating--
 	} else {
 		var test expr
 		test, err = d.branchExpr(last)
@@ -8647,6 +8664,41 @@ func (d *bodyDecompiler) chainFrom(
 		return jump{}, false, nil, nil, nil
 	}
 	return folded_, true, undo, bind, nil
+}
+
+// callsAVoidMethod reports whether one of the instructions calls a method
+// that returns nothing, a constructor aside: such a call is a statement.
+func (d *bodyDecompiler) callsAVoidMethod(instructions []Instruction) bool {
+	for _, one := range instructions {
+		descriptor := ""
+		switch {
+		case invokes[one.Mnemonic]:
+			ref, ok := PoolMemberRef(d.classFile.Pool, uint16(one.Arg))
+			if !ok {
+				return true
+			}
+			if ref.Name == "<init>" {
+				continue
+			}
+			descriptor = ref.Descriptor
+		case one.Mnemonic == "invokedynamic":
+			entry := PoolAt(d.classFile.Pool, uint16(one.Arg))
+			if entry == nil || entry.Tag != TagInvokeDynamic {
+				return true
+			}
+			_, typ, ok := PoolNameAndType(d.classFile.Pool, entry.NameAndType)
+			if !ok {
+				return true
+			}
+			descriptor = typ
+		default:
+			continue
+		}
+		if strings.HasSuffix(descriptor, ")V") {
+			return true
+		}
+	}
+	return false
 }
 
 // patternBinding is the variable a type pattern binds, found in the block the
@@ -8907,7 +8959,9 @@ func (d *bodyDecompiler) tryTernary(condition expr, whenTrue, whenFalse, follow 
 	boundBefore := len(d.bound)
 	// A switch expression in an arm marks the blocks it took as it goes.
 	visitedBefore := maps.Clone(d.visited)
+	d.speculating++
 	value, found, err := d.armValues(condition, whenTrue, whenFalse, follow, &consumed)
+	d.speculating--
 	if err != nil {
 		return expr{}, false, err
 	}
