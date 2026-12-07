@@ -657,3 +657,7 @@ maybe the path should just be a directory and default to ./dist?
 - 2026-11-06 14:26 — add an example using these new features to the example dir
 - 2026-11-06 18:33 — kann ich comitten?
 - 2026-11-06 18:33 — ja, mach die zwei commits. ohne gpg-signing
+- 2026-12-07 05:00 — work on further issues. you are the manager and direct issues to newly created sub agents. you can use fable and opus as a sub agents. your sub agents may also spawn sub agents. rank issues by priorities and feasability make no mistakes
+- 2026-12-07 05:01 — alsways do a code review after a commit/task is done
+- 2026-12-07 05:10 — limitiere für die zukunft die parallelen agernts auf 3, damit bei tokenfenster-ende weniger abbrechen
+- 2026-12-07 16:03 — schließe gelöste issues. kommentiere in cappu-issues, wo es wichtige infos gibt. mach dann weiter. spawne außerdem einen subagent, der permanent an dem decompiler arbeitet. der darf auch gerne subagents spawnen
