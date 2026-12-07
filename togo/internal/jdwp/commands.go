@@ -679,6 +679,14 @@ func DecodeInvokeReply(data []byte, s IDSizes) (value Value, exception uint64) {
 	return value, r.ID(s.ObjectID)
 }
 
+// ThreadSuspend adds a suspension to a thread.
+func ThreadSuspend(c *Client, threadID uint64) error {
+	w := &Writer{}
+	w.ID(threadID, c.IDSizes.ObjectID)
+	_, err := c.Send(CSThreadReference, TRSuspend, w.Buffer())
+	return err
+}
+
 // ThreadResume undoes one suspension of a thread.
 func ThreadResume(c *Client, threadID uint64) error {
 	w := &Writer{}

@@ -89,6 +89,14 @@ func TestReferenceTypeInterfacesThreadResumeAndCollection(t *testing.T) {
 	if err := ThreadResume(c, 0x7); err != nil {
 		t.Fatal(err)
 	}
+	c = replyTo(t, 11, 2, func(r *Reader) {
+		if r.ID(8) != 0x7 {
+			t.Error("thread id")
+		}
+	}, func(*Writer) {})
+	if err := ThreadSuspend(c, 0x7); err != nil {
+		t.Fatal(err)
+	}
 	for disabled, cmd := range map[bool]byte{true: 7, false: 8} {
 		c = replyTo(t, 9, cmd, func(r *Reader) {
 			if r.ID(8) != 0x5 {

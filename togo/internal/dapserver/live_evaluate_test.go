@@ -51,6 +51,11 @@ public class M {
     void touch() { counter++; }
     int fail() { throw new IllegalStateException("boom"); }
     int late() { return Late.v(); }
+    int collect() {
+      int t = total();
+      System.gc();
+      return t;
+    }
     static int twice(int x) { return 2 * x; }
 
     int viaAnonymous(int base) {
@@ -290,6 +295,11 @@ func TestDebugEvaluateLive(t *testing.T) {
 		{"items.isEmpty() ? 1 : items.get(0).length()", "1"},
 		// A class the method loads suspends the VM while the debugger waits.
 		{"late()", "9"},
+		// A string made for the expression is used after the called method
+		// passed a breakpoint and ran a collection. (HotSpot does not collect
+		// it here even unpinned, so this does not prove the pinning.)
+		{`"lit" + collect()`, `"lit23"`},
+		{`customer.greet("b" + collect()).length()`, "15"},
 		{"touch()", "void"},
 		{"counter", "11"},
 	})
@@ -335,15 +345,13 @@ func TestDebugEvaluateLive(t *testing.T) {
 	}
 	// The class that late() loaded got its breakpoint while the call ran.
 	late := markerLine(t, evaluateSource, "LATE")
-	bound := d.take(t, func(m map[string]any) bool {
+	d.take(t, func(m map[string]any) bool {
 		if m["type"] != "event" || m["event"] != "breakpoint" {
 			return false
 		}
-		return int(m["body"].(map[string]any)["breakpoint"].(map[string]any)["line"].(float64)) == late
+		b := m["body"].(map[string]any)["breakpoint"].(map[string]any)
+		return int(b["line"].(float64)) == late && b["verified"] == true
 	})
-	if bound["body"].(map[string]any)["breakpoint"].(map[string]any)["verified"] != true {
-		t.Fatalf("breakpoint event %v", bound)
-	}
 
 	d.runToEnd(t, threadID)
 	// run(5) + 7, and the counter that touch() moved.

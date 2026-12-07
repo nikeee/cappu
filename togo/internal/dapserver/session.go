@@ -48,6 +48,13 @@ type requestedBp struct {
 	actual int32 // the line it bound to: line, or a later one of the same method
 	id     int
 	bound  bool
+
+	// See breakpoints.go. hits counts the hits a hit condition counts.
+	condition  string
+	hit        hitTest
+	hits       int
+	logMessage string
+	invalid    string // why it is not set: a condition or hit condition that cannot be read
 }
 
 // sourceBreakpoints are the breakpoints of one source file. A file compiles to
@@ -105,7 +112,7 @@ type Session struct {
 
 	breakpoints   map[string]*sourceBreakpoints
 	classPrepared map[string]bool
-	bpByRequest   map[int32]int
+	bpByRequest   map[int32]*requestedBp
 	nextBpID      int
 	stepRequestID int32
 	hasStep       bool
@@ -142,11 +149,23 @@ type Session struct {
 	frameGen     map[uint64]int
 	stops        int
 	pinned       []uint64
+	// held counts the suspensions of the whole VM that are in effect: one of
+	// each event that suspended it and was not answered with a resume yet, and
+	// of each pause. It is what every thread's suspend count should be.
+	held int
 	// summaryThread is the thread a value's summary may run a method on
 	// (invokedSize) while a request renders values; 0 when it must not, as
 	// for a hover.
 	summaryThread uint64
 	chains        map[chainType][]chainType
+
+	// Exception breakpoints (breakpoints.go): the filters the client chose,
+	// the VM's request for them, and the exception each thread is stopped at.
+	breakOnCaught       bool
+	breakOnUncaught     bool
+	exceptionRequestID  int32
+	hasExceptionRequest bool
+	exceptions          map[uint64]exceptionStop
 
 	sigCache     map[uint64]string
 	methodsCache map[uint64][]jdwp.MethodInfo
@@ -182,7 +201,8 @@ func NewSession(conn *dap.Conn, cfg *config.Config) *Session {
 		nextVarRef:    1,
 		breakpoints:   map[string]*sourceBreakpoints{},
 		classPrepared: map[string]bool{},
-		bpByRequest:   map[int32]int{},
+		bpByRequest:   map[int32]*requestedBp{},
+		exceptions:    map[uint64]exceptionStop{},
 		nextBpID:      1,
 		firstColumn:   1,
 		eventThreads:  map[uint64]bool{},
@@ -202,6 +222,8 @@ func NewSession(conn *dap.Conn, cfg *config.Config) *Session {
 	conn.OnRequest("initialize", s.onInitialize)
 	conn.OnRequest("launch", s.onLaunch)
 	conn.OnRequest("setBreakpoints", s.onSetBreakpoints)
+	conn.OnRequest("setExceptionBreakpoints", s.onSetExceptionBreakpoints)
+	conn.OnRequest("exceptionInfo", s.onExceptionInfo)
 	conn.OnRequest("configurationDone", s.onConfigurationDone)
 	conn.OnRequest("threads", s.onThreads)
 	conn.OnRequest("stackTrace", s.onStackTrace)
@@ -231,7 +253,17 @@ func (s *Session) onInitialize(raw json.RawMessage) (any, error) {
 	// The initialized event must follow the initialize response: a client that
 	// sees it first configures the session before it knows the capabilities.
 	s.conn.AfterResponse(func() { s.conn.SendEvent("initialized", nil) })
-	return dap.Capabilities{SupportsConfigurationDoneRequest: true, SupportsTerminateRequest: true, SupportsSetVariable: true, SupportsEvaluateForHovers: true}, nil
+	return dap.Capabilities{
+		SupportsConfigurationDoneRequest:  true,
+		SupportsTerminateRequest:          true,
+		SupportsSetVariable:               true,
+		SupportsEvaluateForHovers:         true,
+		SupportsConditionalBreakpoints:    true,
+		SupportsHitConditionalBreakpoints: true,
+		SupportsLogPoints:                 true,
+		SupportsExceptionInfoRequest:      true,
+		ExceptionBreakpointFilters:        exceptionFilters,
+	}, nil
 }
 
 // terminalKinds maps the launch request's console to the kind of terminal the
@@ -412,6 +444,7 @@ func (s *Session) attach(client *jdwp.Client, mainClass string) {
 	for _, entry := range s.breakpoints {
 		s.bindSource(entry)
 	}
+	s.armExceptions()
 
 	// stopOnEntry: arm a one-shot breakpoint on main(). The class may already be
 	// loaded; if not, a ClassPrepare arms it when it loads.
@@ -436,7 +469,7 @@ func (s *Session) resumeConfigured() {
 		s.resumeAtStart = true
 		return
 	}
-	_ = jdwp.VMResumeCmd(s.client)
+	_ = s.resumeVM()
 }
 
 func (s *Session) onConfigurationDone(json.RawMessage) (any, error) {
@@ -460,20 +493,17 @@ func (s *Session) onSetBreakpoints(raw json.RawMessage) (any, error) {
 	if args.Source.Path == "" {
 		return dap.SetBreakpointsResponseBody{Breakpoints: []dap.Breakpoint{}}, nil
 	}
-	var lines []int32
-	if len(args.Breakpoints) > 0 {
-		for _, b := range args.Breakpoints {
-			lines = append(lines, int32(b.Line))
-		}
-	} else {
+	requested := args.Breakpoints
+	if len(requested) == 0 {
 		for _, l := range args.Lines {
-			lines = append(lines, int32(l))
+			requested = append(requested, dap.SourceBreakpoint{Line: l})
 		}
 	}
 
 	if prev, ok := s.breakpoints[args.Source.Path]; ok && s.client != nil {
 		for _, requestID := range prev.requestIDs {
 			_ = jdwp.EventRequestClear(s.client, jdwp.EKBreakpoint, requestID)
+			delete(s.bpByRequest, requestID)
 		}
 	}
 
@@ -482,8 +512,10 @@ func (s *Session) onSetBreakpoints(raw json.RawMessage) (any, error) {
 		pkg:     packageOfSource(args.Source.Path),
 		boundTo: map[uint64]bool{},
 	}
-	for _, line := range lines {
-		entry.requested = append(entry.requested, &requestedBp{line: line, actual: line, id: s.nextBpID})
+	for _, b := range requested {
+		bp := &requestedBp{line: int32(b.Line), actual: int32(b.Line), id: s.nextBpID}
+		bp.configure(b)
+		entry.requested = append(entry.requested, bp)
 		s.nextBpID++
 	}
 	s.breakpoints[args.Source.Path] = entry
@@ -493,7 +525,7 @@ func (s *Session) onSetBreakpoints(raw json.RawMessage) (any, error) {
 	}
 	out := make([]dap.Breakpoint, len(entry.requested))
 	for i, r := range entry.requested {
-		out[i] = dap.Breakpoint{ID: r.id, Verified: r.bound, Line: int(r.actual)}
+		out[i] = s.dapBreakpoint(entry, r)
 	}
 	return dap.SetBreakpointsResponseBody{Breakpoints: out}, nil
 }
@@ -623,12 +655,11 @@ func (s *Session) movedTarget(entry *sourceBreakpoints, line int32, classes []cl
 	return best, true
 }
 
-// bindClasses sets the file's breakpoints in classes that were not bound yet
-// and returns the breakpoints that became verified by it. A breakpoint binds
-// on its line in every method with code there. One whose line has no code
-// moves once, to the next line of the method it is written in (movedTarget),
-// and then has that one location. Caller holds s.mu.
-func (s *Session) bindClasses(entry *sourceBreakpoints, classes []classRef) []*requestedBp {
+// bindClasses sets the file's breakpoints in classes that were not bound yet.
+// A breakpoint binds on its line in every method with code there. One whose
+// line has no code moves once, to the next line of the method it is written in
+// (movedTarget), and then has that one location. Caller holds s.mu.
+func (s *Session) bindClasses(entry *sourceBreakpoints, classes []classRef) {
 	var fresh []classLines
 	for _, c := range classes {
 		if entry.boundTo[c.typeID] {
@@ -645,10 +676,9 @@ func (s *Session) bindClasses(entry *sourceBreakpoints, classes []classRef) []*r
 		}
 		fresh = append(fresh, cl)
 	}
-	var verified []*requestedBp
 	for _, bp := range entry.requested {
-		if bp.bound && bp.actual != bp.line {
-			continue // it moved: it has its one location
+		if bp.invalid != "" || (bp.bound && bp.actual != bp.line) {
+			continue // not to be set, or it moved: it has its one location
 		}
 		var targets []target
 		for _, c := range fresh {
@@ -662,23 +692,24 @@ func (s *Session) bindClasses(entry *sourceBreakpoints, classes []classRef) []*r
 			}
 		}
 		for _, t := range targets {
-			requestID, err := jdwp.EventRequestSet(s.client, jdwp.EKBreakpoint, jdwp.SuspendAll,
-				[]jdwp.Modifier{{Kind: jdwp.ModLocationOnly, Location: jdwp.Location{
-					TypeTag: t.refTypeTag, ClassID: t.typeID, MethodID: t.loc.MethodID, Index: t.loc.Index,
-				}}})
+			modifiers := []jdwp.Modifier{{Kind: jdwp.ModLocationOnly, Location: jdwp.Location{
+				TypeTag: t.refTypeTag, ClassID: t.typeID, MethodID: t.loc.MethodID, Index: t.loc.Index,
+			}}}
+			if bp.countedByVM() {
+				modifiers = append(modifiers, jdwp.Modifier{Kind: jdwp.ModCount, Count: int32(bp.hit.n)})
+			}
+			requestID, err := jdwp.EventRequestSet(s.client, jdwp.EKBreakpoint, jdwp.SuspendAll, modifiers)
 			if err != nil {
 				continue
 			}
 			entry.requestIDs = append(entry.requestIDs, requestID)
-			s.bpByRequest[requestID] = bp.id
+			s.bpByRequest[requestID] = bp
 			if !bp.bound {
 				bp.bound = true
 				bp.actual = t.loc.Line
-				verified = append(verified, bp)
 			}
 		}
 	}
-	return verified
 }
 
 // setEntryBreakpoint arms a one-shot breakpoint at main()'s first line (a
@@ -883,7 +914,7 @@ func (s *Session) onContinue(json.RawMessage) (any, error) {
 		return nil, errNotLaunched
 	}
 	s.clearStopState()
-	if err := jdwp.VMResumeCmd(s.client); err != nil {
+	if err := s.resumeVM(); err != nil {
 		return nil, err
 	}
 	return dap.ContinueResponseBody{AllThreadsContinued: true}, nil
@@ -906,7 +937,7 @@ func (s *Session) onStep(raw json.RawMessage, depth int32) (any, error) {
 	}
 	s.stepDepth = depth
 	s.clearStopState()
-	if err := jdwp.VMResumeCmd(s.client); err != nil {
+	if err := s.resumeVM(); err != nil {
 		return nil, err
 	}
 	return struct{}{}, nil
@@ -976,6 +1007,7 @@ func (s *Session) onPause(raw json.RawMessage) (any, error) {
 	if err := jdwp.VMSuspendCmd(s.client); err != nil {
 		return nil, err
 	}
+	s.held++
 	s.conn.SendEvent("stopped", dap.StoppedEventBody{Reason: "pause", ThreadID: args.ThreadID, AllThreadsStopped: true})
 	return struct{}{}, nil
 }
@@ -1088,19 +1120,28 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 	// composite stops there.
 	stepsOn := false
 	// passed: an event that suspended the VM and stops nothing, like a
-	// breakpoint in a method the debugger itself invoked.
-	passed := false
+	// breakpoint in a method the debugger itself invoked. evaluated: one of
+	// them was a breakpoint whose condition or log message was evaluated.
+	passed, evaluated := false, false
 	defer func() {
 		if stepsOn && stopped {
 			_ = jdwp.EventRequestClear(s.client, jdwp.EKSingleStep, s.stepRequestID)
 			s.hasStep = false
 		}
+		if evaluated && !stopped && !s.anyInvocation() {
+			// What the condition or the log message created. Not while a call
+			// of an evaluation is waited for, which has objects of its own.
+			s.releasePinned()
+		}
 		if classPrepared || ((stepsOn || passed) && !stopped) {
-			_ = jdwp.VMResumeCmd(s.client)
+			_ = s.resumeVM()
 		}
 	}()
+	if comp.SuspendPolicy == jdwp.SuspendAll {
+		s.held++
+	}
 	for _, ev := range comp.Events {
-		if (ev.Kind == jdwp.EKBreakpoint || ev.Kind == jdwp.EKSingleStep) && s.inInvocation(ev.Thread) {
+		if (ev.Kind == jdwp.EKBreakpoint || ev.Kind == jdwp.EKSingleStep || ev.Kind == jdwp.EKException) && s.inInvocation(ev.Thread) {
 			// The method runs for an evaluation: it returns to where the thread
 			// was stopped, and there is nothing to show before that.
 			passed = true
@@ -1114,6 +1155,16 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 			}
 			if stopped {
 				continue
+			}
+			if bp := s.bpByRequest[ev.RequestID]; bp != nil && !entry {
+				// The condition may call methods, which only a thread that an
+				// event suspended can.
+				s.eventThreads[ev.Thread] = true
+				if !s.breakpointStops(bp, ev.Thread) {
+					delete(s.eventThreads, ev.Thread)
+					passed, evaluated = true, true
+					continue
+				}
 			}
 			stopped = true
 			reason := "breakpoint"
@@ -1139,6 +1190,24 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 			s.clearStopState()
 			s.eventThreads[ev.Thread] = true
 			s.conn.SendEvent("stopped", dap.StoppedEventBody{Reason: "step", ThreadID: s.threadDapID(ev.Thread), AllThreadsStopped: true})
+		case jdwp.EKException:
+			if stopped {
+				continue
+			}
+			uncaught := ev.CatchLocation.ClassID == 0
+			if !uncaught && s.caughtInFilteredClass(ev.CatchLocation) {
+				passed = true
+				continue
+			}
+			stopped = true
+			s.clearStopState()
+			s.eventThreads[ev.Thread] = true
+			s.exceptions[ev.Thread] = exceptionStop{objectID: ev.Exception, uncaught: uncaught}
+			typeName, message := s.throwableParts(ev.Exception)
+			s.conn.SendEvent("stopped", dap.StoppedEventBody{
+				Reason: "exception", ThreadID: s.threadDapID(ev.Thread), AllThreadsStopped: true,
+				Description: "Paused on " + typeName, Text: message,
+			})
 		case jdwp.EKClassPrepare:
 			s.onClassPrepare(ev)
 			classPrepared = true
@@ -1150,7 +1219,7 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 			s.vmStarted = true
 			if s.resumeAtStart {
 				s.resumeAtStart = false
-				_ = jdwp.VMResumeCmd(s.client)
+				_ = s.resumeVM()
 			}
 		case jdwp.EKVMDeath:
 			// The launch's wait on the process sends `exited` and `terminated`
@@ -1168,11 +1237,17 @@ func (s *Session) onClassPrepare(ev jdwp.Event) {
 		if !s.compiledFrom(entry, ev.TypeID, ev.Signature) {
 			continue
 		}
-		for _, bp := range s.bindClasses(entry, []classRef{{refTypeTag: ev.RefTypeTag, typeID: ev.TypeID}}) {
-			s.conn.SendEvent("breakpoint", dap.BreakpointEventBody{
-				Reason:     "changed",
-				Breakpoint: dap.Breakpoint{ID: bp.id, Verified: true, Line: int(bp.actual)},
-			})
+		// A breakpoint changes when it binds, and when the class it was waiting
+		// for turns out to have no code on its line.
+		before := make([]dap.Breakpoint, len(entry.requested))
+		for i, bp := range entry.requested {
+			before[i] = s.dapBreakpoint(entry, bp)
+		}
+		s.bindClasses(entry, []classRef{{refTypeTag: ev.RefTypeTag, typeID: ev.TypeID}})
+		for i, bp := range entry.requested {
+			if after := s.dapBreakpoint(entry, bp); after != before[i] {
+				s.conn.SendEvent("breakpoint", dap.BreakpointEventBody{Reason: "changed", Breakpoint: after})
+			}
 		}
 	}
 	if s.stopOnEntry && ev.Signature == s.mainSignature {
@@ -1186,7 +1261,13 @@ func (s *Session) clearStopState() {
 	s.frames = map[int]frameHandle{}
 	s.varNodes = map[int]varNode{}
 	s.eventThreads = map[uint64]bool{}
+	s.exceptions = map[uint64]exceptionStop{}
 	s.stops++
+	s.releasePinned()
+}
+
+// releasePinned lets the VM collect the objects that evaluations kept alive.
+func (s *Session) releasePinned() {
 	for _, id := range s.pinned {
 		_ = jdwp.SetCollection(s.client, id, false)
 	}

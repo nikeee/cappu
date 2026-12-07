@@ -11,6 +11,15 @@ package dapserver
 //   - Events the method causes arrive while the session's mutex is held for
 //     the wait, and it does not return before they are handled (a class it
 //     loads suspends the VM), so the wait handles them itself.
+//   - Exactly one suspension may hold the thread: the invocation takes one
+//     off. But every event that suspends the VM adds one to every thread, and
+//     when two threads hit breakpoints at once, the second event's is on top
+//     of the first's, maybe only after the invocation began. With it the
+//     method never starts, or stops half way. So the suspensions of all other
+//     events are taken off the thread for the call, as their events are known
+//     (Session.held) or come in (invocationEvents), and put back after it.
+//     Those events themselves wait until the call is over: answering one
+//     would resume the VM, and with it the thread once more.
 //   - The thread's frame ids are dead afterwards (freshFrame).
 //   - An object that only the debugger knows (the method's result) can be
 //     collected by the next invocation, so it is pinned until the resume.
@@ -37,6 +46,16 @@ func (s *Session) inInvocation(thread uint64) bool {
 	return s.invoking[thread] > 0 || s.timedOut[thread]
 }
 
+// anyInvocation reports whether any thread runs a method for the debugger.
+func (s *Session) anyInvocation() bool {
+	for _, n := range s.invoking {
+		if n > 0 {
+			return true
+		}
+	}
+	return len(s.timedOut) > 0
+}
+
 // invoke waits for the invocation that start begins on the thread and returns
 // what the method returned. An exception it threw is the error.
 func (s *Session) invoke(thread uint64, start func() (<-chan jdwp.Reply, error)) (jdwp.Value, error) {
@@ -46,39 +65,132 @@ func (s *Session) invoke(thread uint64, start func() (<-chan jdwp.Reply, error))
 	case !s.eventThreads[thread]:
 		return jdwp.Value{}, errors.New("methods can only be called on a thread that stopped at a breakpoint, a step or an exception")
 	}
+	s.invoking[thread]++
+	defer func() { s.invoking[thread]-- }()
+	// The suspensions taken off the thread, and the events at the head of the
+	// queue that wait for the call to end.
+	w := &invocation{thread: thread}
+	for range s.held - 1 {
+		w.takeOff(s)
+	}
+	s.invocationEvents(w)
 	ch, err := start()
 	if err != nil {
+		s.suspend(thread, w.removed)
 		return jdwp.Value{}, err
 	}
 	s.frameGen[thread]++
-	s.invoking[thread]++
-	defer func() { s.invoking[thread]-- }()
 	timer := time.NewTimer(invokeTimeout)
 	defer timer.Stop()
 	for {
 		select {
 		case reply := <-ch:
+			s.suspend(thread, w.removed)
 			return s.invokeResult(reply)
 		case <-s.evNotify:
-			s.drainEvents()
+			s.invocationEvents(w)
 		case <-timer.C:
+			select {
+			case reply := <-ch: // it returned while events were handled
+				s.suspend(thread, w.removed)
+				return s.invokeResult(reply)
+			default:
+			}
 			s.timedOut[thread] = true
-			go s.lateReturn(thread, ch, s.stops)
+			go s.lateReturn(thread, ch, s.stops, w.removed)
 			return jdwp.Value{}, fmt.Errorf("the call did not return within %s (it may wait for a lock that a suspended thread holds); the thread keeps running it", invokeTimeout)
 		}
 	}
 }
 
+// invocation is the state of one wait for an invoked method.
+type invocation struct {
+	thread   uint64
+	removed  int // suspensions taken off the thread, to put back
+	deferred int // events at the head of the queue that wait for its end
+}
+
+func (w *invocation) takeOff(s *Session) {
+	if jdwp.ThreadResume(s.client, w.thread) == nil {
+		w.removed++
+	}
+}
+
+// invocationEvents handles the queued events that an invoking thread caused,
+// which its method waits for. Every other event that suspended the VM stays
+// queued until the call is over; its suspension is taken off the thread.
+func (s *Session) invocationEvents(w *invocation) {
+	for {
+		s.evMu.Lock()
+		if len(s.evQueue) <= w.deferred {
+			s.evMu.Unlock()
+			return
+		}
+		data := s.evQueue[w.deferred]
+		s.evMu.Unlock()
+		comp, ok := decodeEvent(data, s.client.IDSizes)
+		if ok && !s.ofInvocation(comp) {
+			w.deferred++
+			if comp.SuspendPolicy == jdwp.SuspendAll {
+				w.takeOff(s)
+			}
+			continue
+		}
+		// Only the holder of s.mu takes events off the queue, so the index
+		// still names the event.
+		s.evMu.Lock()
+		s.evQueue = append(s.evQueue[:w.deferred:w.deferred], s.evQueue[w.deferred+1:]...)
+		s.evMu.Unlock()
+		if ok {
+			s.handleJdwpEvent(comp)
+		}
+	}
+}
+
+// ofInvocation reports whether a composite can be handled while a method is
+// invoked: it suspended nothing, or all its events are of invoking threads.
+func (s *Session) ofInvocation(comp jdwp.Composite) bool {
+	if comp.SuspendPolicy == jdwp.SuspendNone {
+		return true
+	}
+	for _, ev := range comp.Events {
+		if !s.inInvocation(ev.Thread) {
+			return false
+		}
+	}
+	return true
+}
+
 // lateReturn waits for an invocation that was given up on. When it returns
 // the VM suspends the thread again, as it was; if the client has resumed the
 // program since (stops moved on), nobody would ever resume that thread.
-func (s *Session) lateReturn(thread uint64, ch <-chan jdwp.Reply, stops int) {
+func (s *Session) lateReturn(thread uint64, ch <-chan jdwp.Reply, stops, removed int) {
 	reply := <-ch
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.timedOut, thread)
-	if reply.Err == nil && s.stops != stops {
+	switch {
+	case reply.Err != nil:
+	case s.stops != stops:
 		_ = jdwp.ThreadResume(s.client, thread)
+	default:
+		s.suspend(thread, removed)
+	}
+}
+
+// resumeVM takes one suspension off every thread: the answer to an event that
+// suspended the VM, or the client's continue.
+func (s *Session) resumeVM() error {
+	if s.held > 0 {
+		s.held--
+	}
+	return jdwp.VMResumeCmd(s.client)
+}
+
+// suspend puts back the suspensions an invocation took off the thread.
+func (s *Session) suspend(thread uint64, count int) {
+	for range count {
+		_ = jdwp.ThreadSuspend(s.client, thread)
 	}
 }
 

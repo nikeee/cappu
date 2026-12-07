@@ -651,6 +651,34 @@ stay byte-comparable, like the LSP pair.
   an object only the debugger holds (a result, a `CreateString`) can be
   collected by the next invocation: check argument types against the
   parameter signatures, and `DisableCollection` such objects until the resume.
+- **Every event with `SuspendAll` adds a suspension to every thread, and an
+  invocation takes off one.** Two threads that hit breakpoints at the same
+  moment each report their event, so both end up suspended twice, the second
+  time whenever the VM gets to the second event: before, during or after an
+  `InvokeMethod` for the first one's condition, which then never starts
+  (timeout) or stops half way. Asking `ThreadReference.SuspendCount` first
+  cannot be right: the answer does not say whether the second event's
+  suspension is in it. The session counts instead (`Session.held`: +1 per
+  `SuspendAll` composite it handles, -1 per `VirtualMachine.Resume`), takes
+  `held - 1` suspensions off the thread before the call and one more for
+  every other thread's composite that is queued or comes in during the wait
+  (`ThreadReference.Resume`, right whether the method has not started, is
+  half way or has returned), and puts them all back after it
+  (`ThreadReference.Suspend`). Those composites stay queued until the call is
+  over; handling one in the wait would answer it with a VM resume that
+  resumes the invoking thread a second time, and the `Suspend` that puts its
+  share back then holds a running thread for good (seen as a program that
+  never ends, once in 15 runs). An event that stops nothing (a false
+  condition, a logpoint, a caught exception the JDK handles) is answered with
+  exactly one `VirtualMachine.Resume`.
+- **A hit count of `== n` is a JDWP `Count` modifier** on the breakpoint
+  request (the VM stays silent for the first n-1 hits and the request expires
+  after the n-th); every other form, and any hit count next to a condition, is
+  counted in the adapter, because only it knows whether the condition held.
+- **An exception event comes at the throw, so the thread's stack is the
+  exception's stack trace.** `exceptionInfo` builds it from
+  `ThreadReference.Frames` and reads the message from `Throwable.detailMessage`
+  with `GetValues`; nothing has to be invoked.
 - **A summary may only invoke what cannot block or reach user code.** The
   variables view renders every value on every stop, so `size()` runs only for
   an allowlist of JDK classes by exact runtime class name (`sizeInvocable`:

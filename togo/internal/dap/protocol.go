@@ -5,10 +5,44 @@ package dap
 // go on the wire as-is). Port of src/services/dap/protocol.ts.
 
 type Capabilities struct {
-	SupportsConfigurationDoneRequest bool `json:"supportsConfigurationDoneRequest,omitempty"`
-	SupportsTerminateRequest         bool `json:"supportsTerminateRequest,omitempty"`
-	SupportsSetVariable              bool `json:"supportsSetVariable,omitempty"`
-	SupportsEvaluateForHovers        bool `json:"supportsEvaluateForHovers,omitempty"`
+	SupportsConfigurationDoneRequest  bool `json:"supportsConfigurationDoneRequest,omitempty"`
+	SupportsTerminateRequest          bool `json:"supportsTerminateRequest,omitempty"`
+	SupportsSetVariable               bool `json:"supportsSetVariable,omitempty"`
+	SupportsEvaluateForHovers         bool `json:"supportsEvaluateForHovers,omitempty"`
+	SupportsConditionalBreakpoints    bool `json:"supportsConditionalBreakpoints,omitempty"`
+	SupportsHitConditionalBreakpoints bool `json:"supportsHitConditionalBreakpoints,omitempty"`
+	SupportsLogPoints                 bool `json:"supportsLogPoints,omitempty"`
+	SupportsExceptionInfoRequest      bool `json:"supportsExceptionInfoRequest,omitempty"`
+	// ExceptionBreakpointFilters are the exception breakpoints the client
+	// offers; it sends the chosen ones with setExceptionBreakpoints.
+	ExceptionBreakpointFilters []ExceptionBreakpointsFilter `json:"exceptionBreakpointFilters,omitempty"`
+}
+
+type ExceptionBreakpointsFilter struct {
+	Filter      string `json:"filter"`
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
+	Default     bool   `json:"default,omitempty"`
+}
+
+type SetExceptionBreakpointsArguments struct {
+	Filters []string `json:"filters"`
+}
+
+// ExceptionInfoResponseBody describes the exception a thread is stopped at.
+// BreakMode is "always" for one the program catches, "unhandled" otherwise.
+type ExceptionInfoResponseBody struct {
+	ExceptionID string            `json:"exceptionId"`
+	Description string            `json:"description,omitempty"`
+	BreakMode   string            `json:"breakMode"`
+	Details     *ExceptionDetails `json:"details,omitempty"`
+}
+
+type ExceptionDetails struct {
+	Message      string `json:"message,omitempty"`
+	TypeName     string `json:"typeName,omitempty"`
+	FullTypeName string `json:"fullTypeName,omitempty"`
+	StackTrace   string `json:"stackTrace,omitempty"`
 }
 
 // InitializeArguments is what the adapter reads of the client's capabilities.
@@ -49,9 +83,15 @@ type Source struct {
 	Path string `json:"path,omitempty"`
 }
 
+// SourceBreakpoint is a line breakpoint. Condition is a boolean Java
+// expression, HitCondition a count ("5", "> 5", "% 5", see
+// dapserver.parseHitCondition); LogMessage makes it a logpoint that prints
+// the message, with its {expressions} evaluated, instead of stopping.
 type SourceBreakpoint struct {
-	Line      int    `json:"line"`
-	Condition string `json:"condition,omitempty"`
+	Line         int    `json:"line"`
+	Condition    string `json:"condition,omitempty"`
+	HitCondition string `json:"hitCondition,omitempty"`
+	LogMessage   string `json:"logMessage,omitempty"`
 }
 
 type SetBreakpointsArguments struct {
@@ -144,6 +184,7 @@ type StoppedEventBody struct {
 	ThreadID          int    `json:"threadId,omitempty"`
 	AllThreadsStopped bool   `json:"allThreadsStopped,omitempty"`
 	Description       string `json:"description,omitempty"`
+	Text              string `json:"text,omitempty"`
 }
 
 type OutputEventBody struct {

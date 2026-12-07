@@ -1,6 +1,6 @@
 ---
 name: debug
-description: "Use when you need to debug a running Java program in a cappu project with breakpoints, stepping, variable inspection and expression evaluation by driving cappu dap over the Debug Adapter Protocol, or when configuring debug launches (mainClass, args, vmArgs, env, cwd, stopOnEntry, noDebug, console, assertions, step filters). Not for compile errors or failing tests without a debugger - see build-test."
+description: "Use when you need to debug a running Java program in a cappu project with breakpoints (conditional, hit count, logpoints, exceptions), stepping, variable inspection and expression evaluation by driving cappu dap over the Debug Adapter Protocol, or when configuring debug launches (mainClass, args, vmArgs, env, cwd, stopOnEntry, noDebug, console, assertions, step filters). Not for compile errors or failing tests without a debugger - see build-test."
 ---
 
 # Debug a cappu project over DAP
@@ -9,8 +9,10 @@ description: "Use when you need to debug a running Java program in a cappu proje
 debug info (the same javac run as `cappu compile`, annotation processors
 included; a `-g:none` in `javacOptions` does not apply to it), launches the main class under JDWP itself, and bridges breakpoints,
 stepping, stack frames and variables. Launch only, no attach. Advertised
-capabilities are `configurationDone`, `terminate`, `setVariable` and
-`evaluateForHovers`: no conditional breakpoints, no hit counts.
+capabilities are `configurationDone`, `terminate`, `setVariable`,
+`evaluateForHovers`, `conditionalBreakpoints`, `hitConditionalBreakpoints`,
+`logPoints`, `exceptionInfoRequest` and the `exceptionBreakpointFilters`
+`caught` and `uncaught`.
 You read state through `variables` and `evaluate` and change it with
 `setVariable`. VS Code
 gets a `cappu` debugger type from cappu's `vscode-extension/`; from an agent
@@ -36,9 +38,9 @@ the trace are usually enough.
    |---|---|---|
    | 1 | `initialize` `{ adapterID: "cappu" }` | then wait for the `initialized` event |
    | 2 | `launch` `{ mainClass?, args?, vmArgs?, classPath?, env?, cwd?, stopOnEntry?, noDebug?, console? }` | compiles and starts the JVM suspended |
-   | 3 | `setBreakpoints` `{ source: { path: "/abs/App.java" }, breakpoints: [{ line: 8 }] }` | absolute path; one request per file, it replaces that file's breakpoints. Each answer has `verified` and the `line` it bound to; lines in nested, anonymous and local classes and lambdas work, and one whose class is not loaded yet is `verified: false` until a `breakpoint` event (`reason: "changed"`) reports it |
+   | 3 | `setBreakpoints` `{ source: { path: "/abs/App.java" }, breakpoints: [{ line: 8 }] }` | absolute path; one request per file, it replaces that file's breakpoints. Each answer has `verified` and the `line` it bound to; lines in nested, anonymous and local classes and lambdas work, and one whose class is not loaded yet is `verified: false` with a `message` saying why, until a `breakpoint` event (`reason: "changed"`) reports it. A breakpoint also takes `condition`, `hitCondition` and `logMessage`, see "Conditions, hit counts and logpoints"; `setExceptionBreakpoints { filters }` goes here too, see "Exception breakpoints" |
    | 4 | `configurationDone` | the program runs |
-   | 5 | wait for `stopped` | `body.reason` is `breakpoint`, `entry` or `step`; `body.threadId` |
+   | 5 | wait for `stopped` | `body.reason` is `breakpoint`, `entry`, `step` or `exception`; `body.threadId` |
    | 6 | `threads`, `stackTrace { threadId, startFrame?, levels? }`, `scopes { frameId }`, `variables { variablesReference }` | frame `name` is `pkg.Class.method`, `line` is 1-based, `column` is the first column (1, or 0 after `initialize { columnsStartAt1: false }`); `levels` frames from `startFrame` are returned (all without `levels`), `totalFrames` is the depth of the whole stack; variables are `name`/`value`/`type` strings, see "Inspecting values" |
    | 7 | `next { threadId }`, `stepIn`, `stepOut` or `continue { threadId }` | a step yields another `stopped` with reason `step`, see "Stepping" |
    | 8 | wait for `terminated`, then `disconnect`, then close stdin | program stdout arrives as `output` events during the run |
@@ -83,6 +85,59 @@ the trace are usually enough.
   `String`, `Object`, `CharSequence`, `Comparable` or `Serializable`. `this`,
   `final` fields and array elements cannot be set, and nothing is evaluated: no
   `new`, no calls, no other variable's name.
+
+## Conditions, hit counts and logpoints
+
+Fields of a breakpoint in `setBreakpoints`, next to `line`:
+
+- **`condition`**: a boolean Java expression, evaluated in the frame each time
+  the line is reached (see "Evaluating expressions"; method calls are allowed
+  and run in the program). The program only stops when it is `true`. A
+  condition that fails to evaluate (an unknown name, a thrown exception, a
+  non-boolean) stops, and an `output` event (`category: "console"`) says why.
+- **`hitCondition`**: `"5"` or `"== 5"` stops at the fifth hit only, `"> 5"`,
+  `">= 5"`, `"< 5"`, `"<= 5"` compare the hit number, `"% 5"` stops at every
+  fifth hit. With a `condition`, only the hits where it holds are counted.
+  The counters start again with every `setBreakpoints` for the file. A plain
+  count without a condition is counted by the JVM per code location: on a line
+  with code in several methods (a lambda and the method around it) each
+  counts on its own.
+- **`logMessage`**: makes it a logpoint. It never stops; when `condition` and
+  `hitCondition` let it through, the message arrives as an `output` event
+  (`category: "console"`) with every `{expression}` replaced by its value:
+  strings without quotes, objects by their `toString()`, arrays as `int[3]`.
+  An expression that fails stays as `{expr: reason}`; `{}` is text.
+- A `condition` that is no Java expression or a `hitCondition` of another form
+  is not set: the breakpoint is answered `verified: false` with the reason in
+  `message`.
+
+`message` of an unverified breakpoint is one of: the program is not running
+under the debugger (before `launch`, or `noDebug`), the class of the line is
+not loaded yet (a `breakpoint` event follows when it loads), or no executable
+code on this line in the classes loaded so far.
+
+## Exception breakpoints
+
+`setExceptionBreakpoints { filters: [...] }` with `"uncaught"` (an exception
+nothing catches; the client's default according to `initialize`), `"caught"`
+(one the program catches) or both; `[]` switches them off. It can be sent
+before `launch` and at any stop. Without it an uncaught exception just ends
+the program with its stack trace on stderr.
+
+- The program stops where the exception is thrown: `stopped` with `reason:
+  "exception"`, `description: "Paused on <class>"`, `text: <message>`. The top
+  frame is the throwing one, which is JDK code for an exception the JDK throws
+  (`Integer.parseInt`); its locals and `evaluate` work as at a breakpoint.
+- `exceptionInfo { threadId }` answers `exceptionId` (the class name),
+  `description` (the message), `breakMode` (`"unhandled"` for an uncaught one,
+  `"always"` for a caught one) and `details { typeName, fullTypeName, message,
+  stackTrace }`. It fails for a thread that is not stopped at an exception.
+- With `"caught"`, exceptions that a class of `dapOptions.stepFilters` catches
+  (the JDK by default) are passed over: the JDK throws and catches its own all
+  the time. With `stepFilters: []` every one of them stops.
+- "Uncaught" is the JVM's judgement at the throw: an exception that passes
+  through native frames on its way to a handler (a method called by
+  reflection) is reported as uncaught.
 
 ## Evaluating expressions
 
@@ -182,7 +237,7 @@ Project-wide assertions: `{ "dapOptions": { "enableAssertions": true } }` in
 ## Troubleshooting
 
 - **No `stopped` event**: the breakpoint path was relative, or the line has no
-  executable code. A line without code inside a method (its header, a blank or
+  executable code (the breakpoint's `message` says which). A line without code inside a method (its header, a blank or
   comment line) moves to the next line with code of that same method, and the
   answer's `line` says where. It then stops in that method only. A line outside
   any method (between members, a field without initializer) is never moved into
