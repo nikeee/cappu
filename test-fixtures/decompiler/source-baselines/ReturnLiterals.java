@@ -1,3 +1,5 @@
+import java.lang.String;
+
 class ReturnLiterals {
 
   int i() {
@@ -12,7 +14,7 @@ class ReturnLiterals {
     return true;
   }
 
-  java.lang.String s() {
+  String s() {
     return "hi";
   }
 

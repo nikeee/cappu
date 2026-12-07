@@ -1,3 +1,6 @@
+import java.lang.Object;
+import java.lang.String;
+
 class Returns {
 
   int i() {
@@ -32,11 +35,11 @@ class Returns {
     return 300;
   }
 
-  java.lang.String s() {
+  String s() {
     return "hi";
   }
 
-  java.lang.Object o() {
+  Object o() {
     return null;
   }
 

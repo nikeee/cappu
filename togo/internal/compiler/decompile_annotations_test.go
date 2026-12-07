@@ -458,7 +458,7 @@ public class Old {
 }
 `})
 	text := decompiled["Old"]
-	if got := strings.Count(text, "@java.lang.Deprecated"); got != 5 {
+	if got := strings.Count(text, "@Deprecated"); got != 5 {
 		t.Errorf("%d @Deprecated, want one on each of the five deprecated declarations:\n%s", got, text)
 	}
 	again := recompile(t, decompiled)

@@ -1,4 +1,7 @@
-@java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.CLASS)
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+
+@Retention(RetentionPolicy.CLASS)
 @interface Cl {
 
   public abstract int x();

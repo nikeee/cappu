@@ -949,3 +949,19 @@ any, then delete through `os.OpenRoot(project)` so a link swapped in after the
 check cannot lead outside. `TestCleanTargetsCoverCappuPathsInSources` scans the
 non-test sources for `".cappu/..."` and `filepath.Join(".cappu", ...)`
 literals, so a new tree spelled either way is hard to forget.
+
+## Facts about the JDK the binary cannot ask for: an embedded table
+
+cappu runs without a JDK, and what it decompiles must not depend on the one a
+machine happens to have. A fact it needs about the JDK's own classes - which
+member classes and fields `java.util.AbstractMap` hands down, so that a simple
+name is not written where an inherited one takes it - is therefore a table,
+generated from the jmods, checked in and embedded (`//go:embed`,
+`togo/internal/compiler/jdknames.txt`, read once through `sync.OnceValue`).
+Three rules keep such a table honest. It is the union over the releases its
+first line names, since a class may be compiled against any of them and a
+name too many only keeps a name qualified. Its test compares it with the JDK
+on PATH whenever that JDK is one of those releases (a subset check, so every
+leg of the CI matrix that has jmods runs it) and `UPDATE_BASELINES=1` merges
+that JDK in. And the code refuses to answer from it for a class file newer
+than its newest release, as it does for a class the table does not list.

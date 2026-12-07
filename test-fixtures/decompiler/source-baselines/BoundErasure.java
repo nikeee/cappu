@@ -1,7 +1,11 @@
-class BoundErasure<T> {
-  java.lang.CharSequence v;
+import java.lang.CharSequence;
+import java.lang.Comparable;
+import java.lang.Object;
 
-  java.lang.CharSequence get() {
+class BoundErasure<T> {
+  CharSequence v;
+
+  CharSequence get() {
     return this.v;
   }
 
@@ -9,11 +13,11 @@ class BoundErasure<T> {
     return this.v.length();
   }
 
-  static int cmp(java.lang.Comparable arg0, java.lang.Comparable arg1) {
+  static int cmp(Comparable arg0, Comparable arg1) {
     return arg0.compareTo(arg1);
   }
 
-  static java.lang.Object id(java.lang.Object arg0) {
+  static Object id(Object arg0) {
     return arg0;
   }
 }

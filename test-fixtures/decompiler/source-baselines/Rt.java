@@ -1,7 +1,14 @@
-@java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
+import java.lang.Class;
+import java.lang.Object;
+import java.lang.String;
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+
+@Retention(RetentionPolicy.RUNTIME)
 @interface Rt {
 
-  public abstract java.lang.String value();
+  public abstract String value();
 
   public abstract int n() default 0;
 
@@ -11,12 +18,11 @@
 
   public abstract boolean b() default false;
 
-  public abstract java.lang.Class c() default java.lang.Object.class;
+  public abstract Class c() default Object.class;
 
-  public abstract java.lang.annotation.ElementType
-      e() default java.lang.annotation.ElementType.TYPE;
+  public abstract ElementType e() default ElementType.TYPE;
 
-  public abstract java.lang.String[] arr() default {};
+  public abstract String[] arr() default {};
 
   public abstract Cl nested() default @Cl(x = 0);
 }

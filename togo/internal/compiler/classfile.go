@@ -121,6 +121,10 @@ type ClassFile struct {
 	// outline is set by DecompileOutline: every body is left out, so that the
 	// text is the declarations only.
 	outline bool
+	// written are the classes whose bodies the file being written holds: the
+	// class at its top, the ones it declares and the anonymous ones read back
+	// where they were created. All of them share the list.
+	written *[]*ClassFile
 	// widened are the private classes of the file being written that are
 	// declared with package access instead, because the `permits` clause of
 	// the class at its top has to name them.

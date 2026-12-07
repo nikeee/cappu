@@ -1,42 +1,49 @@
+import java.lang.Boolean;
+import java.lang.Character;
+import java.lang.Double;
+import java.lang.Float;
+import java.lang.Integer;
+import java.lang.Long;
+
 class Boxing {
 
-  java.lang.Integer bi(int arg0) {
-    return java.lang.Integer.valueOf(arg0);
+  Integer bi(int arg0) {
+    return Integer.valueOf(arg0);
   }
 
-  java.lang.Long bl(long arg0) {
-    return java.lang.Long.valueOf(arg0);
+  Long bl(long arg0) {
+    return Long.valueOf(arg0);
   }
 
-  java.lang.Double bd(double arg0) {
-    return java.lang.Double.valueOf(arg0);
+  Double bd(double arg0) {
+    return Double.valueOf(arg0);
   }
 
-  java.lang.Float bf(float arg0) {
-    return java.lang.Float.valueOf(arg0);
+  Float bf(float arg0) {
+    return Float.valueOf(arg0);
   }
 
-  java.lang.Boolean bz(boolean arg0) {
-    return java.lang.Boolean.valueOf(arg0);
+  Boolean bz(boolean arg0) {
+    return Boolean.valueOf(arg0);
   }
 
-  java.lang.Character bc(char arg0) {
-    return java.lang.Character.valueOf(arg0);
+  Character bc(char arg0) {
+    return Character.valueOf(arg0);
   }
 
-  int ui(java.lang.Integer arg0) {
+  int ui(Integer arg0) {
     return arg0.intValue();
   }
 
-  long ul(java.lang.Long arg0) {
+  long ul(Long arg0) {
     return arg0.longValue();
   }
 
-  double ud(java.lang.Double arg0) {
+  double ud(Double arg0) {
     return arg0.doubleValue();
   }
 
-  boolean uz(java.lang.Boolean arg0) {
+  boolean uz(Boolean arg0) {
     return arg0.booleanValue();
   }
 }

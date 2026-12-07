@@ -54,6 +54,7 @@ These families are rewritten:
 | `language-service/fourslash-baselines/*.txt` | `TestFourslashCompletions` (internal/services) |
 | `language-service/fourslash-hover-baselines/*.txt` | `TestFourslashHover` (internal/services) |
 | `format/baselines/<style>/*.output` | `TestFormatGolden` (internal/format), needs a gjf jar |
+| `togo/internal/compiler/jdknames.txt` | `TestJdkNamesAreTheJdks` (internal/compiler), from the jmods of the JDK on PATH; without the flag it only compares when that JDK is the version the file's first line names |
 
 Two families are deliberately read-only:
 

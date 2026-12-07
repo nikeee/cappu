@@ -4802,6 +4802,7 @@ func (d *bodyDecompiler) anonymousBody(
 	// Read back as the `new` source wrote, this class's own captures are
 	// rewritten by the pass below, so one it passes on may name a field of its.
 	anonymous.Inlined = true
+	d.classFile.writes(anonymous)
 	block, err := initializerBlock(anonymous, target.Descriptor, syntheticFields(anonymous), reserved)
 	if err != nil {
 		return "", "", nil, err
@@ -11394,8 +11395,12 @@ func classHead(classFile *ClassFile, components []decompiledRecordComponent, not
 
 // DecompileClass renders one class as (unformatted) Java source.
 func DecompileClass(classFile *ClassFile) (string, error) {
+	classFile.written = &[]*ClassFile{classFile}
 	text, _, err := decompileClassAt(classFile, 0)
-	return text, err
+	if err != nil {
+		return "", err
+	}
+	return withSimpleNames(text, classFile), nil
 }
 
 // NestedClasses names the classes a class declares, in the order their names
@@ -11531,6 +11536,7 @@ func decompileClassAt(classFile *ClassFile, depth int) (string, int, error) {
 				continue
 			}
 			nested.Siblings, nested.DeclaredNested, nested.outline = classFile.Siblings, true, classFile.outline
+			classFile.writes(nested)
 			nested.DeclaredInner = InnerClassFlags(classFile)[name]&accStatic == 0
 			// A class file cannot say `private` or `protected` of itself: the
 			// access source wrote is the one recorded here.

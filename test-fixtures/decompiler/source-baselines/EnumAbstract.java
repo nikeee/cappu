@@ -1,3 +1,6 @@
+import java.lang.String;
+import java.lang.System;
+
 enum EnumAbstract {
   LOW {
 
@@ -14,13 +17,13 @@ enum EnumAbstract {
 
   public abstract int rank();
 
-  public static void main(java.lang.String[] arg0) {
+  public static void main(String[] arg0) {
     EnumAbstract var3;
     EnumAbstract[] var1 = values();
     int var2 = 0;
     while (var2 < var1.length) {
       var3 = var1[var2];
-      java.lang.System.out.println(var3.name() + var3.rank());
+      System.out.println(var3.name() + var3.rank());
       var2++;
     }
   }

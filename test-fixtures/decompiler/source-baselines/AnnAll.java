@@ -1,11 +1,14 @@
+import java.lang.String;
+import java.lang.annotation.ElementType;
+
 @Rt(
     value = "hi",
     n = 5,
     l = 9L,
     d = 1.5,
     b = true,
-    c = java.lang.String.class,
-    e = java.lang.annotation.ElementType.METHOD,
+    c = String.class,
+    e = ElementType.METHOD,
     arr = {"a", "b"},
     nested = @Cl(x = 7))
 @Cl(x = 3)

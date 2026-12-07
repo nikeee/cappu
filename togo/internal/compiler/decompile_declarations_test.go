@@ -11,15 +11,24 @@ import (
 // that no longer compiles or prints something else fails.
 func roundTrip(t *testing.T, name, source string) string {
 	t.Helper()
+	return roundTripAll(t, name, map[string]string{name + ".java": source})[name]
+}
+
+// roundTripAll is roundTrip for several source files, which may declare
+// packages: main is the class to run by its qualified name, and the text of
+// every top-level class comes back by its simple one.
+func roundTripAll(t *testing.T, main string, sources map[string]string) map[string]string {
+	t.Helper()
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
 	}
-	classes, decompiled := decompileProgram(t, map[string]string{name + ".java": source})
+	classes, decompiled := decompileProgram(t, sources)
 	again := recompile(t, decompiled)
-	if actual, expected := runJava(t, again, name), runJava(t, classes, name); actual != expected {
-		t.Errorf("the decompiled program runs differently: %q vs %q\n%s", actual, expected, decompiled[name])
+	if actual, expected := runJava(t, again, main), runJava(t, classes, main); actual != expected {
+		simple := main[strings.LastIndex(main, ".")+1:]
+		t.Errorf("the decompiled program runs differently: %q vs %q\n%s", actual, expected, decompiled[simple])
 	}
-	return decompiled[name]
+	return decompiled
 }
 
 func wantText(t *testing.T, source string, wanted ...string) {
@@ -120,8 +129,8 @@ func TestDecompileWritesAVarargsRecordComponent(t *testing.T) {
   }
 }
 `)
-	wantText(t, source, "record Words(int n, java.lang.String... xs) {", "record Checked(java.lang.String... xs) {",
-		"record Plain(java.lang.String[] xs) {")
+	wantText(t, source, "record Words(int n, String... xs) {", "record Checked(String... xs) {",
+		"record Plain(String[] xs) {")
 }
 
 // A sealed class whose permitted subclass sits in a private class cannot name
@@ -163,7 +172,7 @@ public class Ctors {
   }
 }
 `)
-	wantText(t, source, "Throwing() throws java.io.IOException {", "private Priv() throws java.io.IOException {", "Generic() {")
+	wantText(t, source, "Throwing() throws IOException {", "private Priv() throws IOException {", "Generic() {")
 	wantNoText(t, source, "Reads() {")
 }
 
@@ -180,5 +189,5 @@ public class Marked {
   }
 }
 `)
-	wantText(t, source, "record Words(java.lang.String @Marked.A ... xs) {")
+	wantText(t, source, "record Words(String @Marked.A ... xs) {")
 }

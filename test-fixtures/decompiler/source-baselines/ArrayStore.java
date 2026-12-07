@@ -1,3 +1,5 @@
+import java.lang.Object;
+
 class ArrayStore {
 
   void i(int[] arg0, int arg1, int arg2) {
@@ -28,7 +30,7 @@ class ArrayStore {
     arg0[arg1] = arg2;
   }
 
-  void o(java.lang.Object[] arg0, int arg1, java.lang.Object arg2) {
+  void o(Object[] arg0, int arg1, Object arg2) {
     arg0[arg1] = arg2;
   }
 }
