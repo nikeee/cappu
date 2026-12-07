@@ -142,6 +142,58 @@ func TestReloadReportsCreatedChangedDeletedTargets(t *testing.T) {
 	}
 }
 
+// A reload that deletes the test target clears the diagnostics published for
+// it and forgets them (#55 review): a later test target starts clean.
+func TestReloadClearsTheDiagnosticsOfADeletedTarget(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "cappu.json"), "{}")
+	src := filepath.Join(dir, "src/test/java/app/T.java")
+	write(t, src, "package app; class T { broken }")
+	c := start(t, dir)
+	test := targetID{URI: pathToURI(dir) + "?id=test"}
+	type published struct {
+		TextDocument struct {
+			URI string `json:"uri"`
+		} `json:"textDocument"`
+		BuildTarget targetID          `json:"buildTarget"`
+		Diagnostics []json.RawMessage `json:"diagnostics"`
+		Reset       bool              `json:"reset"`
+	}
+	diagnostics := func(notes []msg) []published {
+		var out []published
+		for _, n := range notes {
+			if n.Method == "build/publishDiagnostics" {
+				var p published
+				_ = json.Unmarshal(n.Params, &p)
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+	_, notes := c.call("buildTarget/compile", map[string]any{"targets": []targetID{test}})
+	if d := diagnostics(notes); len(d) != 1 || d[0].TextDocument.URI != pathToURI(src) || len(d[0].Diagnostics) == 0 {
+		t.Fatalf("compile of the broken test: %+v", d)
+	}
+
+	if err := os.RemoveAll(filepath.Join(dir, "src/test")); err != nil {
+		t.Fatal(err)
+	}
+	_, notes = c.call("workspace/reload", nil)
+	d := diagnostics(notes)
+	if len(d) != 1 || d[0].TextDocument.URI != pathToURI(src) || d[0].BuildTarget != test || len(d[0].Diagnostics) != 0 || !d[0].Reset {
+		t.Errorf("reload deleting the test target: %+v", d)
+	}
+	if changes := didChanges(t, notes); !slices.Equal(changes, []targetChange{{test, 3}}) {
+		t.Errorf("didChange: %+v", changes)
+	}
+
+	write(t, filepath.Join(dir, "src/test/java/app/U.java"), "package app; class U {}")
+	c.call("workspace/reload", nil)
+	if _, notes = c.call("buildTarget/compile", map[string]any{"targets": []targetID{test}}); len(diagnostics(notes)) != 0 {
+		t.Errorf("the new test target got the old target's diagnostics: %+v", diagnostics(notes))
+	}
+}
+
 // A session that started on the defaults picks up a cappu.json created in the
 // project directory since.
 func TestReloadReadsANewCappuJSON(t *testing.T) {

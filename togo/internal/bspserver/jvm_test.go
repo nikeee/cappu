@@ -219,6 +219,21 @@ func TestJvmEnvironments(t *testing.T) {
 		len(e.EnvironmentVariables) != 1 || e.EnvironmentVariables["TEST"] != "2" || e.MainClasses != nil {
 		t.Errorf("test environment: %+v, javacOptions classpath %v + %s", e, classpath, classDir)
 	}
+
+	// A failed compile leaves the class directory as it was, and so the main
+	// classes (#56 review).
+	write(t, filepath.Join(dir, "src/main/java/app/N.java"), "package app; public class N { broken }")
+	if res, _ := c.call("buildTarget/compile", map[string]any{"targets": []targetID{main}}); !strings.Contains(string(res), `"statusCode":2`) {
+		t.Fatalf("broken compile: %s", res)
+	}
+	mains = nil
+	for _, m := range jvmEnvironments(t, c, "buildTarget/jvmRunEnvironment", main)[0].MainClasses {
+		mains = append(mains, m.ClassName)
+	}
+	slices.Sort(mains)
+	if !slices.Equal(mains, []string{"app.M", "app.N"}) {
+		t.Errorf("main classes after a failed compile: %v", mains)
+	}
 }
 
 // The run classpath is the runtime one: runtimeOnly jars are on it and

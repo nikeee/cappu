@@ -2,6 +2,7 @@ package install
 
 import (
 	"cmp"
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -365,28 +366,79 @@ func artifactFrom(srcs []packages.PackageSource, preferred packages.SourceName, 
 	return nil, false, false, nil
 }
 
-// SourcesJar returns the store path of the -sources.jar of c, fetching it
-// like a jar (artifactFrom: preferred source first) when the store does not
-// hold it yet. "" when no source has one, a fetch fails, or the store cannot
-// keep it (unsafe coordinates, a SNAPSHOT, a read-only store): a missing
-// sources jar is never an error. For the build server's
+// SourcesJar returns the store path of the -sources.jar of c, fetching it from
+// srcs (preferred first) when the store does not hold it yet. It is ("", nil)
+// when no source has one or the store cannot keep it (unsafe coordinates, a
+// SNAPSHOT, a read-only store): a missing sources jar is no error. The error
+// is a source's transport failure, or ctx's once it ends: the fetch takes no
+// context, so it is left to finish in the background and its result dropped.
+// The jar is written under a temporary name and renamed, so a file at the
+// store path is always complete. For the build server's
 // buildTarget/dependencySources.
-func SourcesJar(srcs []packages.PackageSource, preferred packages.SourceName, c packages.Coordinates) string {
+func SourcesJar(ctx context.Context, srcs []packages.PackageSource, preferred packages.SourceName, c packages.Coordinates) (string, error) {
 	sources := c.GAV().WithClassifier("sources")
 	path, ok := StorePathFor(sources)
 	if !ok || sources.IsSnapshot() {
-		return ""
+		return "", nil
 	}
 	if _, err := os.Stat(path); err == nil {
-		return path
+		return path, nil
 	}
-	if _, _, found, err := artifactFrom(srcs, preferred, sources); err != nil || !found {
-		return ""
+	for _, source := range orderPreferred(srcs, preferred) {
+		type fetched struct {
+			data []byte
+			err  error
+		}
+		done := make(chan fetched, 1)
+		go func() {
+			data, err := source.GetArtifact(sources)
+			done <- fetched{data, err}
+		}()
+		var f fetched
+		select {
+		case f = <-done:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+		if f.err != nil {
+			return "", f.err
+		}
+		if f.data == nil {
+			continue
+		}
+		if writeStoreFile(path, f.data) != nil {
+			return "", nil // the store cannot keep it
+		}
+		_ = writeStoreFile(path+".sha256", []byte(lockfile.Sha256Of(f.data)))
+		return path, nil
 	}
-	if _, err := os.Stat(path); err != nil {
-		return "" // fetched, but the store could not keep it
+	return "", nil
+}
+
+// writeStoreFile writes data to path through a temporary file in the same
+// directory and a rename, so path never holds a partial file.
+func writeStoreFile(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
 	}
-	return path
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	_, err = tmp.Write(data)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(tmp.Name(), 0o644)
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name())
+	}
+	return err
 }
 
 func orderPreferred(srcs []packages.PackageSource, preferred packages.SourceName) []packages.PackageSource {

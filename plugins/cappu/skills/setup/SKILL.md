@@ -150,7 +150,8 @@ and keeps the previous config. The server also reports generated sources
 (`.cappu/generated-sources/sources`), `resourcePaths`, the locked
 dependencies as Maven modules, `.cappu/` and `dist/` as output paths, and on
 `buildTarget/dependencySources` downloads each dependency's `-sources.jar`
-into the package store (`CAPPU_PACKAGE_STORE`), skipping those without one.
+into the package store (`CAPPU_PACKAGE_STORE`), skipping those without one
+(asked once per session, again after a reload).
 `buildTarget/cleanCache` runs `cappu clean` for the whole project, whichever
 target it names.
 

@@ -6,10 +6,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nikeee/cappu/internal/compiler"
 	"github.com/nikeee/cappu/internal/config"
@@ -822,5 +824,29 @@ func TestRunCompileCancelledWritesNothing(t *testing.T) {
 		if _, err := os.Stat(out); !os.IsNotExist(err) {
 			t.Errorf("experimental %v: the output directory was created: %v", experimental, err)
 		}
+	}
+}
+
+// A cancelled compile returns soon even when javac is a wrapper whose child
+// keeps stderr open (#56 review): killing the wrapper leaves the child holding
+// the pipe, and only WaitDelay keeps Wait from waiting for it.
+func TestRunCompileCancelDoesNotWaitForAWrapperChild(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a shell script")
+	}
+	dir := t.TempDir()
+	javac := writeFile(t, dir, "javac.sh", "#!/bin/sh\nsleep 8\necho done >&2\n")
+	if err := os.Chmod(javac, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := writeFile(t, dir, "M.java", "package app; public class M {}")
+	cfg := loadCfg(t, dir)
+	cfg.CompilerOptions.Javac = javac
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	r := RunCompile(ctx, []string{src}, Options{OutDir: filepath.Join(dir, "out"), Experimental: boolp(false), Config: cfg})
+	if elapsed := time.Since(start); elapsed > 5*time.Second || r.Success {
+		t.Errorf("RunCompile took %v: %+v", elapsed, r)
 	}
 }

@@ -11,12 +11,14 @@ package compile
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nikeee/cappu/internal/build"
 	"github.com/nikeee/cappu/internal/compiler"
@@ -645,7 +647,10 @@ func JavacArgs(cfg *config.Config, outDir string) []string {
 
 // runJavacCompile is the default path: javac compiles into a temp dir, then the
 // outputs are packaged (Main-Class is read from javac's class bytes). A javac
-// killed by ctx leaves only the temp dir half-written, and that is discarded.
+// killed by ctx leaves its classes half-written only in the temp dir, which is
+// discarded. With annotation processors it also writes generated sources (-s)
+// in place, and those can stay partial until the next processing run
+// regenerates them.
 func runJavacCompile(ctx context.Context, files []string, outDir, output string, cfg *config.Config, jarName string) Result {
 	tmp, err := os.MkdirTemp("", "cappu-javac-")
 	if err != nil {
@@ -658,9 +663,15 @@ func runJavacCompile(ctx context.Context, files []string, outDir, output string,
 	cmd := exec.CommandContext(ctx, build.Javac(cfg), args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
+	// The kill reaches javac only: a wrapper script's child keeps stderr open,
+	// and Wait would wait for it. WaitDelay closes the pipe a second later.
+	cmd.WaitDelay = time.Second
 	err = cmd.Run()
 	if ctx.Err() != nil {
 		return cancelled()
+	}
+	if errors.Is(err, exec.ErrWaitDelay) {
+		err = nil // javac exited 0, a child it left behind held stderr
 	}
 	if err != nil {
 		diags := ParseJavacDiagnostics(stderr.String())

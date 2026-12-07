@@ -100,10 +100,12 @@ func (s *Server) onDependencyModules(params json.RawMessage) (any, *lsp.Response
 // from the package store or fetches into it from the package sources (the
 // one that resolved the package first). This request is the only one that
 // fetches, and only because the client asked: a package without a sources
-// jar, or one a source fails to serve, is left out. It runs off the read
-// loop, as fetching takes time, and outside the locks: it reads the config it
-// started with (a reload swaps the pointer, it never changes a loaded config).
-// A cancel stops it between two jars.
+// jar is left out, and asked for once per session (noSources, until a
+// reload). After a source's transport error the request asks no source again
+// and takes the rest from the store only, logging the error. It runs off the
+// read loop, as fetching takes time, and outside the locks: it reads the
+// config it started with (a reload swaps the pointer, it never changes a
+// loaded config). A cancel answers at once, even during a fetch.
 func (s *Server) onDependencySources(ctx context.Context, params json.RawMessage) (any, *lsp.ResponseError) {
 	type target struct {
 		id   targetID
@@ -119,20 +121,32 @@ func (s *Server) onDependencySources(ctx context.Context, params json.RawMessage
 	}
 	s.stateMu.RUnlock()
 	srcs := sources.Configured(cfg)
-	looked := map[packages.Coordinates]string{} // test repeats main's packages: one lookup each
 	items := []map[string]any{}
 	for _, t := range targets {
 		jars := []string{}
 		for _, d := range t.deps {
+			s.sourcesMu.Lock()
+			missing := s.noSources[d.coords]
+			s.sourcesMu.Unlock()
+			if missing {
+				continue
+			}
+			jar, err := install.SourcesJar(ctx, srcs, d.source, d.coords)
 			if ctx.Err() != nil {
 				return nil, &lsp.ResponseError{Code: errRequestCancelled, Message: "request cancelled"}
 			}
-			jar, ok := looked[d.coords]
-			if !ok {
-				jar = install.SourcesJar(srcs, d.source, d.coords)
-				looked[d.coords] = jar
-			}
-			if jar != "" && !slices.Contains(jars, pathToURI(jar)) {
+			switch {
+			case err != nil:
+				s.log("", 2, "dependency sources of "+d.coords.Label()+": "+err.Error()+"; the others only from the package store")
+				srcs = nil
+			case jar == "" && srcs != nil:
+				s.sourcesMu.Lock()
+				if s.noSources == nil {
+					s.noSources = map[packages.Coordinates]bool{}
+				}
+				s.noSources[d.coords] = true
+				s.sourcesMu.Unlock()
+			case jar != "" && !slices.Contains(jars, pathToURI(jar)):
 				jars = append(jars, pathToURI(jar))
 			}
 		}

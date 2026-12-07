@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/nikeee/cappu/internal/build"
 	"github.com/nikeee/cappu/internal/compiler"
@@ -107,7 +108,11 @@ func ContextExec(ctx context.Context) Exec {
 		cmd := exec.CommandContext(ctx, name, args...)
 		var stderr strings.Builder
 		cmd.Stderr = &stderr
+		cmd.WaitDelay = time.Second // a wrapper's child may hold stderr past the kill
 		err := cmd.Run()
+		if errors.Is(err, exec.ErrWaitDelay) {
+			err = nil // the process exited 0, a child it left behind held stderr
+		}
 		if err == nil {
 			zero := 0
 			return ExecResult{Status: &zero, Stderr: stderr.String()}

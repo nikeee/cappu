@@ -25,6 +25,7 @@ import (
 	"github.com/nikeee/cappu/internal/config"
 	"github.com/nikeee/cappu/internal/lsp"
 	"github.com/nikeee/cappu/internal/meta"
+	"github.com/nikeee/cappu/internal/packages"
 	"github.com/nikeee/cappu/internal/processors"
 	"github.com/nikeee/cappu/internal/testing"
 )
@@ -71,6 +72,10 @@ type Server struct {
 	// stdin holds the running programs' stdin by originId, for run/readStdin.
 	stdinMu sync.Mutex
 	stdin   map[string]io.Writer
+	// noSources holds the packages no package source had a sources jar for,
+	// so buildTarget/dependencySources asks for each once; a reload forgets them.
+	sourcesMu sync.Mutex
+	noSources map[packages.Coordinates]bool
 }
 
 // Serve runs a session on stdio.
@@ -350,9 +355,11 @@ func (s *Server) compileTargets(ctx context.Context, p targetsParams) bool {
 			}
 			diags, ok, written = result.Diagnostics, result.Success, result.Written
 		}
-		s.stateMu.Lock()
-		s.mainWritten = written
-		s.stateMu.Unlock()
+		if ok { // a failed compile leaves the class dir, and so its main classes, as they were
+			s.stateMu.Lock()
+			s.mainWritten = written
+			s.stateMu.Unlock()
+		}
 		s.publish("main", p.OriginID, diags)
 		if !ok {
 			return false

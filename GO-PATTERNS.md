@@ -658,10 +658,18 @@ normally with StatusCode 3 (BSP's Cancelled) rather than a JSON-RPC error, and
 the child is killed through `exec.CommandContext`. That includes javac:
 `compile.RunCompile` and `testing.CompileTests` take the request's context
 (callers without one pass `context.Background()`), and a killed javac must
-leave nothing a later build trusts. The main compile gets that for free, since
-javac writes into a temp dir that is copied out only after a run that was not
-cancelled; the test compile writes in place, so it removes its class dir when
-cancelled. Testing a cancel needs javac to be provably busy: an annotation
+leave nothing a later build trusts. The main compile's classes get that for
+free, since javac writes them into a temp dir that is copied out only after a
+run that was not cancelled; the test compile writes in place, so it removes its
+class dir when cancelled. One exception: with annotation processors javac
+writes the generated sources (`-s`) in place, so a kill can leave them
+partial. javac does not read them back in that run and the next processing
+run regenerates them, but the language server may show them meanwhile.
+`exec.CommandContext` kills only the direct child: a javac wrapper script's
+own child keeps running and keeps stderr open, and `Wait` would wait for it,
+so every javac command sets `cmd.WaitDelay`. That closes the pipe a second
+after the kill, and it turns a run that exited 0 but left such a child behind
+into `exec.ErrWaitDelay`, which counts as success. Testing a cancel needs javac to be provably busy: an annotation
 processor (built by the test) that creates a marker file and then waits for a
 release file never ends on its own, so a response proves the kill.
 
@@ -691,6 +699,14 @@ pointer: a reload replaces the pointer and never changes a loaded config, so
 the request can keep reading its snapshot unlocked. Holding the read lock
 through the downloads would stall the read loop as soon as a reload waits for
 the write lock (`sync.RWMutex` lets no new reader in past a waiting writer).
+`PackageSource.GetArtifact` takes no context, so `install.SourcesJar` runs the
+fetch on a goroutine and selects on it and `ctx.Done()`: a cancel answers at
+once and the fetch finishes in the background, its result dropped. The jar
+goes into the store under a temporary name and is renamed into place, so a
+file at a store path is always complete. A miss is remembered for the session
+(a reload forgets it) and a transport error makes the rest of the request
+store-only, so a client re-importing does not re-ask every source for every
+package.
 
 javac prints no column, only a caret line under the source line; javac writes a
 tab there for each tab before the caret and a space for every other char, so

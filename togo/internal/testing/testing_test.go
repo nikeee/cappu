@@ -5,9 +5,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nikeee/cappu/internal/config"
 	"github.com/nikeee/cappu/internal/install"
@@ -24,6 +26,27 @@ func project(t *testing.T) *config.Config {
 		t.Fatal(err)
 	}
 	return cfg
+}
+
+// A cancelled test compile returns soon even when javac is a wrapper whose
+// child keeps stderr open (#56 review).
+func TestCompileTestsCancelDoesNotWaitForAWrapperChild(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a shell script")
+	}
+	cfg := project(t)
+	javac := filepath.Join(cfg.BaseDir, "javac.sh")
+	if err := os.WriteFile(javac, []byte("#!/bin/sh\nsleep 8\necho done >&2\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg.CompilerOptions.Javac = javac
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	diags := CompileTests(ctx, cfg, []string{filepath.Join(cfg.BaseDir, "T.java")})
+	if elapsed := time.Since(start); elapsed > 5*time.Second || len(diags) != 1 {
+		t.Errorf("CompileTests took %v: %+v", elapsed, diags)
+	}
 }
 
 func TestFindTestSources(t *testing.T) {

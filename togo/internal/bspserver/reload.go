@@ -19,7 +19,8 @@ const (
 
 // onReload answers workspace/reload (nikeee/cappu#55): it reads cappu.json
 // again and sends buildTarget/didChange for the targets a client now sees
-// differently, before the answer. It runs under buildMu like a build, so a
+// differently, before the answer; a deleted target's diagnostics are cleared
+// (an empty reset per file it reported). It runs under buildMu like a build, so a
 // reload sent while a compile, test or run is going waits for it to end: the
 // build keeps the config it started with, and until then the other requests
 // answer from that config too. A cappu.json that does not load fails the
@@ -33,6 +34,9 @@ func (s *Server) onReload(context.Context, json.RawMessage) (any, *lsp.ResponseE
 	s.stateMu.Lock()
 	s.cfg = cfg
 	s.stateMu.Unlock()
+	s.sourcesMu.Lock()
+	s.noSources = nil // the package sources, or what they hold, may have changed
+	s.sourcesMu.Unlock()
 	views := s.targetViews()
 	var changes []map[string]any
 	for _, name := range []string{"main", "test"} {
@@ -44,6 +48,8 @@ func (s *Server) onReload(context.Context, json.RawMessage) (any, *lsp.ResponseE
 			kind = targetCreated
 		case was && !is:
 			kind = targetDeleted
+			s.publish(name, "", nil) // clears what the target reported
+			delete(s.reported, name)
 		case before != after:
 			kind = targetChanged
 		}

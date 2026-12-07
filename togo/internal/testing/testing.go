@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nikeee/cappu/internal/build"
 	"github.com/nikeee/cappu/internal/compiler"
@@ -97,7 +98,11 @@ func CompileTests(ctx context.Context, cfg *config.Config, testSources []string)
 	cmd := exec.CommandContext(ctx, javac, CompileTestsArgs(cfg, testSources)...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
+	cmd.WaitDelay = time.Second // a wrapper's child may hold stderr past the kill
 	err := cmd.Run()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		err = nil // javac exited 0, a child it left behind held stderr
+	}
 	if ctx.Err() != nil {
 		_ = os.RemoveAll(dir)
 		return []javacdiag.CompileDiagnostic{{Severity: "error", Message: "test compile cancelled"}}

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -147,9 +148,24 @@ func TestDependencySources(t *testing.T) {
 	}
 }
 
-// A $/cancelRequest stops buildTarget/dependencySources between two jars: the
-// package source, a local HTTP server, holds the first fetch until the server
-// has read the cancel, and the second jar is never asked for.
+// lockedProject is a project whose lockfile pins the given com.example
+// artifacts (version 1.0) to the package source at url, with a test target.
+func lockedProject(t *testing.T, url string, artifacts ...string) string {
+	t.Helper()
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "cappu.json"), `{ "packageSources": ["`+url+`"] }`)
+	write(t, filepath.Join(dir, "src/test/java/app/T.java"), "package app; class T {}")
+	var packages []string
+	for _, a := range artifacts {
+		packages = append(packages, `{ "coordinates": { "groupId": "com.example", "artifactId": "`+a+`", "version": "1.0" }, "source": "`+url+`", "sha256": "" }`)
+	}
+	write(t, filepath.Join(dir, "cappu-lock.json"), `{ "version": 2, "roots": {}, "packages": [`+strings.Join(packages, ",")+`] }`)
+	return dir
+}
+
+// A $/cancelRequest answers buildTarget/dependencySources at once, while the
+// package source, a local HTTP server, still holds the fetch (#54 review);
+// the next jar is never asked for.
 func TestDependencySourcesCancel(t *testing.T) {
 	t.Setenv("CAPPU_PACKAGE_STORE", t.TempDir())
 	hits, release := make(chan string, 8), make(chan struct{})
@@ -158,15 +174,9 @@ func TestDependencySourcesCancel(t *testing.T) {
 		<-release
 		http.NotFound(w, r)
 	}))
-	releaseFetch := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(server.Close)
-	t.Cleanup(releaseFetch) // runs first: lets server.Close return
-	dir := t.TempDir()
-	write(t, filepath.Join(dir, "cappu.json"), `{ "packageSources": ["`+server.URL+`"] }`)
-	write(t, filepath.Join(dir, "cappu-lock.json"), `{ "version": 2, "roots": {}, "packages": [
-  { "coordinates": { "groupId": "com.example", "artifactId": "a", "version": "1.0" }, "source": "`+server.URL+`", "sha256": "" },
-  { "coordinates": { "groupId": "com.example", "artifactId": "b", "version": "1.0" }, "source": "`+server.URL+`", "sha256": "" }
-] }`)
+	t.Cleanup(func() { close(release) }) // runs first: lets server.Close return
+	dir := lockedProject(t, server.URL, "a", "b")
 	c := start(t, dir)
 	main := targetID{URI: pathToURI(dir) + "?id=main"}
 
@@ -179,20 +189,99 @@ func TestDependencySourcesCancel(t *testing.T) {
 	case <-time.After(2 * time.Minute):
 		t.Fatal("no fetch within two minutes")
 	}
+	cancelled := time.Now()
 	c.send(map[string]any{"jsonrpc": "2.0", "method": "$/cancelRequest", "params": map[string]any{"id": 5}})
-	c.call("workspace/buildTargets", nil) // answered after the read loop handled the cancel
-	releaseFetch()
 	reply, _ := c.response("5")
 	var e struct {
 		Code int `json:"code"`
 	}
-	if err := json.Unmarshal(reply.Error, &e); err != nil || e.Code != -32800 {
-		t.Errorf("cancelled dependencySources: result %s, error %s", reply.Result, reply.Error)
+	if err := json.Unmarshal(reply.Error, &e); err != nil || e.Code != -32800 || time.Since(cancelled) > 10*time.Second {
+		t.Errorf("cancelled dependencySources after %v: result %s, error %s", time.Since(cancelled), reply.Result, reply.Error)
 	}
 	select {
 	case path := <-hits:
 		t.Errorf("fetched %s after the cancel", path)
 	default:
+	}
+}
+
+// After a transport error dependencySources asks no source again in that
+// request (#54 review): the remaining sources jars come from the store only,
+// and the failure is logged rather than failing the request.
+func TestDependencySourcesStopsFetchingAfterATransportError(t *testing.T) {
+	store := t.TempDir()
+	t.Setenv("CAPPU_PACKAGE_STORE", store)
+	var mu sync.Mutex
+	var hits []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits = append(hits, r.URL.Path)
+		mu.Unlock()
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err == nil {
+			_ = conn.Close() // the connection drops: a transport error
+		}
+	}))
+	t.Cleanup(server.Close)
+	dir := lockedProject(t, server.URL, "a", "b", "c")
+	sourcesJar(t, filepath.Join(store, "com/example/c/1.0/c-1.0-sources.jar"), "com/example/C")
+	c := start(t, dir)
+	main := targetID{URI: pathToURI(dir) + "?id=main"}
+
+	res, notes := c.call("buildTarget/dependencySources", map[string]any{"targets": []targetID{main}})
+	if want := `{"items":[{"sources":["` + pathToURI(filepath.Join(store, "com/example/c/1.0/c-1.0-sources.jar")) + `"],"target":{"uri":"` + main.URI + `"}}]}`; string(res) != want {
+		t.Errorf("dependencySources: %s\nwant %s", res, want)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(hits, []string{"/com/example/a/1.0/a-1.0-sources.jar"}) {
+		t.Errorf("asked the source for %v", hits)
+	}
+	logged := false
+	for _, n := range notes {
+		logged = logged || n.Method == "build/logMessage" && strings.Contains(string(n.Params), "com.example:a:1.0")
+	}
+	if !logged {
+		t.Errorf("the transport error was not logged: %+v", notes)
+	}
+}
+
+// A package no source has a sources jar for is asked for once per session,
+// whichever targets list it, until a reload (#54 review).
+func TestDependencySourcesRemembersMisses(t *testing.T) {
+	t.Setenv("CAPPU_PACKAGE_STORE", t.TempDir())
+	var mu sync.Mutex
+	hits := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits++
+		mu.Unlock()
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(server.Close)
+	dir := lockedProject(t, server.URL, "a")
+	c := start(t, dir)
+	main, test := targetID{URI: pathToURI(dir) + "?id=main"}, targetID{URI: pathToURI(dir) + "?id=test"}
+	count := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return hits
+	}
+	type item struct {
+		Sources []string `json:"sources"`
+	}
+	for range 2 {
+		if got := items[item](t, c, "buildTarget/dependencySources", main, test); len(got[0].Sources)+len(got[1].Sources) != 0 {
+			t.Errorf("sources: %+v", got)
+		}
+	}
+	if n := count(); n != 1 {
+		t.Errorf("asked %d times, want once", n)
+	}
+	c.call("workspace/reload", nil)
+	items[item](t, c, "buildTarget/dependencySources", main)
+	if n := count(); n != 2 {
+		t.Errorf("asked %d times after the reload, want twice", n)
 	}
 }
 
