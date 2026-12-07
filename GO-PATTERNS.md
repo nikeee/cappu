@@ -665,6 +665,24 @@ cancelled. Testing a cancel needs javac to be provably busy: an annotation
 processor (built by the test) that creates a marker file and then waits for a
 release file never ends on its own, so a response proves the kill.
 
+`workspace/reload` swaps the session's `*config.Config`, so the config is
+shared state too. The reload is one more build request (async, under the
+build mutex): a build never sees the config change halfway through, and a
+reload sent during a long `buildTarget/run` simply waits for it. The requests
+answered on the read loop (buildTargets, sources, javacOptions, ...) take a
+`sync.RWMutex` for reading; a reload or compile takes it for writing while
+already holding the build mutex, so a build request can read the config with
+the build mutex alone. Which targets a reload changed is a text diff: the
+server keeps, per target, the JSON of its `workspace/buildTargets` entry plus
+its answers to the describing requests, taken at start and after each reload,
+and sends `buildTarget/didChange` only for targets whose text differs
+(created / deleted when the target itself appears or goes). A snapshot taken
+at reload time would miss what changed on disk (a created `src/test/java`, a
+jar installed into `.cappu/lib`), since both sides would read the same files.
+A new describing request belongs in that list (`targetViews`), and nothing in
+it may depend on the last compile, or a reload after a compile would report
+a change the project did not make.
+
 javac prints no column, only a caret line under the source line; javac writes a
 tab there for each tab before the caret and a space for every other char, so
 the caret's index is the column in Java chars: UTF-16 code units, the unit BSP

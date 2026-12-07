@@ -104,9 +104,7 @@ func (s *Server) onJvmRunEnvironment(params json.RawMessage) (any, *lsp.Response
 		}
 		classes := []string{s.cfg.CompilerOptions.MainClass}
 		if classes[0] == "" {
-			s.stateMu.Lock()
 			classes = cli.DetectMainClasses(s.mainWritten, testing.MainClassesDir(s.cfg))
-			s.stateMu.Unlock()
 		}
 		mainClasses := []map[string]any{}
 		for _, class := range classes {

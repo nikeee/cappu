@@ -141,7 +141,12 @@ IDE selects) and run the main class. The targets carry the JDK the build uses
 (`dataKind: "jvm"`), and `buildTarget/jvmRunEnvironment` /
 `buildTarget/jvmTestEnvironment` give an IDE that runs code itself the
 classpath, `runOptions` / `testOptions` `jvmArgs` and `env`, and the project
-directory as working directory.
+directory as working directory. The server does not watch files: after
+editing `cappu.json`, `cappu install` or creating `src/test/java`, reload the
+project in the IDE (`workspace/reload`); the server answers with
+`buildTarget/didChange` for the targets that changed. A reload during a
+build waits for it, and a `cappu.json` that does not parse fails the reload
+and keeps the previous config.
 
 ## Agent mode
 

@@ -56,13 +56,17 @@ type Server struct {
 	reported map[string]map[string]bool
 	// mainWritten is what the last main compile wrote, for main-class detection.
 	mainWritten []string
-	// buildMu serializes compile / test / run: they run off the read loop (so
-	// `$/cancelRequest` and run/readStdin get through) but share the output
-	// tree, reported and mainWritten.
+	// buildMu serializes compile / test / run / reload: they run off the read
+	// loop (so `$/cancelRequest` and run/readStdin get through) but share the
+	// output tree, cfg, reported, mainWritten and views.
 	buildMu sync.Mutex
-	// stateMu guards mainWritten for the requests that read it outside buildMu
-	// (buildTarget/jvmRunEnvironment); a compile writes it holding both.
-	stateMu sync.Mutex
+	// stateMu guards cfg and mainWritten for the requests answered on the read
+	// loop, which hold it for reading (shared); a reload or a compile changes
+	// them holding buildMu and stateMu.
+	stateMu sync.RWMutex
+	// views is what each target looked like after the start or the last reload
+	// (targetViews), for telling which ones the next reload changes.
+	views map[string]string
 	// stdin holds the running programs' stdin by originId, for run/readStdin.
 	stdinMu sync.Mutex
 	stdin   map[string]io.Writer
@@ -94,19 +98,21 @@ func (s *Server) run(r io.Reader, w io.Writer) error {
 				"runProvider":                map[string]any{"languageIds": []string{"java"}},
 				"jvmRunEnvironmentProvider":  true,
 				"jvmTestEnvironmentProvider": true,
+				"canReload":                  true,
+				"buildTargetChangedProvider": true,
 			},
 		}, nil
 	})
 	c.OnNotification("build/initialized", func(json.RawMessage) {})
-	c.OnRequest("workspace/buildTargets", func(json.RawMessage) (any, *lsp.ResponseError) {
+	c.OnRequest("workspace/buildTargets", s.shared(func(json.RawMessage) (any, *lsp.ResponseError) {
 		return map[string]any{"targets": s.buildTargets()}, nil
-	})
-	c.OnRequest("workspace/reload", func(json.RawMessage) (any, *lsp.ResponseError) { return nil, nil })
-	c.OnRequest("buildTarget/sources", s.onSources)
-	c.OnRequest("buildTarget/javacOptions", s.onJavacOptions)
-	c.OnRequest("buildTarget/scalaTestClasses", s.onTestClasses)
-	c.OnRequest("buildTarget/jvmRunEnvironment", s.onJvmRunEnvironment)
-	c.OnRequest("buildTarget/jvmTestEnvironment", s.onJvmTestEnvironment)
+	}))
+	c.OnRequestAsync("workspace/reload", s.serialized(s.onReload))
+	c.OnRequest("buildTarget/sources", s.shared(s.onSources))
+	c.OnRequest("buildTarget/javacOptions", s.shared(s.onJavacOptions))
+	c.OnRequest("buildTarget/scalaTestClasses", s.shared(s.onTestClasses))
+	c.OnRequest("buildTarget/jvmRunEnvironment", s.shared(s.onJvmRunEnvironment))
+	c.OnRequest("buildTarget/jvmTestEnvironment", s.shared(s.onJvmTestEnvironment))
 	c.OnRequestAsync("buildTarget/compile", s.serialized(s.onCompile))
 	c.OnRequestAsync("buildTarget/test", s.serialized(s.onTest))
 	c.OnRequestAsync("buildTarget/run", s.serialized(s.onRun))
@@ -122,6 +128,7 @@ func (s *Server) run(r io.Reader, w io.Writer) error {
 			c.Stop(ErrExitWithoutShutdown)
 		}
 	})
+	s.views = s.targetViews()
 	return c.Run()
 }
 
@@ -131,6 +138,16 @@ func (s *Server) serialized(h lsp.AsyncRequestHandler) lsp.AsyncRequestHandler {
 		s.buildMu.Lock()
 		defer s.buildMu.Unlock()
 		return h(ctx, params)
+	}
+}
+
+// shared answers a request on the read loop holding stateMu for reading, so it
+// sees cfg and mainWritten either before a reload or compile or after it.
+func (s *Server) shared(h lsp.RequestHandler) lsp.RequestHandler {
+	return func(params json.RawMessage) (any, *lsp.ResponseError) {
+		s.stateMu.RLock()
+		defer s.stateMu.RUnlock()
+		return h(params)
 	}
 }
 
