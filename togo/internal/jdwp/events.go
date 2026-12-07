@@ -15,6 +15,10 @@ type Event struct {
 	TypeID     uint64
 	Signature  string
 	Status     int32
+	// Exception events: the thrown object, and where it will be caught (a
+	// zero ClassID when nothing on the stack catches it).
+	Exception     uint64
+	CatchLocation Location
 }
 
 // Composite is a decoded Event.Composite body.
@@ -43,6 +47,12 @@ func DecodeComposite(data []byte, s IDSizes) Composite {
 				Thread:    r.ID(s.ObjectID),
 				Location:  readLocation(r, s),
 			})
+		case EKException:
+			ev := Event{Kind: kind, RequestID: r.I4(), Thread: r.ID(s.ObjectID), Location: readLocation(r, s)}
+			r.U1() // the tag of the exception object
+			ev.Exception = r.ID(s.ObjectID)
+			ev.CatchLocation = readLocation(r, s)
+			comp.Events = append(comp.Events, ev)
 		case EKClassPrepare:
 			comp.Events = append(comp.Events, Event{
 				Kind:       kind,

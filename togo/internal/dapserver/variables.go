@@ -521,7 +521,7 @@ func (s *Session) setVariable(node varNode, name, text string) (dap.Variable, er
 	}
 	switch node.kind {
 	case varLocals:
-		frame, ok := s.frames[node.frameID]
+		frame, ok := s.frame(node.frameID)
 		if !ok {
 			return dap.Variable{}, errors.New("unknown frame")
 		}

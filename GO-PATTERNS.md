@@ -630,6 +630,33 @@ stay byte-comparable, like the LSP pair.
   as local slot 0: drop it from the locals when showing
   `StackFrame.ThisObject`. Never reuse a `variablesReference` number after a
   stop: a stale one would name (and `setVariable` would write) another object.
+- **`InvokeMethod` un-suspends a thread; four things follow** (`invoke.go`).
+  (1) The reply comes when the method returns, which with
+  `INVOKE_SINGLE_THREADED` it may never do (a suspended thread holds the lock
+  it needs), and an invocation cannot be cancelled: send it with
+  `Client.SendAsync` and bound the wait. The reply still comes some day; the
+  VM suspends the thread again **before** it sends it, so if the client has
+  resumed the program meanwhile, a `ThreadReference.Resume` on that late reply
+  is what keeps the thread from staying suspended forever. (2) The method's
+  events (a `ClassPrepare` with `SuspendAll` for a class it loads, a
+  breakpoint in it) arrive while the handler holds the session mutex for the
+  wait, and the method does not go on before they are handled and the VM is
+  resumed: the wait selects on a notify channel and drains the event queue
+  itself, and `processEvents` takes events off the queue only under the mutex.
+  A `VirtualMachine.Resume` is right for them: it takes one suspension off
+  every thread, the invoking one runs, the others keep the one of the stop.
+  (3) The thread's `frameID`s are dead afterwards (INVALID_FRAMEID, error 30):
+  a frame handle keeps its depth and is re-read (`freshFrame`). (4) The VM does
+  not type-check invocation arguments any more than `SetValues` values, and
+  an object only the debugger holds (a result, a `CreateString`) can be
+  collected by the next invocation: check argument types against the
+  parameter signatures, and `DisableCollection` such objects until the resume.
+- **A Java expression is parsed as a field initializer.** The parser has no
+  entry point for an expression, so the evaluator parses
+  `class C{Object v=<text>\n;}` with `compiler.ParseSourceFile` and takes the
+  one field's initializer; anything else in the tree (a second member from
+  `1; int x = 2`) or any parse diagnostic rejects the text. The newline keeps
+  a trailing `//` comment from eating the `;}`.
 - **JDWP "Listening" line is on stdout, not stderr.** `-agentlib:jdwp=...,server=y`
   prints `Listening for transport dt_socket at address: NNNNN` to **stdout**; both
   `launch.go`s parse it off stdout, then forward the rest of stdout as program

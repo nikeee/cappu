@@ -8,6 +8,7 @@ type Capabilities struct {
 	SupportsConfigurationDoneRequest bool `json:"supportsConfigurationDoneRequest,omitempty"`
 	SupportsTerminateRequest         bool `json:"supportsTerminateRequest,omitempty"`
 	SupportsSetVariable              bool `json:"supportsSetVariable,omitempty"`
+	SupportsEvaluateForHovers        bool `json:"supportsEvaluateForHovers,omitempty"`
 }
 
 // InitializeArguments is what the adapter reads of the client's capabilities.
@@ -115,6 +116,21 @@ type SetVariableArguments struct {
 	VariablesReference int    `json:"variablesReference"`
 	Name               string `json:"name"`
 	Value              string `json:"value"`
+}
+
+// EvaluateArguments is an expression to evaluate in a frame. Context says what
+// for: "watch", "repl", "hover" (which must have no side effects), ...
+type EvaluateArguments struct {
+	Expression string `json:"expression"`
+	FrameID    int    `json:"frameId,omitempty"`
+	Context    string `json:"context,omitempty"`
+}
+
+type EvaluateResponseBody struct {
+	Result             string `json:"result"`
+	Type               string `json:"type,omitempty"`
+	VariablesReference int    `json:"variablesReference"`
+	IndexedVariables   int    `json:"indexedVariables,omitempty"`
 }
 
 type ThreadArgument struct {

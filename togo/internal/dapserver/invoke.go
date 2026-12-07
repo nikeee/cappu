@@ -1,0 +1,203 @@
+package dapserver
+
+// Running a method of the debuggee for the debugger (JDWP InvokeMethod). The
+// thread it runs on leaves its suspension for that, with all that follows:
+//
+//   - Only a thread that an event suspended can do it (eventThreads).
+//   - The other threads stay suspended (INVOKE_SINGLE_THREADED), so the method
+//     may wait forever for a lock one of them holds. The wait is bounded; an
+//     invocation that is given up on cannot be cancelled and still returns
+//     some time, maybe after the client resumed the program (lateReturn).
+//   - Events the method causes arrive while the session's mutex is held for
+//     the wait, and it does not return before they are handled (a class it
+//     loads suspends the VM), so the wait handles them itself.
+//   - The thread's frame ids are dead afterwards (freshFrame).
+//   - An object that only the debugger knows (the method's result) can be
+//     collected by the next invocation, so it is pinned until the resume.
+//
+// All callers hold s.mu.
+
+import (
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/nikeee/cappu/internal/jdwp"
+)
+
+// invokeTimeout is how long an invoked method has to return.
+var invokeTimeout = 5 * time.Second
+
+// errStillRunning refuses to work with a thread that runs a method the
+// debugger gave up waiting for: it is not suspended.
+var errStillRunning = errors.New("an earlier call on this thread has not returned yet")
+
+// inInvocation reports whether the thread runs a method for the debugger.
+func (s *Session) inInvocation(thread uint64) bool {
+	return s.invoking[thread] > 0 || s.timedOut[thread]
+}
+
+// invoke waits for the invocation that start begins on the thread and returns
+// what the method returned. An exception it threw is the error.
+func (s *Session) invoke(thread uint64, start func() (<-chan jdwp.Reply, error)) (jdwp.Value, error) {
+	switch {
+	case s.timedOut[thread]:
+		return jdwp.Value{}, errStillRunning
+	case !s.eventThreads[thread]:
+		return jdwp.Value{}, errors.New("methods can only be called on a thread that stopped at a breakpoint, a step or an exception")
+	}
+	ch, err := start()
+	if err != nil {
+		return jdwp.Value{}, err
+	}
+	s.frameGen[thread]++
+	s.invoking[thread]++
+	defer func() { s.invoking[thread]-- }()
+	timer := time.NewTimer(invokeTimeout)
+	defer timer.Stop()
+	for {
+		select {
+		case reply := <-ch:
+			return s.invokeResult(reply)
+		case <-s.evNotify:
+			s.drainEvents()
+		case <-timer.C:
+			s.timedOut[thread] = true
+			go s.lateReturn(thread, ch, s.stops)
+			return jdwp.Value{}, fmt.Errorf("the call did not return within %s (it may wait for a lock that a suspended thread holds); the thread keeps running it", invokeTimeout)
+		}
+	}
+}
+
+// lateReturn waits for an invocation that was given up on. When it returns
+// the VM suspends the thread again, as it was; if the client has resumed the
+// program since (stops moved on), nobody would ever resume that thread.
+func (s *Session) lateReturn(thread uint64, ch <-chan jdwp.Reply, stops int) {
+	reply := <-ch
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.timedOut, thread)
+	if reply.Err == nil && s.stops != stops {
+		_ = jdwp.ThreadResume(s.client, thread)
+	}
+}
+
+func (s *Session) invokeResult(reply jdwp.Reply) (jdwp.Value, error) {
+	if reply.Err != nil {
+		return jdwp.Value{}, reply.Err
+	}
+	value, exception := jdwp.DecodeInvokeReply(reply.Data, s.client.IDSizes)
+	if exception != 0 {
+		return jdwp.Value{}, errors.New(s.throwableText(exception))
+	}
+	if value.Object && value.ObjectID != 0 {
+		s.pin(value.ObjectID)
+	}
+	return value, nil
+}
+
+// pin keeps an object alive until the program is resumed (clearStopState).
+func (s *Session) pin(objectID uint64) {
+	if jdwp.SetCollection(s.client, objectID, true) == nil {
+		s.pinned = append(s.pinned, objectID)
+	}
+}
+
+// throwableText shows a Throwable as its toString would, "type: message",
+// from its fields: no code runs for it.
+func (s *Session) throwableText(objectID uint64) string {
+	typeName, message := s.throwableParts(objectID)
+	if message == "" {
+		return typeName
+	}
+	return typeName + ": " + message
+}
+
+// throwableParts are the class name and the detail message of a Throwable.
+func (s *Session) throwableParts(objectID uint64) (typeName, message string) {
+	_, typeID, err := jdwp.ObjectReferenceType(s.client, objectID)
+	if err != nil {
+		return fmt.Sprintf("exception@%x", objectID), ""
+	}
+	typeName = SignatureToType(s.classSignature(typeID))
+	for id := typeID; id != 0; id = s.superclass(id) {
+		if s.classSignature(id) != "Ljava/lang/Throwable;" {
+			continue
+		}
+		if v, ok := s.declaredFieldValue(objectID, id, "detailMessage"); ok && v.Tag == jdwp.TagString && v.ObjectID != 0 {
+			message, _ = jdwp.StringValue(s.client, v.ObjectID)
+		}
+	}
+	return typeName, message
+}
+
+// freshFrame is the frame with a frameID that is valid now: the one it has is
+// dead when the thread ran a method since.
+func (s *Session) freshFrame(f frameHandle) frameHandle {
+	gen := s.frameGen[f.threadID]
+	if f.gen == gen {
+		return f
+	}
+	frames, err := jdwp.ThreadFrames(s.client, f.threadID, int32(f.depth), 1)
+	if err != nil || len(frames) != 1 {
+		return f // the thread runs (an invocation that timed out): reads fail
+	}
+	f.frameID, f.gen = frames[0].FrameID, gen
+	return f
+}
+
+// frame is the frame a client's frameId stands for, usable for JDWP calls.
+func (s *Session) frame(id int) (frameHandle, bool) {
+	f, ok := s.frames[id]
+	if !ok {
+		return f, false
+	}
+	f = s.freshFrame(f)
+	s.frames[id] = f
+	return f, true
+}
+
+// chainType is one of the types an object of a class is an instance of.
+type chainType struct {
+	typeID uint64
+	iface  bool
+}
+
+// typeChain are the types of a class: itself, its superclasses, then every
+// interface they implement. For an interface: itself and what it extends.
+func (s *Session) typeChain(classID uint64, iface bool) []chainType {
+	key := chainType{classID, iface}
+	if chain, ok := s.chains[key]; ok {
+		return chain
+	}
+	var chain []chainType
+	seen := map[uint64]bool{}
+	if iface {
+		chain, seen[classID] = append(chain, chainType{classID, true}), true
+	} else {
+		for id := classID; id != 0; id = s.superclass(id) {
+			chain, seen[id] = append(chain, chainType{id, false}), true
+		}
+	}
+	for i := 0; i < len(chain); i++ {
+		ifaces, _ := jdwp.ReferenceTypeInterfaces(s.client, chain[i].typeID)
+		for _, id := range ifaces {
+			if !seen[id] {
+				chain, seen[id] = append(chain, chainType{id, true}), true
+			}
+		}
+	}
+	s.chains[key] = chain
+	return chain
+}
+
+// instanceOf reports whether an object of the class can be stored in a
+// variable of the type with that signature.
+func (s *Session) instanceOf(classID uint64, signature string) bool {
+	for _, t := range s.typeChain(classID, false) {
+		if s.classSignature(t.typeID) == signature {
+			return true
+		}
+	}
+	return false
+}

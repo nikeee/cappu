@@ -32,10 +32,15 @@ import (
 	jtest "github.com/nikeee/cappu/internal/testing"
 )
 
+// frameHandle names a frame of a suspended thread. JDWP's frameID dies when
+// the thread runs, which it does for a method invocation: depth finds the
+// frame again and gen says which invocation the frameID is from (freshFrame).
 type frameHandle struct {
 	threadID uint64
 	frameID  uint64
 	location jdwp.Location
+	depth    int
+	gen      int
 }
 
 type requestedBp struct {
@@ -124,6 +129,21 @@ type Session struct {
 	entryRequestID int32
 	hasEntry       bool
 
+	// Method invocation (invoke.go). eventThreads are the threads an event
+	// suspended, the only ones a method can be invoked on. invoking are the
+	// threads running an invocation that is waited for, timedOut the ones
+	// whose invocation was given up on and has not returned yet. frameGen
+	// counts a thread's invocations (see frameHandle), stops the stops and
+	// resumes, so a late return can tell that the program went on. pinned are
+	// the objects kept from the collector until the next resume.
+	eventThreads map[uint64]bool
+	invoking     map[uint64]int
+	timedOut     map[uint64]bool
+	frameGen     map[uint64]int
+	stops        int
+	pinned       []uint64
+	chains       map[chainType][]chainType
+
 	sigCache     map[uint64]string
 	methodsCache map[uint64][]jdwp.MethodInfo
 	sourceFiles  map[uint64]string
@@ -136,10 +156,13 @@ type Session struct {
 	// and if it could block on a full channel while a request handler holds mu
 	// awaiting a JDWP reply, the reply (delivered by that same read goroutine)
 	// would never arrive - a deadlock. Enqueue never blocks.
+	// evNotify wakes a method invocation that waits under mu: the events its
+	// method causes (a class it loads) have to be handled for it to return.
 	evMu     sync.Mutex
 	evCond   *sync.Cond
 	evQueue  [][]byte
 	evClosed bool
+	evNotify chan struct{}
 }
 
 func NewSession(conn *dap.Conn, cfg *config.Config) *Session {
@@ -158,6 +181,12 @@ func NewSession(conn *dap.Conn, cfg *config.Config) *Session {
 		bpByRequest:   map[int32]int{},
 		nextBpID:      1,
 		firstColumn:   1,
+		eventThreads:  map[uint64]bool{},
+		invoking:      map[uint64]int{},
+		timedOut:      map[uint64]bool{},
+		frameGen:      map[uint64]int{},
+		chains:        map[chainType][]chainType{},
+		evNotify:      make(chan struct{}, 1),
 		sigCache:      map[uint64]string{},
 		methodsCache:  map[uint64][]jdwp.MethodInfo{},
 		sourceFiles:   map[uint64]string{},
@@ -175,6 +204,7 @@ func NewSession(conn *dap.Conn, cfg *config.Config) *Session {
 	conn.OnRequest("scopes", s.onScopes)
 	conn.OnRequest("variables", s.onVariables)
 	conn.OnRequest("setVariable", s.onSetVariable)
+	conn.OnRequest("evaluate", s.onEvaluate)
 	conn.OnRequest("continue", s.onContinue)
 	conn.OnRequest("next", func(r json.RawMessage) (any, error) { return s.onStep(r, jdwp.StepDepthOver) })
 	conn.OnRequest("stepIn", func(r json.RawMessage) (any, error) { return s.onStep(r, jdwp.StepDepthIn) })
@@ -197,7 +227,7 @@ func (s *Session) onInitialize(raw json.RawMessage) (any, error) {
 	// The initialized event must follow the initialize response: a client that
 	// sees it first configures the session before it knows the capabilities.
 	s.conn.AfterResponse(func() { s.conn.SendEvent("initialized", nil) })
-	return dap.Capabilities{SupportsConfigurationDoneRequest: true, SupportsTerminateRequest: true, SupportsSetVariable: true}, nil
+	return dap.Capabilities{SupportsConfigurationDoneRequest: true, SupportsTerminateRequest: true, SupportsSetVariable: true, SupportsEvaluateForHovers: true}, nil
 }
 
 // terminalKinds maps the launch request's console to the kind of terminal the
@@ -736,10 +766,10 @@ func (s *Session) onStackTrace(raw json.RawMessage) (any, error) {
 		}
 	}
 	out := make([]dap.StackFrame, 0, len(frames))
-	for _, f := range frames {
+	for i, f := range frames {
 		id := s.nextFrameID
 		s.nextFrameID++
-		s.frames[id] = frameHandle{threadID: jid, frameID: f.FrameID, location: f.Location}
+		s.frames[id] = frameHandle{threadID: jid, frameID: f.FrameID, location: f.Location, depth: int(start) + i, gen: s.frameGen[jid]}
 		fqcn := SignatureToType(s.classSignature(f.Location.ClassID))
 		methodName := s.methodName(f.Location.ClassID, f.Location.MethodID)
 		var src *dap.Source
@@ -790,7 +820,7 @@ func (s *Session) onVariables(raw json.RawMessage) (any, error) {
 	var err error
 	switch node.kind {
 	case varLocals, varStatics:
-		frame, ok := s.frames[node.frameID]
+		frame, ok := s.frame(node.frameID)
 		if !ok {
 			return dap.VariablesResponseBody{Variables: []dap.Variable{}}, nil
 		}
@@ -974,6 +1004,10 @@ func (s *Session) enqueueEvent(data []byte) {
 	s.evQueue = append(s.evQueue, data)
 	s.evMu.Unlock()
 	s.evCond.Signal()
+	select {
+	case s.evNotify <- struct{}{}:
+	default:
+	}
 }
 
 // stopEvents wakes processEvents so it can exit (called on disconnect).
@@ -994,11 +1028,28 @@ func (s *Session) processEvents() {
 			s.evMu.Unlock()
 			return
 		}
+		s.evMu.Unlock()
+
+		// The events are taken off the queue under mu: a method invocation that
+		// waits under it handles the ones its method causes itself.
+		s.mu.Lock()
+		s.drainEvents()
+		s.mu.Unlock()
+	}
+}
+
+// drainEvents handles the queued events. Caller holds s.mu.
+func (s *Session) drainEvents() {
+	for {
+		s.evMu.Lock()
+		if len(s.evQueue) == 0 {
+			s.evMu.Unlock()
+			return
+		}
 		data := s.evQueue[0]
 		s.evQueue = s.evQueue[1:]
 		s.evMu.Unlock()
 
-		s.mu.Lock()
 		// A malformed event must not panic this goroutine and kill event
 		// handling; the byte-reader codec panics on a truncated packet. Only
 		// the decode is guarded (like the TS build) so a real bug in the
@@ -1006,7 +1057,6 @@ func (s *Session) processEvents() {
 		if comp, ok := decodeEvent(data, s.client.IDSizes); ok {
 			s.handleJdwpEvent(comp)
 		}
-		s.mu.Unlock()
 	}
 }
 
@@ -1030,16 +1080,25 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 	// again (continueStep). It goes on unless a breakpoint of the same
 	// composite stops there.
 	stepsOn := false
+	// passed: an event that suspended the VM and stops nothing, like a
+	// breakpoint in a method the debugger itself invoked.
+	passed := false
 	defer func() {
 		if stepsOn && stopped {
 			_ = jdwp.EventRequestClear(s.client, jdwp.EKSingleStep, s.stepRequestID)
 			s.hasStep = false
 		}
-		if classPrepared || (stepsOn && !stopped) {
+		if classPrepared || ((stepsOn || passed) && !stopped) {
 			_ = jdwp.VMResumeCmd(s.client)
 		}
 	}()
 	for _, ev := range comp.Events {
+		if (ev.Kind == jdwp.EKBreakpoint || ev.Kind == jdwp.EKSingleStep) && s.inInvocation(ev.Thread) {
+			// The method runs for an evaluation: it returns to where the thread
+			// was stopped, and there is nothing to show before that.
+			passed = true
+			continue
+		}
 		switch ev.Kind {
 		case jdwp.EKBreakpoint:
 			entry := s.hasEntry && ev.RequestID == s.entryRequestID
@@ -1055,6 +1114,7 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 				reason = "entry"
 			}
 			s.clearStopState()
+			s.eventThreads[ev.Thread] = true
 			s.conn.SendEvent("stopped", dap.StoppedEventBody{Reason: reason, ThreadID: s.threadDapID(ev.Thread), AllThreadsStopped: true})
 		case jdwp.EKSingleStep:
 			if s.hasStep {
@@ -1070,6 +1130,7 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 			}
 			stopped = true
 			s.clearStopState()
+			s.eventThreads[ev.Thread] = true
 			s.conn.SendEvent("stopped", dap.StoppedEventBody{Reason: "step", ThreadID: s.threadDapID(ev.Thread), AllThreadsStopped: true})
 		case jdwp.EKClassPrepare:
 			s.onClassPrepare(ev)
@@ -1112,9 +1173,17 @@ func (s *Session) onClassPrepare(ev jdwp.Event) {
 	}
 }
 
+// clearStopState forgets what belongs to the stop that ends (a resume) or that
+// a new one replaces. Caller holds s.mu.
 func (s *Session) clearStopState() {
 	s.frames = map[int]frameHandle{}
 	s.varNodes = map[int]varNode{}
+	s.eventThreads = map[uint64]bool{}
+	s.stops++
+	for _, id := range s.pinned {
+		_ = jdwp.SetCollection(s.client, id, false)
+	}
+	s.pinned = nil
 }
 
 func (s *Session) threadDapID(jdwpID uint64) int {

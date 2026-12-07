@@ -71,6 +71,7 @@ const (
 	CSVirtualMachine  byte = 1
 	CSReferenceType   byte = 2
 	CSClassType       byte = 3
+	CSInterfaceType   byte = 5
 	CSMethod          byte = 6
 	CSObjectReference byte = 9
 	CSStringReference byte = 10
@@ -102,12 +103,19 @@ const (
 	RTMethods    byte = 5
 	RTGetValues  byte = 6
 	RTSourceFile byte = 7
+	RTInterfaces byte = 10
 )
 
 // ClassType commands.
 const (
-	CTSuperclass byte = 1
-	CTSetValues  byte = 2
+	CTSuperclass   byte = 1
+	CTSetValues    byte = 2
+	CTInvokeMethod byte = 3
+)
+
+// InterfaceType commands.
+const (
+	ITInvokeMethod byte = 1
 )
 
 // Method commands.
@@ -118,10 +126,19 @@ const (
 
 // ObjectReference commands.
 const (
-	ORReferenceType byte = 1
-	ORGetValues     byte = 2
-	ORSetValues     byte = 3
-	ORInvokeMethod  byte = 6
+	ORReferenceType     byte = 1
+	ORGetValues         byte = 2
+	ORSetValues         byte = 3
+	ORInvokeMethod      byte = 6
+	ORDisableCollection byte = 7
+	OREnableCollection  byte = 8
+)
+
+// Method invocation options.
+const (
+	// InvokeSingleThreaded runs the method with every other thread still
+	// suspended.
+	InvokeSingleThreaded int32 = 1
 )
 
 // StringReference commands.
@@ -174,6 +191,7 @@ const (
 const (
 	EKSingleStep   byte = 1
 	EKBreakpoint   byte = 2
+	EKException    byte = 4
 	EKThreadStart  byte = 6
 	EKThreadDeath  byte = 7
 	EKClassPrepare byte = 8
@@ -202,11 +220,12 @@ const (
 
 // EventRequest modifier kinds.
 const (
-	ModCount        byte = 1
-	ModClassMatch   byte = 5
-	ModClassExclude byte = 6
-	ModLocationOnly byte = 7
-	ModStep         byte = 10
+	ModCount         byte = 1
+	ModClassMatch    byte = 5
+	ModClassExclude  byte = 6
+	ModLocationOnly  byte = 7
+	ModExceptionOnly byte = 8
+	ModStep          byte = 10
 	// ModSourceNameMatch needs the VM's canUseSourceNameFilters capability.
 	ModSourceNameMatch byte = 12
 )

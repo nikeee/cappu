@@ -161,6 +161,8 @@ In VS Code, the development extension in `vscode-extension/` (open that folder i
 ```
 A launch builds the program like `cappu compile` does (annotation processors included) and starts it like `cappu run`. "Run Without Debugging" (`noDebug`) starts a plain `java` without the debugger. In a terminal the program's exit code is not reported.
 
+Watch expressions, hovers and the debug console evaluate Java expressions in the selected stack frame: names and field paths (`order.customer.name`, `arr[3]`, `arr.length`, `Config.DEFAULT`), operators, and method calls (`list.size()`, `order.total()`), which run in the program with the other threads suspended and are given up on after 5 seconds. A hover never calls a method. Assignments, `new` and lambdas are not evaluated.
+
 Steps do not stop in the JDK's classes. `dapOptions.stepFilters` in `cappu.json` replaces that list (default `["java.*", "javax.*", "jdk.*", "sun.*"]`, `[]` to step into everything).
 
 ### BSP Server

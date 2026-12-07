@@ -1,6 +1,6 @@
 ---
 name: debug
-description: "Use when you need to debug a running Java program in a cappu project with breakpoints, stepping and local variable inspection by driving cappu dap over the Debug Adapter Protocol, or when configuring debug launches (mainClass, args, vmArgs, env, cwd, stopOnEntry, noDebug, console, assertions, step filters). Not for compile errors or failing tests without a debugger - see build-test."
+description: "Use when you need to debug a running Java program in a cappu project with breakpoints, stepping, variable inspection and expression evaluation by driving cappu dap over the Debug Adapter Protocol, or when configuring debug launches (mainClass, args, vmArgs, env, cwd, stopOnEntry, noDebug, console, assertions, step filters). Not for compile errors or failing tests without a debugger - see build-test."
 ---
 
 # Debug a cappu project over DAP
@@ -9,9 +9,10 @@ description: "Use when you need to debug a running Java program in a cappu proje
 debug info (the same javac run as `cappu compile`, annotation processors
 included; a `-g:none` in `javacOptions` does not apply to it), launches the main class under JDWP itself, and bridges breakpoints,
 stepping, stack frames and variables. Launch only, no attach. Advertised
-capabilities are `configurationDone`, `terminate` and `setVariable`: no
-conditional breakpoints, no `evaluate` or watch expressions, no hit counts.
-You read state through `variables` and change it with `setVariable`. VS Code
+capabilities are `configurationDone`, `terminate`, `setVariable` and
+`evaluateForHovers`: no conditional breakpoints, no hit counts.
+You read state through `variables` and `evaluate` and change it with
+`setVariable`. VS Code
 gets a `cappu` debugger type from cappu's `vscode-extension/`; from an agent
 you drive the protocol yourself, and a runnable Node client is in
 `references/dap-client.md`.
@@ -74,6 +75,40 @@ the trace are usually enough.
   `String`, `Object`, `CharSequence`, `Comparable` or `Serializable`. `this`,
   `final` fields and array elements cannot be set, and nothing is evaluated: no
   `new`, no calls, no other variable's name.
+
+## Evaluating expressions
+
+`evaluate { expression, frameId, context }` evaluates a Java expression in a
+stack frame of a stopped thread (`frameId` from `stackTrace`; without one the
+request fails). The answer is `result`, `type` and, for an object or array, a
+`variablesReference` (and `indexedVariables`) to expand like a variable.
+
+- **Names**: the frame's locals, `this`, fields of `this` and of enclosing
+  instances, locals captured by a lambda or an anonymous class, static fields,
+  and classes by simple name (nested, same package, imported by the frame's
+  source file, `java.lang`) or qualified name: `x`, `this.items`,
+  `order.customer.name`, `arr[3]`, `arr.length`, `Config.DEFAULT`,
+  `java.lang.Integer.MAX_VALUE`. Private fields are readable. A class the
+  program has not loaded yet cannot be named.
+- **Operators**: arithmetic, shifts, bitwise, comparisons, `==`/`!=`, `&&`,
+  `||`, `!`, `?:`, string `+`, `instanceof`, casts, with Java's promotion,
+  wrapping and unboxing.
+- **Method calls** run in the program, on the frame's thread, with every other
+  thread suspended: `list.size()`, `order.total()`, `name.equals("x")`,
+  `Math.max(a, b)`, `helper(x)`. Their side effects are real. An overload is
+  picked by the runtime types of the arguments; primitives are boxed and
+  unboxed. A thrown exception is the request's error (`java.lang.IllegalStateException: boom`).
+  A call that does not return within 5 seconds fails (it may need a lock a
+  suspended thread holds); the thread keeps running it, so until the next
+  `continue` its frames cannot be read and further calls on it are refused.
+  Calls need a thread that stopped at a breakpoint, step or exception, not one
+  stopped by `pause`. A breakpoint inside a called method does not stop.
+- **`context: "hover"`** never calls a method (no side effects): a call, and a
+  string `+` that would need `toString()`, fail. Every other context (`watch`,
+  `repl`, ...) evaluates fully.
+- **Not evaluated**: assignments, `++`/`--`, `new`, lambdas, method references,
+  switch expressions, class literals, text blocks, varargs calls, array types
+  in casts and `instanceof`, `Outer.this`.
 
 ## Stepping
 
@@ -159,6 +194,6 @@ Project-wide assertions: `{ "dapOptions": { "enableAssertions": true } }` in
 
 - [ ] Breakpoints after `launch`, before `configurationDone`.
 - [ ] Absolute `source.path`, executable line.
-- [ ] No `evaluate`; inspect via `scopes` and `variables`, change via `setVariable`.
+- [ ] `evaluate` needs a `frameId`; it reads and calls, it does not assign: change state via `setVariable`.
 - [ ] Launch only; attaching to a running JVM is not possible.
 - [ ] `disconnect`, then close stdin, so the adapter process exits.
