@@ -4350,7 +4350,7 @@ func (d *bodyDecompiler) inlineLambda(body Member, captures, passed []string, yi
 		return "", bail("a lambda without a body")
 	}
 	localTable := readLocalVariables(code, d.classFile.Pool)
-	locals := buildLocals(body, localTable, isStatic, d.self())
+	locals := buildLocals(body, d.classFile, localTable, isStatic, d.self())
 	slots := parameterSlots(body.Descriptor, isStatic)
 	if len(slots) != len(bound) {
 		return "", bail("a lambda that binds differently")
@@ -10470,15 +10470,86 @@ func methodModifiers(method Member, classFile *ClassFile) []string {
 	return modifiers
 }
 
+// parameterNames are the names source gave the parameters of a method, as
+// `javac -parameters` records them (the MethodParameters attribute, JVMS
+// 4.7.24): one per parameter of the descriptor, or nil. A class file holds any
+// string for a name, so a method is only believed when every name is one
+// source can write and no two are the same. One that is the first word a
+// class is written by is not taken, and that parameter keeps the name it had:
+// `org.acme.Util.of()` is a call on the parameter in a method that has one
+// called `org`.
+func parameterNames(method Member, classFile *ClassFile) []string {
+	pool := classFile.Pool
+	attribute, ok := FindAttribute(method.Attributes, "MethodParameters")
+	count := len(descriptorParameters(method.Descriptor))
+	if !ok || count == 0 || len(attribute.Bytes) != 1+4*count || int(attribute.Bytes[0]) != count {
+		return nil
+	}
+	names, seen := make([]string, count), map[string]bool{}
+	for i := range names {
+		name := PoolUtf8(pool, uint16(attribute.Bytes[1+4*i])<<8|uint16(attribute.Bytes[2+4*i]))
+		if !sourceName(name) || seen[name] {
+			return nil
+		}
+		names[i], seen[name] = name, true
+	}
+	for i, name := range names {
+		if !classFile.qualifiers()[name] {
+			continue
+		}
+		names[i] = "arg" + strconv.Itoa(i)
+		if seen[names[i]] {
+			return nil
+		}
+	}
+	return names
+}
+
+// qualifiers are the first words of the names the text of a class may write
+// a class by: the first package of each class it names, the simple name of
+// one without a package, and `java`, which any text may name a class by. The
+// classes written inside its methods - the anonymous ones, and theirs - are
+// part of that text.
+func (classFile *ClassFile) qualifiers() map[string]bool {
+	if classFile.roots != nil {
+		return classFile.roots
+	}
+	classes := map[string]bool{}
+	namedClasses(classFile, classes)
+	classFile.roots = map[string]bool{"java": true}
+	for class := range classes {
+		first, _, _ := strings.Cut(class, ".")
+		classFile.roots[first] = true
+	}
+	for name := range InnerClassFlags(classFile) {
+		if !strings.HasPrefix(name, classFile.ThisClass+"$") {
+			continue
+		}
+		if inner, ok := SiblingClass(classFile.Siblings, name); ok {
+			maps.Copy(classFile.roots, inner.qualifiers())
+		}
+	}
+	return classFile.roots
+}
+
 // buildLocals seeds the parameter (and `this`) slots, named from the debug table
-// when there is one.
-func buildLocals(method Member, localTable []localEntry, isStatic bool, self string) map[int]*local {
+// when there is one, and from what `-parameters` recorded when there is not.
+func buildLocals(method Member, classFile *ClassFile, localTable []localEntry, isStatic bool, self string) map[int]*local {
 	locals := map[int]*local{}
+	recorded := parameterNames(method, classFile)
+	// The constructor of an anonymous class is javac's, and what is read back
+	// of it is told apart by the names its parameters have here.
+	if method.Name == "<init>" && !writableTypeName(classFile.ThisClass) {
+		recorded = nil
+	}
 	for index, parameter := range parameterSlots(method.Descriptor, isStatic) {
 		// The descriptor says what a parameter's type is.
 		entry := &local{
 			Name: "arg" + strconv.Itoa(index), Type: parameter.Type,
 			Declared: true, Authoritative: true, StoreBlocks: map[int]bool{},
+		}
+		if recorded != nil {
+			entry.Name = recorded[index]
 		}
 		for i := range localTable {
 			if scoped := &localTable[i]; scoped.Slot == parameter.Slot && scoped.StartPc == 0 {
@@ -10770,7 +10841,7 @@ func methodParts(method Member, classFile *ClassFile, reserved map[string]bool) 
 	if code != nil {
 		localTable = readLocalVariables(code, classFile.Pool)
 	}
-	locals := buildLocals(method, localTable, isStatic, self)
+	locals := buildLocals(method, classFile, localTable, isStatic, self)
 	renameReserved(locals, reserved)
 	// A record's canonical constructor has to name its parameters after the
 	// components - Java checks that, and a class file without a debug table does

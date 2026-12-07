@@ -108,19 +108,16 @@ func inherited(classFile *ClassFile, major uint16, siblings Siblings, names, see
 
 // namedClasses are the classes a class file names, each as the text writes
 // the top-level class it belongs to: `java.util.Map` for `java/util/Map$Entry`.
-// A class without a package is written by its simple name already.
+// A class without a package is written by its simple name, and listed as that.
 func namedClasses(classFile *ClassFile, into map[string]bool) {
 	add := func(internal string) {
 		slash := strings.LastIndexByte(internal, '/')
-		if slash < 0 {
-			return
-		}
 		simple := internal[slash+1:]
 		if cut := strings.IndexByte(simple, '$'); cut >= 0 {
 			simple = simple[:cut]
 		}
 		if simple != "" {
-			into[strings.ReplaceAll(internal[:slash], "/", ".")+"."+simple] = true
+			into[strings.ReplaceAll(internal[:slash+1], "/", ".")+simple] = true
 		}
 	}
 	// Every `Lname;` of a descriptor or a signature: in a member's, a call's,

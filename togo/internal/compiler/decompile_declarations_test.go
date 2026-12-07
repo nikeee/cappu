@@ -17,12 +17,12 @@ func roundTrip(t *testing.T, name, source string) string {
 // roundTripAll is roundTrip for several source files, which may declare
 // packages: main is the class to run by its qualified name, and the text of
 // every top-level class comes back by its simple one.
-func roundTripAll(t *testing.T, main string, sources map[string]string) map[string]string {
+func roundTripAll(t *testing.T, main string, sources map[string]string, flags ...string) map[string]string {
 	t.Helper()
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
 	}
-	classes, decompiled := decompileProgram(t, sources)
+	classes, decompiled := decompileProgram(t, sources, flags...)
 	again := recompile(t, decompiled)
 	if actual, expected := runJava(t, again, main), runJava(t, classes, main); actual != expected {
 		simple := main[strings.LastIndex(main, ".")+1:]

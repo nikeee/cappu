@@ -72,7 +72,7 @@ func annotationAttributes(t *testing.T, classFile string) []string {
 // top-level class of the result, the way the CLI reads a directory: a nested
 // class is written inside the one that declares it. It reports where the
 // classes are and the text of each decompiled file.
-func decompileProgram(t *testing.T, sources map[string]string) (classes string, decompiled map[string]string) {
+func decompileProgram(t *testing.T, sources map[string]string, flags ...string) (classes string, decompiled map[string]string) {
 	t.Helper()
 	dir := t.TempDir()
 	src := filepath.Join(dir, "src")
@@ -82,7 +82,7 @@ func decompileProgram(t *testing.T, sources map[string]string) (classes string, 
 			t.Fatal(err)
 		}
 	}
-	args := []string{"--release", "21", "-d", classes}
+	args := append([]string{"--release", "21", "-d", classes}, flags...)
 	for name, source := range sources {
 		at := filepath.Join(src, name)
 		if err := os.WriteFile(at, []byte(source), 0o644); err != nil {

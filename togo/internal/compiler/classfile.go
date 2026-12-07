@@ -125,6 +125,8 @@ type ClassFile struct {
 	// class at its top, the ones it declares and the anonymous ones read back
 	// where they were created. All of them share the list.
 	written *[]*ClassFile
+	// roots is what qualifiers read, kept.
+	roots map[string]bool
 	// widened are the private classes of the file being written that are
 	// declared with package access instead, because the `permits` clause of
 	// the class at its top has to name them.
