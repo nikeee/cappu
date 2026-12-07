@@ -100,7 +100,14 @@ const (
 	RTSignature  byte = 1
 	RTFields     byte = 4
 	RTMethods    byte = 5
+	RTGetValues  byte = 6
 	RTSourceFile byte = 7
+)
+
+// ClassType commands.
+const (
+	CTSuperclass byte = 1
+	CTSetValues  byte = 2
 )
 
 // Method commands.
@@ -113,6 +120,7 @@ const (
 const (
 	ORReferenceType byte = 1
 	ORGetValues     byte = 2
+	ORSetValues     byte = 3
 	ORInvokeMethod  byte = 6
 )
 
@@ -145,7 +153,15 @@ const (
 
 // StackFrame commands.
 const (
-	SFGetValues byte = 1
+	SFGetValues  byte = 1
+	SFSetValues  byte = 2
+	SFThisObject byte = 3
+)
+
+// Field and method modifier bits (the class file access flags).
+const (
+	ModBitStatic int32 = 0x0008
+	ModBitFinal  int32 = 0x0010
 )
 
 // Event commands.
@@ -178,12 +194,19 @@ const (
 	TypeTagArray     byte = 3
 )
 
+// ClassStatus bits (VirtualMachine.AllClasses, ClassPrepare).
+const (
+	ClassStatusPrepared int32 = 2
+)
+
 // EventRequest modifier kinds.
 const (
 	ModCount        byte = 1
 	ModClassMatch   byte = 5
 	ModLocationOnly byte = 7
 	ModStep         byte = 10
+	// ModSourceNameMatch needs the VM's canUseSourceNameFilters capability.
+	ModSourceNameMatch byte = 12
 )
 
 // Step sizes and depths.

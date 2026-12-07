@@ -172,8 +172,12 @@ func TestDebugAppLive(t *testing.T) {
 	defer func() { _ = inW.Close() }()
 	d := newDriver(inW, outR)
 
-	if d.request(t, "initialize", map[string]any{"adapterID": "cappu"})["success"] != true {
+	initialize := d.request(t, "initialize", map[string]any{"adapterID": "cappu"})
+	if initialize["success"] != true {
 		t.Fatal("initialize failed")
+	}
+	if initialize["body"].(map[string]any)["supportsSetVariable"] != true {
+		t.Fatalf("capabilities %v", initialize["body"])
 	}
 	d.event(t, "initialized")
 	if d.request(t, "launch", map[string]any{})["success"] != true {
@@ -220,9 +224,9 @@ func TestDebugAppLive(t *testing.T) {
 				t.Fatalf("hit %d local %s = %q, want %q", hit, k, byName[k], v)
 			}
 		}
-		// The main(String[] args) parameter is an object local; it renders as its
-		// type (the trailing @<id> is not stable, so only check the prefix).
-		if hit == 0 && !strings.HasPrefix(byName["args"], "java.lang.String[]@") {
+		// The main(String[] args) parameter is an array local; it renders as its
+		// type with the length in it.
+		if hit == 0 && byName["args"] != "java.lang.String[0]" {
 			t.Fatalf("args local = %q", byName["args"])
 		}
 
@@ -298,6 +302,26 @@ func TestDebugAppStopOnEntry(t *testing.T) {
 	}
 
 	d.request(t, "continue", map[string]any{"threadId": threadID})
+	d.event(t, "terminated")
+	if !strings.Contains(d.output(), "sum=14") {
+		t.Fatalf("program output = %q", d.output())
+	}
+	d.request(t, "disconnect", nil)
+}
+
+// A client that has nothing to configure may send configurationDone before
+// launch. The debuggee starts suspended, so the launch has to resume it, or
+// the program never runs.
+func TestDebugAppConfigurationDoneBeforeLaunch(t *testing.T) {
+	d := startDebugApp(t)
+	if d.request(t, "initialize", map[string]any{"adapterID": "cappu"})["success"] != true {
+		t.Fatal("initialize failed")
+	}
+	d.event(t, "initialized")
+	d.request(t, "configurationDone", nil)
+	if d.request(t, "launch", map[string]any{})["success"] != true {
+		t.Fatal("launch failed")
+	}
 	d.event(t, "terminated")
 	if !strings.Contains(d.output(), "sum=14") {
 		t.Fatalf("program output = %q", d.output())

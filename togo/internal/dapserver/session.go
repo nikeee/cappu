@@ -3,8 +3,9 @@ package dapserver
 // The DAP<->JDWP bridge: one debug session per `cappu dap` connection. It
 // answers DAP requests by driving a jdwp.Client and turns JDWP events into DAP
 // events. v1 scope: launch, breakpoints (with line->codeIndex mapping and
-// ClassPrepare deferral), continue, stepping, and read-only locals (primitives
-// + strings). The VM is driven all-threads-at-once (breakpoints suspend all).
+// ClassPrepare deferral), continue, stepping, and the variables view
+// (variables.go). The VM is driven all-threads-at-once (breakpoints suspend
+// all).
 //
 // DAP requests run on the connection's read goroutine; JDWP events run on a
 // dedicated goroutine fed by a buffered channel. A single mutex serializes both
@@ -20,7 +21,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -37,16 +37,34 @@ type frameHandle struct {
 }
 
 type requestedBp struct {
-	line  int32
-	id    int
-	bound bool
+	line   int32 // as requested by the client
+	actual int32 // the line it bound to: line, or a later one of the same method
+	id     int
+	bound  bool
 }
 
+// sourceBreakpoints are the breakpoints of one source file. A file compiles to
+// several classes (nested, anonymous and local ones, secondary top-level
+// types); each is bound when it is loaded.
 type sourceBreakpoints struct {
-	fqcn       string
-	signature  string
+	path       string
+	pkg        string // package of the file, "" for the default package
 	requested  []*requestedBp
 	requestIDs []int32
+	boundTo    map[uint64]bool // classes the breakpoints were already bound in
+	scopes     *sourceScopes   // parsed on first use, see sourceScopes
+}
+
+// sourceScopes parses the file on first use; nil when it cannot be read.
+func (e *sourceBreakpoints) sourceScopes() *sourceScopes {
+	if e.scopes == nil {
+		data, err := os.ReadFile(e.path)
+		if err != nil {
+			return nil
+		}
+		e.scopes = parseSourceScopes(string(data))
+	}
+	return e.scopes
 }
 
 // Session is a single DAP debug session.
@@ -64,7 +82,7 @@ type Session struct {
 
 	frames      map[int]frameHandle
 	nextFrameID int
-	varNodes    map[int]int
+	varNodes    map[int]varNode
 	nextVarRef  int
 
 	breakpoints   map[string]*sourceBreakpoints
@@ -76,13 +94,23 @@ type Session struct {
 
 	// stopOnEntry: a one-shot breakpoint on main()'s first line; its requestID
 	// is matched in the breakpoint event to report reason "entry".
-	stopOnEntry    bool
+	stopOnEntry bool
+	// configurationDone is set when the client finished configuring before
+	// the launch.
+	configurationDone bool
+	// vmStarted is set by the VM's start event, which suspends it; resumeAtStart
+	// asks for the resume that could not be sent before that.
+	vmStarted      bool
+	resumeAtStart  bool
 	mainSignature  string
 	entryRequestID int32
 	hasEntry       bool
 
 	sigCache     map[uint64]string
 	methodsCache map[uint64][]jdwp.MethodInfo
+	sourceFiles  map[uint64]string
+	fieldsCache  map[uint64][]jdwp.FieldInfo
+	superCache   map[uint64]uint64
 
 	// JDWP events are queued (unbounded) and drained by processEvents under mu.
 	// An unbounded queue is required: the JDWP read goroutine delivers events,
@@ -104,7 +132,7 @@ func NewSession(conn *dap.Conn, cfg *config.Config) *Session {
 		nextThread:    1,
 		frames:        map[int]frameHandle{},
 		nextFrameID:   1,
-		varNodes:      map[int]int{},
+		varNodes:      map[int]varNode{},
 		nextVarRef:    1,
 		breakpoints:   map[string]*sourceBreakpoints{},
 		classPrepared: map[string]bool{},
@@ -112,6 +140,9 @@ func NewSession(conn *dap.Conn, cfg *config.Config) *Session {
 		nextBpID:      1,
 		sigCache:      map[uint64]string{},
 		methodsCache:  map[uint64][]jdwp.MethodInfo{},
+		sourceFiles:   map[uint64]string{},
+		fieldsCache:   map[uint64][]jdwp.FieldInfo{},
+		superCache:    map[uint64]uint64{},
 	}
 	s.evCond = sync.NewCond(&s.evMu)
 	conn.OnRequest("initialize", s.onInitialize)
@@ -122,6 +153,7 @@ func NewSession(conn *dap.Conn, cfg *config.Config) *Session {
 	conn.OnRequest("stackTrace", s.onStackTrace)
 	conn.OnRequest("scopes", s.onScopes)
 	conn.OnRequest("variables", s.onVariables)
+	conn.OnRequest("setVariable", s.onSetVariable)
 	conn.OnRequest("continue", s.onContinue)
 	conn.OnRequest("next", func(r json.RawMessage) (any, error) { return s.onStep(r, jdwp.StepDepthOver) })
 	conn.OnRequest("stepIn", func(r json.RawMessage) (any, error) { return s.onStep(r, jdwp.StepDepthIn) })
@@ -133,10 +165,10 @@ func NewSession(conn *dap.Conn, cfg *config.Config) *Session {
 }
 
 func (s *Session) onInitialize(json.RawMessage) (any, error) {
-	// The initialized event must follow the initialize response; emit it from a
-	// goroutine so the synchronous response write goes first.
-	go s.conn.SendEvent("initialized", nil)
-	return dap.Capabilities{SupportsConfigurationDoneRequest: true, SupportsTerminateRequest: true}, nil
+	// The initialized event must follow the initialize response: a client that
+	// sees it first configures the session before it knows the capabilities.
+	s.conn.AfterResponse(func() { s.conn.SendEvent("initialized", nil) })
+	return dap.Capabilities{SupportsConfigurationDoneRequest: true, SupportsTerminateRequest: true, SupportsSetVariable: true}, nil
 }
 
 func (s *Session) onLaunch(raw json.RawMessage) (any, error) {
@@ -159,7 +191,7 @@ func (s *Session) onLaunch(raw json.RawMessage) (any, error) {
 	launched, err := LaunchUnderJdwp(java, classPath, mainClass, LaunchOptions{
 		VMArgs:      DebuggeeVMArgs(s.cfg, args),
 		ProgramArgs: args.Args,
-		Env:         args.Env,
+		Env:         DebuggeeEnv(s.cfg, args),
 		Cwd:         args.Cwd,
 	})
 	if err != nil {
@@ -202,17 +234,35 @@ func (s *Session) onLaunch(raw json.RawMessage) (any, error) {
 		if classes, _ := jdwp.ClassesBySignature(client, s.mainSignature); len(classes) > 0 {
 			s.setEntryBreakpoint(s.mainSignature)
 		} else {
-			s.ensureClassPrepare(mainClass)
+			s.ensureClassPrepare(jdwp.ModClassMatch, mainClass)
 		}
 	}
+	if s.configurationDone {
+		s.resumeConfigured()
+	}
 	return struct{}{}, nil
+}
+
+// resumeConfigured lets the debuggee run once the client is done configuring.
+// The VM suspends itself with its start event, some time after the handshake:
+// a resume sent before that is lost, and the program would never run. Caller
+// holds s.mu.
+func (s *Session) resumeConfigured() {
+	if !s.vmStarted {
+		s.resumeAtStart = true
+		return
+	}
+	_ = jdwp.VMResumeCmd(s.client)
 }
 
 func (s *Session) onConfigurationDone(json.RawMessage) (any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.client != nil {
-		_ = jdwp.VMResumeCmd(s.client)
+		s.resumeConfigured()
+	} else {
+		// Sent before launch: the launch resumes the VM it starts suspended.
+		s.configurationDone = true
 	}
 	return struct{}{}, nil
 }
@@ -243,10 +293,13 @@ func (s *Session) onSetBreakpoints(raw json.RawMessage) (any, error) {
 		}
 	}
 
-	fqcn, signature := classSignatureForSource(args.Source.Path)
-	entry := &sourceBreakpoints{fqcn: fqcn, signature: signature}
+	entry := &sourceBreakpoints{
+		path:    args.Source.Path,
+		pkg:     packageOfSource(args.Source.Path),
+		boundTo: map[uint64]bool{},
+	}
 	for _, line := range lines {
-		entry.requested = append(entry.requested, &requestedBp{line: line, id: s.nextBpID})
+		entry.requested = append(entry.requested, &requestedBp{line: line, actual: line, id: s.nextBpID})
 		s.nextBpID++
 	}
 	s.breakpoints[args.Source.Path] = entry
@@ -256,63 +309,192 @@ func (s *Session) onSetBreakpoints(raw json.RawMessage) (any, error) {
 	}
 	out := make([]dap.Breakpoint, len(entry.requested))
 	for i, r := range entry.requested {
-		out[i] = dap.Breakpoint{ID: r.id, Verified: r.bound, Line: int(r.line)}
+		out[i] = dap.Breakpoint{ID: r.id, Verified: r.bound, Line: int(r.actual)}
 	}
 	return dap.SetBreakpointsResponseBody{Breakpoints: out}, nil
 }
 
-// ensureClassPrepare registers a ClassPrepare request for a fully-qualified
-// class name once, so we get notified (and can bind/arm) when it loads.
-func (s *Session) ensureClassPrepare(fqcn string) {
-	if s.classPrepared[fqcn] {
-		return
+// ensureClassPrepare registers a ClassPrepare request once, so we get notified
+// (and can bind/arm) when a matching class loads. kind is ModClassMatch with a
+// class name pattern (a fully-qualified name, or one with a leading or trailing
+// "*") or ModSourceNameMatch with a source file name. It reports whether the VM
+// took the request.
+func (s *Session) ensureClassPrepare(kind byte, pattern string) bool {
+	key := pattern
+	if kind == jdwp.ModSourceNameMatch {
+		key = "source:" + pattern
 	}
-	s.classPrepared[fqcn] = true
-	_, _ = jdwp.EventRequestSet(s.client, jdwp.EKClassPrepare, jdwp.SuspendAll,
-		[]jdwp.Modifier{{Kind: jdwp.ModClassMatch, Pattern: fqcn}})
+	if ok, done := s.classPrepared[key]; done {
+		return ok
+	}
+	_, err := jdwp.EventRequestSet(s.client, jdwp.EKClassPrepare, jdwp.SuspendAll,
+		[]jdwp.Modifier{{Kind: kind, Pattern: pattern}})
+	s.classPrepared[key] = err == nil
+	return err == nil
 }
 
-// bindSource resolves each requested line to a JDWP breakpoint, registering a
-// ClassPrepare request when the class is not loaded yet. Caller holds s.mu.
+// classRef names a loaded class.
+type classRef struct {
+	refTypeTag byte
+	typeID     uint64
+}
+
+// bindSource binds the file's breakpoints in every loaded class compiled from
+// it, and asks for a ClassPrepare for the ones that load later. Caller holds
+// s.mu.
 func (s *Session) bindSource(entry *sourceBreakpoints) {
-	classes, err := jdwp.ClassesBySignature(s.client, entry.signature)
+	if len(entry.requested) == 0 {
+		return
+	}
+	// The request comes first: a class that loads after AllClasses answered is
+	// then still reported (boundTo keeps one seen by both from binding twice).
+	// The source name covers every class of the file, a secondary top-level
+	// class included, whose name is unrelated to the file's.
+	name := filepath.Base(entry.path)
+	if !s.ensureClassPrepare(jdwp.ModSourceNameMatch, name) {
+		// A VM without source name filters (canUseSourceNameFilters): watch the
+		// file's own type and the classes nested in it by name.
+		fqcn := strings.TrimSuffix(name, ".java")
+		if entry.pkg != "" {
+			fqcn = entry.pkg + "." + fqcn
+		}
+		s.ensureClassPrepare(jdwp.ModClassMatch, fqcn)
+		s.ensureClassPrepare(jdwp.ModClassMatch, fqcn+"$*")
+	}
+	loaded, err := jdwp.AllClasses(s.client)
 	if err != nil {
 		return
 	}
-	if len(classes) == 0 {
-		s.ensureClassPrepare(entry.fqcn)
-		return
+	var classes []classRef
+	for _, c := range loaded {
+		// An unprepared class has no methods yet; its ClassPrepare follows.
+		if c.Status&jdwp.ClassStatusPrepared != 0 && s.compiledFrom(entry, c.TypeID, c.Signature) {
+			classes = append(classes, classRef{refTypeTag: c.RefTypeTag, typeID: c.TypeID})
+		}
 	}
-	classID := classes[0].TypeID
-	methods := s.classMethods(classID)
-	var methodLines []MethodLines
-	for _, m := range methods {
-		lt, err := jdwp.MethodLineTableCmd(s.client, classID, m.MethodID)
-		if err != nil {
+	s.bindClasses(entry, classes)
+}
+
+// compiledFrom reports whether a loaded class was compiled from the entry's
+// source file: it is in the file's package and names the file in its SourceFile
+// attribute.
+func (s *Session) compiledFrom(entry *sourceBreakpoints, classID uint64, signature string) bool {
+	if !strings.HasPrefix(signature, "L") {
+		return false // an array type
+	}
+	pkg := ""
+	if i := strings.LastIndex(signature, "/"); i >= 0 {
+		pkg = strings.ReplaceAll(signature[1:i], "/", ".")
+	}
+	return pkg == entry.pkg && s.sourceFile(classID) == filepath.Base(entry.path)
+}
+
+// classLines are the line tables of a class's methods.
+type classLines struct {
+	classRef
+	methods []MethodLines
+}
+
+// target is a code location to put a breakpoint on.
+type target struct {
+	classRef
+	loc ResolvedLocation
+}
+
+// movedTarget finds where a breakpoint on a line without code goes: the next
+// line with code of the method the line is written in, in that method. Several
+// methods can pass for it by line and name (a lambda in a lambda, a
+// constructor and the one of an anonymous class created in it); the enclosing
+// one is the one whose code spans the most lines.
+func (s *Session) movedTarget(entry *sourceBreakpoints, line int32, classes []classLines) (best target, ok bool) {
+	scopes := entry.sourceScopes()
+	if scopes == nil {
+		return target{}, false
+	}
+	var next int32
+	owned := make([][]MethodLines, len(classes))
+	for i, c := range classes {
+		for _, m := range c.methods {
+			if scopes.compilesTo(line, m.Name) {
+				owned[i] = append(owned[i], m)
+			}
+		}
+		n, found := NextLine(owned[i], line, func(l int32) bool { return scopes.sameMethod(line, l) })
+		if found && (!ok || n < next) {
+			next, ok = n, true
+		}
+	}
+	if !ok {
+		return target{}, false
+	}
+	bestSpan := int32(-1)
+	for i, c := range classes {
+		for _, m := range owned[i] {
+			locs := LocationsOnLine([]MethodLines{m}, next)
+			if span := lineSpan(m); len(locs) == 1 && span > bestSpan {
+				best, bestSpan = target{c.classRef, locs[0]}, span
+			}
+		}
+	}
+	return best, true
+}
+
+// bindClasses sets the file's breakpoints in classes that were not bound yet
+// and returns the breakpoints that became verified by it. A breakpoint binds
+// on its line in every method with code there. One whose line has no code
+// moves once, to the next line of the method it is written in (movedTarget),
+// and then has that one location. Caller holds s.mu.
+func (s *Session) bindClasses(entry *sourceBreakpoints, classes []classRef) []*requestedBp {
+	var fresh []classLines
+	for _, c := range classes {
+		if entry.boundTo[c.typeID] {
 			continue
 		}
-		methodLines = append(methodLines, MethodLines{MethodID: m.MethodID, Lines: lt.Lines})
+		entry.boundTo[c.typeID] = true
+		cl := classLines{classRef: c}
+		for _, m := range s.classMethods(c.typeID) {
+			lt, err := jdwp.MethodLineTableCmd(s.client, c.typeID, m.MethodID)
+			if err != nil {
+				continue
+			}
+			cl.methods = append(cl.methods, MethodLines{MethodID: m.MethodID, Name: m.Name, Lines: lt.Lines})
+		}
+		fresh = append(fresh, cl)
 	}
+	var verified []*requestedBp
 	for _, bp := range entry.requested {
-		if bp.bound {
-			continue
+		if bp.bound && bp.actual != bp.line {
+			continue // it moved: it has its one location
 		}
-		loc, ok := ResolveLine(methodLines, bp.line)
-		if !ok {
-			continue
+		var targets []target
+		for _, c := range fresh {
+			for _, loc := range LocationsOnLine(c.methods, bp.line) {
+				targets = append(targets, target{c.classRef, loc})
+			}
 		}
-		requestID, err := jdwp.EventRequestSet(s.client, jdwp.EKBreakpoint, jdwp.SuspendAll,
-			[]jdwp.Modifier{{Kind: jdwp.ModLocationOnly, Location: jdwp.Location{
-				TypeTag: jdwp.TypeTagClass, ClassID: classID, MethodID: loc.MethodID, Index: loc.Index,
-			}}})
-		if err != nil {
-			continue
+		if len(targets) == 0 && !bp.bound {
+			if t, ok := s.movedTarget(entry, bp.line, fresh); ok {
+				targets = []target{t}
+			}
 		}
-		entry.requestIDs = append(entry.requestIDs, requestID)
-		s.bpByRequest[requestID] = bp.id
-		bp.bound = true
-		bp.line = loc.Line
+		for _, t := range targets {
+			requestID, err := jdwp.EventRequestSet(s.client, jdwp.EKBreakpoint, jdwp.SuspendAll,
+				[]jdwp.Modifier{{Kind: jdwp.ModLocationOnly, Location: jdwp.Location{
+					TypeTag: t.refTypeTag, ClassID: t.typeID, MethodID: t.loc.MethodID, Index: t.loc.Index,
+				}}})
+			if err != nil {
+				continue
+			}
+			entry.requestIDs = append(entry.requestIDs, requestID)
+			s.bpByRequest[requestID] = bp.id
+			if !bp.bound {
+				bp.bound = true
+				bp.actual = t.loc.Line
+				verified = append(verified, bp)
+			}
+		}
 	}
+	return verified
 }
 
 // setEntryBreakpoint arms a one-shot breakpoint at main()'s first line (a
@@ -398,7 +580,7 @@ func (s *Session) onStackTrace(raw json.RawMessage) (any, error) {
 		fqcn := SignatureToType(s.classSignature(f.Location.ClassID))
 		methodName := s.methodName(f.Location.ClassID, f.Location.MethodID)
 		var src *dap.Source
-		if path := s.sourcePathForClass(fqcn); path != "" {
+		if path := s.sourcePathForClass(f.Location.ClassID, fqcn); path != "" {
 			src = &dap.Source{Name: filepath.Base(path), Path: path}
 		}
 		out = append(out, dap.StackFrame{
@@ -417,10 +599,19 @@ func (s *Session) onScopes(raw json.RawMessage) (any, error) {
 	_ = json.Unmarshal(raw, &args)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ref := s.nextVarRef
-	s.nextVarRef++
-	s.varNodes[ref] = args.FrameID
-	return dap.ScopesResponseBody{Scopes: []dap.Scope{{Name: "Locals", VariablesReference: ref, Expensive: false}}}, nil
+	scopes := []dap.Scope{{
+		Name:               "Locals",
+		VariablesReference: s.newVarRef(varNode{kind: varLocals, frameID: args.FrameID}),
+		Expensive:          false,
+	}}
+	if frame, ok := s.frames[args.FrameID]; ok && s.client != nil && len(s.staticFields(frame.location.ClassID)) > 0 {
+		scopes = append(scopes, dap.Scope{
+			Name:               "Statics",
+			VariablesReference: s.newVarRef(varNode{kind: varStatics, frameID: args.FrameID}),
+			Expensive:          false,
+		})
+	}
+	return dap.ScopesResponseBody{Scopes: scopes}, nil
 }
 
 func (s *Session) onVariables(raw json.RawMessage) (any, error) {
@@ -428,45 +619,56 @@ func (s *Session) onVariables(raw json.RawMessage) (any, error) {
 	_ = json.Unmarshal(raw, &args)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	frameID, ok := s.varNodes[args.VariablesReference]
-	if !ok {
-		return dap.VariablesResponseBody{Variables: []dap.Variable{}}, nil
-	}
-	frame, ok := s.frames[frameID]
+	node, ok := s.varNodes[args.VariablesReference]
 	if !ok || s.client == nil {
 		return dap.VariablesResponseBody{Variables: []dap.Variable{}}, nil
 	}
-	slots, err := jdwp.MethodVariableTable(s.client, frame.location.ClassID, frame.location.MethodID)
-	if err != nil {
-		return dap.VariablesResponseBody{Variables: []dap.Variable{}}, nil
-	}
-	var visible []jdwp.VariableSlot
-	for _, sl := range slots {
-		if frame.location.Index >= sl.CodeIndex && frame.location.Index < sl.CodeIndex+uint64(sl.Length) {
-			visible = append(visible, sl)
+	var vars []dap.Variable
+	var err error
+	switch node.kind {
+	case varLocals, varStatics:
+		frame, ok := s.frames[node.frameID]
+		if !ok {
+			return dap.VariablesResponseBody{Variables: []dap.Variable{}}, nil
 		}
+		if node.kind == varLocals {
+			vars, err = s.localVariables(frame)
+		} else {
+			vars, err = s.staticVariables(frame)
+		}
+	case varObject:
+		vars, err = s.objectVariables(node.objectID)
+	case varArray:
+		vars, err = s.arrayVariables(node.objectID, args.Start, args.Count)
 	}
-	if len(visible) == 0 {
-		return dap.VariablesResponseBody{Variables: []dap.Variable{}}, nil
-	}
-	reqSlots := make([]jdwp.Slot, len(visible))
-	for i, sl := range visible {
-		reqSlots[i] = jdwp.Slot{Slot: sl.Slot, SigByte: SignatureTagByte(sl.Signature)}
-	}
-	values, err := jdwp.StackFrameGetValues(s.client, frame.threadID, frame.frameID, reqSlots)
 	if err != nil {
 		return nil, err
 	}
-	vars := make([]dap.Variable, len(visible))
-	for i, sl := range visible {
-		vars[i] = dap.Variable{
-			Name:               sl.Name,
-			Type:               SignatureToType(sl.Signature),
-			Value:              s.renderValue(values[i], sl.Signature),
-			VariablesReference: 0,
-		}
-	}
 	return dap.VariablesResponseBody{Variables: vars}, nil
+}
+
+func (s *Session) onSetVariable(raw json.RawMessage) (any, error) {
+	var args dap.SetVariableArguments
+	_ = json.Unmarshal(raw, &args)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.client == nil {
+		return nil, errNotLaunched
+	}
+	node, ok := s.varNodes[args.VariablesReference]
+	if !ok {
+		return nil, fmt.Errorf("unknown variablesReference %d", args.VariablesReference)
+	}
+	v, err := s.setVariable(node, args.Name, args.Value)
+	if err != nil {
+		return nil, err
+	}
+	return dap.SetVariableResponseBody{
+		Value:              v.Value,
+		Type:               v.Type,
+		VariablesReference: v.VariablesReference,
+		IndexedVariables:   v.IndexedVariables,
+	}, nil
 }
 
 // errNotLaunched is returned when a request that drives the VM arrives before a
@@ -593,6 +795,19 @@ func decodeEvent(data []byte, sizes jdwp.IDSizes) (comp jdwp.Composite, ok bool)
 
 // handleJdwpEvent dispatches a decoded composite. Caller holds s.mu.
 func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
+	// One class can match several ClassPrepare requests (a package pattern and
+	// the main class); they arrive in one composite that suspended the VM once,
+	// so it is resumed once.
+	classPrepared := false
+	defer func() {
+		if classPrepared {
+			_ = jdwp.VMResumeCmd(s.client)
+		}
+	}()
+	// Two breakpoints of the client can sit on one location (a line and the
+	// line above it that moved there), and a step can end on a breakpoint: one
+	// composite, one stop.
+	stopped := false
 	for _, ev := range comp.Events {
 		switch ev.Kind {
 		case jdwp.EKBreakpoint:
@@ -600,6 +815,10 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 			if entry {
 				s.hasEntry = false // the Count:1 request is spent
 			}
+			if stopped {
+				continue
+			}
+			stopped = true
 			reason := "breakpoint"
 			if entry {
 				reason = "entry"
@@ -611,48 +830,56 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 				_ = jdwp.EventRequestClear(s.client, jdwp.EKSingleStep, s.stepRequestID)
 				s.hasStep = false
 			}
+			if stopped {
+				continue
+			}
+			stopped = true
 			s.clearStopState()
 			s.conn.SendEvent("stopped", dap.StoppedEventBody{Reason: "step", ThreadID: s.threadDapID(ev.Thread), AllThreadsStopped: true})
 		case jdwp.EKClassPrepare:
-			s.onClassPrepare(ev.Signature)
+			s.onClassPrepare(ev)
+			classPrepared = true
 		case jdwp.EKThreadStart:
 			s.conn.SendEvent("thread", dap.ThreadEventBody{Reason: "started", ThreadID: s.threadDapID(ev.Thread)})
 		case jdwp.EKThreadDeath:
 			s.conn.SendEvent("thread", dap.ThreadEventBody{Reason: "exited", ThreadID: s.threadDapID(ev.Thread)})
+		case jdwp.EKVMStart:
+			s.vmStarted = true
+			if s.resumeAtStart {
+				s.resumeAtStart = false
+				_ = jdwp.VMResumeCmd(s.client)
+			}
 		case jdwp.EKVMDeath:
-			s.conn.SendEvent("terminated", nil)
+			// The launch's wait on the process sends `exited` and `terminated`
+			// once the output is drained; a `terminated` from here would
+			// overtake the program's last output.
 		}
 	}
 }
 
-// onClassPrepare binds deferred breakpoints for a freshly-loaded class and
-// resumes (the ClassPrepare request suspended all threads). Caller holds s.mu.
-func (s *Session) onClassPrepare(signature string) {
+// onClassPrepare binds deferred breakpoints in a freshly-loaded class. The
+// ClassPrepare request suspended all threads; the caller resumes. Caller holds
+// s.mu.
+func (s *Session) onClassPrepare(ev jdwp.Event) {
 	for _, entry := range s.breakpoints {
-		if entry.signature != signature {
+		if !s.compiledFrom(entry, ev.TypeID, ev.Signature) {
 			continue
 		}
-		s.bindSource(entry)
-		for _, bp := range entry.requested {
-			if bp.bound {
-				s.conn.SendEvent("breakpoint", dap.BreakpointEventBody{
-					Reason:     "changed",
-					Breakpoint: dap.Breakpoint{ID: bp.id, Verified: true, Line: int(bp.line)},
-				})
-			}
+		for _, bp := range s.bindClasses(entry, []classRef{{refTypeTag: ev.RefTypeTag, typeID: ev.TypeID}}) {
+			s.conn.SendEvent("breakpoint", dap.BreakpointEventBody{
+				Reason:     "changed",
+				Breakpoint: dap.Breakpoint{ID: bp.id, Verified: true, Line: int(bp.actual)},
+			})
 		}
 	}
-	if s.stopOnEntry && signature == s.mainSignature {
-		s.setEntryBreakpoint(signature)
+	if s.stopOnEntry && ev.Signature == s.mainSignature {
+		s.setEntryBreakpoint(ev.Signature)
 	}
-	_ = jdwp.VMResumeCmd(s.client)
 }
 
 func (s *Session) clearStopState() {
 	s.frames = map[int]frameHandle{}
-	s.varNodes = map[int]int{}
-	s.nextFrameID = 1
-	s.nextVarRef = 1
+	s.varNodes = map[int]varNode{}
 }
 
 func (s *Session) threadDapID(jdwpID uint64) int {
@@ -711,29 +938,6 @@ func (s *Session) lineForLocation(loc jdwp.Location) int32 {
 	return line
 }
 
-func (s *Session) renderValue(v jdwp.Value, signature string) string {
-	if v.Object {
-		if v.ObjectID == 0 {
-			return "null"
-		}
-		if v.Tag == jdwp.TagString {
-			str, _ := jdwp.StringValue(s.client, v.ObjectID)
-			return strconv.Quote(str)
-		}
-		return fmt.Sprintf("%s@%x", SignatureToType(signature), v.ObjectID)
-	}
-	switch v.Tag {
-	case jdwp.TagBoolean:
-		return strconv.FormatBool(v.Bool)
-	case jdwp.TagChar:
-		return fmt.Sprintf("'%c'", rune(v.Int))
-	case jdwp.TagFloat, jdwp.TagDouble:
-		return strconv.FormatFloat(v.Float, 'g', -1, 64)
-	default:
-		return strconv.FormatInt(v.Int, 10)
-	}
-}
-
 func (s *Session) pumpOutput(r io.Reader, category string) {
 	buf := make([]byte, 4096)
 	for {
@@ -749,27 +953,37 @@ func (s *Session) pumpOutput(r io.Reader, category string) {
 
 var packageRe = regexp.MustCompile(`(?m)^\s*package\s+([\w.]+)\s*;`)
 
-// classSignatureForSource derives the JDWP class signature for a source file
-// from its package declaration and file name.
-func classSignatureForSource(path string) (fqcn, signature string) {
-	pkg := ""
+// packageOfSource reads the package a source file declares; "" for the default
+// package or an unreadable file.
+func packageOfSource(path string) string {
 	if data, err := os.ReadFile(path); err == nil {
 		if m := packageRe.FindSubmatch(data); m != nil {
-			pkg = string(m[1])
+			return string(m[1])
 		}
 	}
-	typeName := strings.TrimSuffix(filepath.Base(path), ".java")
-	if pkg != "" {
-		fqcn = pkg + "." + typeName
-	} else {
-		fqcn = typeName
-	}
-	return fqcn, "L" + strings.ReplaceAll(fqcn, ".", "/") + ";"
+	return ""
 }
 
-func (s *Session) sourcePathForClass(fqcn string) string {
+// sourceFile is the class's SourceFile attribute, "" when it has none.
+func (s *Session) sourceFile(classID uint64) string {
+	if name, ok := s.sourceFiles[classID]; ok {
+		return name
+	}
+	name, _ := jdwp.ReferenceTypeSourceFile(s.client, classID)
+	s.sourceFiles[classID] = name
+	return name
+}
+
+// sourcePathForClass finds the source file of a class under the source paths:
+// the file its SourceFile attribute names, in its package's directory. That
+// also holds for a secondary top-level class, whose name differs from the
+// file's. Without the attribute the top-level type name stands in.
+func (s *Session) sourcePathForClass(classID uint64, fqcn string) string {
 	top := strings.SplitN(fqcn, "$", 2)[0]
 	rel := strings.ReplaceAll(top, ".", "/") + ".java"
+	if name := s.sourceFile(classID); name != "" {
+		rel = filepath.Join(filepath.Dir(rel), name)
+	}
 	for _, sp := range s.cfg.CompilerOptions.SourcePaths {
 		p := s.cfg.ResolvePath(filepath.Join(sp, rel))
 		if _, err := os.Stat(p); err == nil {

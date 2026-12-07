@@ -2,12 +2,12 @@
 # Load it with: source <(cappu completion bash)
 
 _cappu_files() {
-  # $1: a compgen -X filter (e.g. '!*.java'), or empty for any file
-  local f
+  # $@: compgen -X filters (e.g. '!*.java'), or one empty for any file
+  local f x
   COMPREPLY=()
   while IFS= read -r f; do
     COMPREPLY+=("$f")
-  done < <(compgen -f -X "$1" -- "$cur"; [[ -n $1 ]] && compgen -d -- "$cur")
+  done < <(for x in "$@"; do compgen -f -X "$x" -- "$cur"; done; [[ -n $1 ]] && compgen -d -- "$cur")
   compopt -o filenames 2>/dev/null
 }
 
@@ -18,7 +18,7 @@ _cappu() {
   for ((i = 1; i < COMP_CWORD; i++)); do
     w=${COMP_WORDS[i]}
     case $w in
-      -c|--config|-o|--output|-p|--port|--format|--repo|--artifact) ((i++)) ;;
+      -c|--config|-o|--output|-p|--port|--format|--repo|--artifact|--out|--release|--class|--method|--include-tag|--exclude-tag) ((i++)) ;;
       -*) ;;
       *) if [[ -z $cmd ]]; then cmd=$w; else ((args++)); fi ;;
     esac
@@ -28,14 +28,15 @@ _cappu() {
     -c|--config) _cappu_files ''; return ;;
     -o|--output) COMPREPLY=($(compgen -W "classes jar fat-jar" -- "$cur")); return ;;
     --format) COMPREPLY=($(compgen -W "text sarif" -- "$cur")); return ;;
-    -p|--port|--repo|--artifact) return ;;
+    --out) COMPREPLY=($(compgen -d -- "$cur")); compopt -o filenames 2>/dev/null; return ;;
+    -p|--port|--repo|--artifact|--release|--class|--method|--include-tag|--exclude-tag) return ;;
   esac
 
   if [[ -z $cmd ]]; then
     if [[ $cur == -* ]]; then
       COMPREPLY=($(compgen -W "-c --config -h --help --version" -- "$cur"))
     else
-      COMPREPLY=($(compgen -W "init config-schema install update outdated tree add remove audit licenses verify search show publish compile check decompile format run test lsp dap bsp mcp version self-upgrade rage cache completion" -- "$cur"))
+      COMPREPLY=($(compgen -W "init config-schema install update outdated tree add remove audit licenses verify search show publish compile check decompile format run test lsp dap bsp mcp version self-upgrade rage cache clean completion" -- "$cur"))
     fi
     return
   fi
@@ -50,7 +51,9 @@ _cappu() {
     compile) flags="-o --output --artifact -q --quiet"; files='!*.java' ;;
     check) files='!*.java' ;;
     format) flags="-w --write"; files='!*.java' ;;
-    decompile) flags="--disasm"; files='!*.class' ;;
+    decompile) flags="--disasm --out --release"; files=('!*.class' '!*.jar') ;;
+    run) flags="--jvm-arg=" ;;
+    test) flags="--class --method --include-tag --exclude-tag --fail-fast --jvm-arg=" ;;
     lsp|dap) flags="-p --port" ;;
     bsp) flags="--install" ;;
     rage) flags="--open" ;;
@@ -63,10 +66,12 @@ _cappu() {
 
   if [[ $cur == -* ]]; then
     COMPREPLY=($(compgen -W "$flags -c --config -h --help" -- "$cur"))
+    # --jvm-arg takes its value after `=` only, so no space follows it.
+    [[ ${#COMPREPLY[@]} == 1 && ${COMPREPLY[0]} == *= ]] && compopt -o nospace 2>/dev/null
   elif [[ -n $first ]]; then
     ((args == 0)) && COMPREPLY=($(compgen -W "$first" -- "$cur"))
   elif [[ -n $files ]]; then
-    _cappu_files "$files"
+    _cappu_files "${files[@]}"
   fi
 }
 

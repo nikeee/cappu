@@ -23,7 +23,7 @@ _cappu() {
     'publish:Build the jar, generate its POM, and upload'
     'compile:Compile .java files to .class bytecode'
     'check:Type-check without writing class files'
-    'decompile:Reconstruct Java source from .class files'
+    'decompile:Reconstruct Java source from .class files and jars'
     'format:Check or rewrite Java formatting'
     'run:Compile the project and run it on the JVM'
     'test:Compile src/test/java and run JUnit'
@@ -35,6 +35,7 @@ _cappu() {
     'self-upgrade:Replace this binary with the latest CD build'
     'rage:Print version/environment info for bug reports'
     'cache:Manage the global download cache'
+    'clean:Remove the project build output'
     'completion:Print a shell completion script'
   )
   common=(
@@ -99,7 +100,9 @@ _cappu() {
         decompile)
           _arguments $common \
             '--disasm[print the bytecode in javap -c -p layout]' \
-            '*:class file:_files -g "*.class"' && ret=0 ;;
+            '--out[write a file per class into this directory]:directory:_files -/' \
+            '--release[Java release a multi-release jar is read as]:release: ' \
+            '*:class file or jar:_files -g "*.(class|jar)"' && ret=0 ;;
         lsp|dap)
           _arguments $common '(-p --port)'{-p,--port}'[listen on a TCP port]:port: ' && ret=0 ;;
         bsp)
@@ -113,7 +116,17 @@ _cappu() {
         completion)
           _arguments $common '1:shell:(bash zsh)' && ret=0 ;;
         run)
-          _arguments $common '*:program argument:_default' && ret=0 ;;
+          _arguments $common \
+            '*--jvm-arg=-[extra JVM argument for this run, after runOptions.jvmArgs]:JVM argument: ' \
+            '*:program argument:_default' && ret=0 ;;
+        test)
+          _arguments $common \
+            '*--class[run only this test class (fully qualified, simple name or * pattern)]:class: ' \
+            '*--method[run only this test method]:class#method: ' \
+            '*--include-tag[run only tests matching this JUnit tag or tag expression]:tag: ' \
+            '*--exclude-tag[skip tests matching this JUnit tag or tag expression]:tag: ' \
+            '--fail-fast[stop at the first failing test]' \
+            '*--jvm-arg=-[extra JVM argument for this run, after testOptions.jvmArgs]:JVM argument: ' && ret=0 ;;
         *)
           _arguments $common && ret=0 ;;
       esac

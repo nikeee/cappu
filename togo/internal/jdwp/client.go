@@ -26,11 +26,14 @@ type reply struct {
 
 // Client is a connected JDWP debugger client.
 type Client struct {
-	conn     net.Conn
-	mu       sync.Mutex
-	nextID   uint32
-	pending  map[uint32]chan reply
-	onEvent  func([]byte)
+	conn    net.Conn
+	mu      sync.Mutex
+	nextID  uint32
+	pending map[uint32]chan reply
+	onEvent func([]byte)
+	// early are the events that arrived before OnEvent was called: the VM
+	// reports its start right after the handshake.
+	early    [][]byte
 	closed   bool
 	closeErr error
 
@@ -71,6 +74,10 @@ func Attach(conn net.Conn) (*Client, error) {
 func (c *Client) OnEvent(fn func([]byte)) {
 	c.mu.Lock()
 	c.onEvent = fn
+	for _, data := range c.early {
+		fn(data)
+	}
+	c.early = nil
 	c.mu.Unlock()
 }
 
@@ -159,6 +166,9 @@ func (c *Client) handle(p Packet) {
 	if p.CommandSet == CSEvent && p.Command == EVComposite {
 		c.mu.Lock()
 		fn := c.onEvent
+		if fn == nil {
+			c.early = append(c.early, p.Data)
+		}
 		c.mu.Unlock()
 		if fn != nil {
 			fn(p.Data)

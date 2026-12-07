@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -98,6 +99,7 @@ func (s *Server) run(r io.Reader, w io.Writer) error {
 	c.OnRequest("workspace/reload", func(json.RawMessage) (any, *lsp.ResponseError) { return nil, nil })
 	c.OnRequest("buildTarget/sources", s.onSources)
 	c.OnRequest("buildTarget/javacOptions", s.onJavacOptions)
+	c.OnRequest("buildTarget/scalaTestClasses", s.onTestClasses)
 	c.OnRequestAsync("buildTarget/compile", s.serialized(s.onCompile))
 	c.OnRequestAsync("buildTarget/test", s.serialized(s.onTest))
 	c.OnRequestAsync("buildTarget/run", s.serialized(s.onRun))
@@ -219,6 +221,36 @@ func (s *Server) onJavacOptions(params json.RawMessage) (any, *lsp.ResponseError
 	return map[string]any{"items": items}, nil
 }
 
+// testAnnotation matches the JUnit annotations that make a method a test
+// (@Test, @ParameterizedTest, @RepeatedTest, @TestFactory, @TestTemplate).
+var testAnnotation = regexp.MustCompile(`@\w*Test\w*`)
+
+// onTestClasses answers buildTarget/scalaTestClasses, the request clients use
+// to list a target's test classes (for Java targets too): the top-level
+// classes of the src/test/java files that carry a test annotation. A text
+// match, since the request must not wait for a compile: a class that only
+// inherits its tests is missing, and a helper mentioning @Test is listed.
+func (s *Server) onTestClasses(params json.RawMessage) (any, *lsp.ResponseError) {
+	items := []map[string]any{}
+	for _, id := range decode(params).Targets {
+		if s.targetName(id) != "test" {
+			continue
+		}
+		root := s.cfg.ResolvePath(config.DefaultTestSourcePath)
+		classes := []string{}
+		for _, file := range testing.FindTestSources(s.cfg) {
+			text, err := os.ReadFile(file)
+			rel, relErr := filepath.Rel(root, file)
+			if err != nil || relErr != nil || !testAnnotation.Match(text) {
+				continue
+			}
+			classes = append(classes, strings.ReplaceAll(strings.TrimSuffix(rel, ".java"), string(filepath.Separator), "."))
+		}
+		items = append(items, map[string]any{"target": id, "framework": "JUnit", "classes": classes})
+	}
+	return map[string]any{"items": items}, nil
+}
+
 // compileTargets builds the requested targets in dependency order (main before
 // test, main at most once) and publishes their diagnostics. Main compiles into
 // the tree `cappu test` compiles tests against, so a test build reuses it.
@@ -274,12 +306,82 @@ func (s *Server) onCompile(ctx context.Context, params json.RawMessage) (any, *l
 	return map[string]any{"originId": p.OriginID, "statusCode": status(ctx, s.compileTargets(p))}, nil
 }
 
-// onTest compiles main + test and runs the JUnit launcher over the whole test
-// tree (BSP's per-class TestParams data is ignored), its output streamed as
-// build/logMessage. With testOptions.coverage on, the JaCoCo agent is attached
-// like `cappu test` does.
+// testParams is buildTarget/test's TestParams beyond the targets: the
+// selection an IDE sends when one class or method is run from the gutter, and
+// the environment of the run.
+type testParams struct {
+	DataKind             string            `json:"dataKind"`
+	Data                 json.RawMessage   `json:"data"`
+	EnvironmentVariables map[string]string `json:"environmentVariables"`
+}
+
+// jvmData reads the JVM arguments and environment ("NAME=value" strings) the
+// scala-* data kinds of a test or run request carry beside their own fields.
+func jvmData(data json.RawMessage) (jvmOptions []string, env map[string]string) {
+	var d struct {
+		JvmOptions           []string `json:"jvmOptions"`
+		EnvironmentVariables []string `json:"environmentVariables"`
+	}
+	_ = json.Unmarshal(data, &d)
+	env = map[string]string{}
+	for _, assignment := range d.EnvironmentVariables {
+		if name, value, ok := strings.Cut(assignment, "="); ok && name != "" {
+			env[name] = value
+		}
+	}
+	return d.JvmOptions, env
+}
+
+// selection maps the TestParams data to the classes and methods to run:
+// "scala-test" lists whole classes per target, "scala-test-suites-selection"
+// suites with optional test names (clients send both for Java targets too).
+// Any other kind, or an empty selection, runs the whole test tree.
+func (p testParams) selection() testing.Selection {
+	var selection testing.Selection
+	switch p.DataKind {
+	case "scala-test":
+		var data struct {
+			TestClasses []struct {
+				Classes []string `json:"classes"`
+			} `json:"testClasses"`
+		}
+		_ = json.Unmarshal(p.Data, &data)
+		for _, item := range data.TestClasses {
+			selection.Classes = append(selection.Classes, item.Classes...)
+		}
+	case "scala-test-suites-selection":
+		var data struct {
+			Suites []struct {
+				ClassName string   `json:"className"`
+				Tests     []string `json:"tests"`
+			} `json:"suites"`
+		}
+		_ = json.Unmarshal(p.Data, &data)
+		for _, suite := range data.Suites {
+			if suite.ClassName == "" {
+				continue
+			}
+			if len(suite.Tests) == 0 {
+				selection.Classes = append(selection.Classes, suite.ClassName)
+			}
+			for _, test := range suite.Tests {
+				selection.Methods = append(selection.Methods, suite.ClassName+"#"+test)
+			}
+		}
+	}
+	return selection
+}
+
+// onTest compiles main + test and runs the JUnit launcher, its output streamed
+// as build/logMessage: over the classes and methods the TestParams data
+// selects (see testParams.selection), else over the whole test tree. With
+// testOptions.coverage on, the JaCoCo agent is attached like `cappu test` does.
+// The JVM gets testOptions.jvmArgs and env, then the request's own
+// (environmentVariables, and the data's jvmOptions / environmentVariables).
 func (s *Server) onTest(ctx context.Context, params json.RawMessage) (any, *lsp.ResponseError) {
 	p := decode(params)
+	var selected testParams
+	_ = json.Unmarshal(params, &selected)
 	result := func(ok bool) (any, *lsp.ResponseError) {
 		return map[string]any{"originId": p.OriginID, "statusCode": status(ctx, ok)}, nil
 	}
@@ -306,7 +408,13 @@ func (s *Server) onTest(ctx context.Context, params json.RawMessage) (any, *lsp.
 		return result(false)
 	}
 	out := newLineWriter(func(line string) { s.log(p.OriginID, 4, line) })
-	cmd := exec.CommandContext(ctx, testing.ResolveJava(s.cfg), testing.TestRunArgs(s.cfg, launcher, agent)...)
+	var jvmOptions []string
+	var dataEnv map[string]string
+	if selected.DataKind == "scala-test" || selected.DataKind == "scala-test-suites-selection" {
+		jvmOptions, dataEnv = jvmData(selected.Data)
+	}
+	cmd := exec.CommandContext(ctx, testing.ResolveJava(s.cfg), testing.TestRunArgs(s.cfg, launcher, agent, jvmOptions, selected.selection())...)
+	cmd.Env = testing.Environ(s.cfg.TestOptions.Env, selected.EnvironmentVariables, dataEnv)
 	cmd.Stdout, cmd.Stderr = out, out
 	err = cmd.Run()
 	out.flush()
@@ -314,15 +422,21 @@ func (s *Server) onTest(ctx context.Context, params json.RawMessage) (any, *lsp.
 }
 
 type runParams struct {
-	Target    targetID `json:"target"`
-	OriginID  string   `json:"originId,omitempty"`
-	Arguments []string `json:"arguments"`
+	Target               targetID          `json:"target"`
+	OriginID             string            `json:"originId,omitempty"`
+	Arguments            []string          `json:"arguments"`
+	EnvironmentVariables map[string]string `json:"environmentVariables"`
+	DataKind             string            `json:"dataKind"`
+	Data                 json.RawMessage   `json:"data"`
 }
 
 // onRun compiles main and runs its main class (compilerOptions.mainClass, or
 // the single class declaring main) with the request's arguments, streaming the
 // program's output as run/printStdout / run/printStderr and feeding it
-// run/readStdin. Cancelling the request kills the program.
+// run/readStdin. The JVM gets runOptions.jvmArgs and env, then the request's
+// own: environmentVariables, and of "scala-main-class" data the jvmOptions and
+// environmentVariables (its class and arguments are not read). Cancelling the
+// request kills the program.
 func (s *Server) onRun(ctx context.Context, params json.RawMessage) (any, *lsp.ResponseError) {
 	var p runParams
 	_ = json.Unmarshal(params, &p)
@@ -342,7 +456,15 @@ func (s *Server) onRun(ctx context.Context, params json.RawMessage) (any, *lsp.R
 		return result(false)
 	}
 	classPath := append([]string{outDir}, build.RuntimeClassPath(s.cfg)...)
-	args := append([]string{"-cp", strings.Join(classPath, string(os.PathListSeparator)), mainClass}, p.Arguments...)
+	var jvmOptions []string
+	var dataEnv map[string]string
+	if p.DataKind == "scala-main-class" {
+		jvmOptions, dataEnv = jvmData(p.Data)
+	}
+	args := append([]string{}, s.cfg.RunOptions.JvmArgs...)
+	args = append(args, jvmOptions...)
+	args = append(args, "-cp", strings.Join(classPath, string(os.PathListSeparator)), mainClass)
+	args = append(args, p.Arguments...)
 	printer := func(method string) *lineWriter {
 		return newLineWriter(func(line string) {
 			_ = s.conn.Notify(method, map[string]any{"originId": p.OriginID, "message": line + "\n"})
@@ -351,6 +473,7 @@ func (s *Server) onRun(ctx context.Context, params json.RawMessage) (any, *lsp.R
 	stdout, stderr := printer("run/printStdout"), printer("run/printStderr")
 	cmd := exec.CommandContext(ctx, testing.ResolveJava(s.cfg), args...)
 	cmd.Dir = s.cfg.BaseDir
+	cmd.Env = testing.Environ(s.cfg.RunOptions.Env, p.EnvironmentVariables, dataEnv)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	stdin, err := cmd.StdinPipe()
 	if err == nil {

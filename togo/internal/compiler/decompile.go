@@ -4957,7 +4957,8 @@ func initializerBlock(anonymous *ClassFile, descriptor string, synthetic map[str
 	if !extra {
 		return nil, nil
 	}
-	lines, reconstructed, err := methodSource(method, anonymous, reserved)
+	// The constructor is javac's, and nothing source wrote stands in front of it.
+	_, lines, reconstructed, err := methodParts(method, anonymous, reserved)
 	if err != nil {
 		return nil, err
 	}
@@ -5061,7 +5062,8 @@ func capturedFields(anonymous *ClassFile, descriptor string) (map[int]string, er
 // arrive in are javac's, and so is the constructor - which capturedFields has
 // already checked holds nothing source wrote.
 func anonymousMembers(classFile *ClassFile, block []string, reserved map[string]bool) ([]string, error) {
-	var lines []string
+	// `new @A Runnable() { .. }` is not written back; the body says so.
+	lines := annotationsOf(classFile.Attributes, classFile).leftOut()
 	for _, field := range classFile.Fields {
 		if field.Flags&accSynthetic != 0 {
 			continue
@@ -10435,7 +10437,10 @@ func fieldSource(field Member, classFile *ClassFile, keepFinal bool) string {
 			}
 		}
 	}
-	return strings.Join(append(shown, fieldType), " ") + " " + field.Name + initializer + ";"
+	notes := annotationsOf(field.Attributes, classFile)
+	fieldType = notes.typed(fieldType, field.Descriptor, targetField, 0, notes.decl)
+	declaration := strings.Join(append(shown, fieldType), " ") + " " + field.Name + initializer + ";"
+	return strings.Join(append(notes.front(), declaration), "\n")
 }
 
 func methodModifiers(method Member, classFile *ClassFile) []string {
@@ -10490,8 +10495,9 @@ func buildLocals(method Member, localTable []localEntry, isStatic bool, self str
 	return locals
 }
 
-func parameterList(method Member, locals map[int]*local, isStatic bool, dropLeading int) string {
+func parameterList(method Member, locals map[int]*local, isStatic bool, dropLeading int, notes *annotationSet) string {
 	slots := parameterSlots(method.Descriptor, isStatic)
+	descriptors := descriptorParameters(method.Descriptor)
 	if dropLeading > 0 && dropLeading <= len(slots) {
 		slots = slots[dropLeading:]
 	}
@@ -10503,10 +10509,13 @@ func parameterList(method Member, locals map[int]*local, isStatic bool, dropLead
 		if entry, ok := locals[parameter.Slot]; ok {
 			name, typ = entry.Name, entry.Type
 		}
+		if index < len(descriptors) {
+			typ = notes.typed(typ, descriptors[index], targetParameter, index, notes.params[index])
+		}
 		if method.Flags&accVarargs != 0 && offset == len(slots)-1 && strings.HasSuffix(typ, "[]") {
 			typ = typ[:len(typ)-2] + "..."
 		}
-		parameters = append(parameters, typ+" "+name)
+		parameters = append(parameters, notes.parameter(index)+typ+" "+name)
 	}
 	return strings.Join(parameters, ", ")
 }
@@ -10551,6 +10560,10 @@ func generatedConstructor(classFile *ClassFile) *Member {
 	}
 	const access = accPublic | accProtected | accPrivate
 	if only.Flags&access != classFile.Flags&access {
+		return nil
+	}
+	// The one javac writes carries no annotation: one that does is source's.
+	if len(methodAnnotations(*only, classFile).front()) > 0 {
 		return nil
 	}
 	code, err := ReadCode(*only, classFile.Pool)
@@ -10676,11 +10689,18 @@ func renameReserved(locals map[int]*local, reserved map[string]bool) {
 // which its body reads by the name the `new` was handed - so the locals here
 // take other ones.
 func methodSource(method Member, classFile *ClassFile, reserved map[string]bool) (lines []string, reconstructed bool, err error) {
+	front, lines, reconstructed, err := methodParts(method, classFile, reserved)
+	return append(front, lines...), reconstructed, err
+}
+
+// methodParts is methodSource with what stands in front of the method - its
+// annotations - apart from the method itself, whose first line is its head.
+func methodParts(method Member, classFile *ClassFile, reserved map[string]bool) (front, lines []string, reconstructed bool, err error) {
 	isStatic := method.Flags&accStatic != 0
 	self := selfOf(classFile)
 	code, err := ReadCode(method, classFile.Pool)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, false, err
 	}
 	var localTable []localEntry
 	if code != nil {
@@ -10702,6 +10722,7 @@ func methodSource(method Member, classFile *ClassFile, reserved map[string]bool)
 
 	head := "static"
 	if method.Name != "<clinit>" {
+		notes := methodAnnotations(method, classFile)
 		parts := methodModifiers(method, classFile)
 		if method.Name == "<init>" {
 			// Every enum constructor starts with the generated name and
@@ -10716,35 +10737,49 @@ func methodSource(method Member, classFile *ClassFile, reserved map[string]bool)
 				dropLeading = 1
 			}
 			parts = append(parts, simpleClassName(classFile.ThisClass)+
-				"("+parameterList(method, locals, isStatic, dropLeading)+")")
+				"("+parameterList(method, locals, isStatic, dropLeading, notes)+")")
 		} else {
-			parts = append(parts, sourceTypeText(methodReturnType(method.Descriptor), self),
-				method.Name+"("+parameterList(method, locals, isStatic, 0)+")")
+			returned := method.Descriptor[strings.LastIndex(method.Descriptor, ")")+1:]
+			parts = append(parts,
+				notes.typed(sourceTypeText(methodReturnType(method.Descriptor), self), returned, targetReturn, 0, notes.decl),
+				method.Name+"("+parameterList(method, locals, isStatic, 0, notes)+")")
 		}
 		head = strings.Join(parts, " ")
 		var thrown []string
-		for _, name := range ReadThrownExceptions(method, classFile.Pool) {
-			thrown = append(thrown, typeName(name, self))
+		for index, name := range ReadThrownExceptions(method, classFile.Pool) {
+			thrown = append(thrown, notes.typed(typeName(name, self), "L"+name+";", targetThrows, index, nil))
 		}
 		if len(thrown) > 0 {
 			head += " throws " + strings.Join(thrown, ", ")
 		}
+		// An element of an annotation type says what it defaults to.
+		if value, problem, ok := annotationDefault(method, classFile); ok && code == nil {
+			if problem == "" {
+				head += " default " + value
+			} else {
+				notes.notes = append(notes.notes, problem)
+			}
+		}
+		front = notes.front()
 	}
 
 	if code == nil {
-		return []string{head + ";"}, true, nil
+		return front, []string{head + ";"}, true, nil
+	}
+	if classFile.outline {
+		return front, []string{head + " {", outlineBody, "}"}, true, nil
 	}
 
 	instructions, err := DecodeInstructions(classFile, code.Code)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, false, err
 	}
 	body, reached, chainCall, err := decompileBody(classFile, code, instructions, locals, localTable, method, isStatic)
 	reconstructed = true
 	if err != nil {
 		var reason *notDecompilable
 		if !errors.As(err, &reason) {
-			return nil, false, err
+			return nil, nil, false, err
 		}
 		reconstructed = false
 		// A constructor that gave up keeps its chain call: without it the class
@@ -10770,7 +10805,7 @@ func methodSource(method Member, classFile *ClassFile, reserved map[string]bool)
 			body = append(body, `throw new UnsupportedOperationException("cappu: not decompiled");`)
 		}
 	}
-	return append(append([]string{head + " {"}, body...), "}"), reconstructed, nil
+	return front, append(append([]string{head + " {"}, body...), "}"), reconstructed, nil
 }
 
 func decompileBody(
@@ -10888,6 +10923,8 @@ type decompiledRecordComponent struct {
 	Type string
 	// Descriptor is the raw one, which is what a generated member is recognised by.
 	Descriptor string
+	// Attributes are the component's own: its annotations.
+	Attributes []Attribute
 }
 
 // recordComponents are the components of a record (JVMS 4.7.30), which is what
@@ -10914,12 +10951,18 @@ func recordComponents(classFile *ClassFile) []decompiledRecordComponent {
 		attributes := int(be.Uint16(b[at+4:]))
 		at += 6
 		// Each component carries attributes of its own (a signature,
-		// annotations), which are laid out like any other and skipped the same way.
+		// annotations), which are laid out like any other.
+		var own []Attribute
 		for j := 0; j < attributes; j++ {
 			if at+6 > len(b) {
 				return nil
 			}
-			at += 6 + int(be.Uint32(b[at+2:]))
+			end := at + 6 + int(be.Uint32(b[at+2:]))
+			if end > len(b) {
+				return nil
+			}
+			own = append(own, Attribute{Name: PoolUtf8(classFile.Pool, be.Uint16(b[at:])), Bytes: b[at+6 : end]})
+			at = end
 		}
 		if name == "" || descriptor == "" {
 			return nil
@@ -10928,6 +10971,7 @@ func recordComponents(classFile *ClassFile) []decompiledRecordComponent {
 			Name:       name,
 			Type:       descriptorSourceType(descriptor, selfOf(classFile)),
 			Descriptor: descriptor,
+			Attributes: own,
 		})
 	}
 	return components
@@ -11006,9 +11050,14 @@ func isGeneratedRecordMember(method Member, classFile *ClassFile, components []d
 		kept := body()
 		return len(kept) == 3 && kept[0].Mnemonic == "aload_0" && kept[1].Mnemonic == "getfield" &&
 			fieldOf(kept[1]) == component.Name+component.Descriptor &&
-			returnMnemonic.MatchString(kept[2].Mnemonic)
+			returnMnemonic.MatchString(kept[2].Mnemonic) &&
+			recordAccessorIsTheHeaders(method, classFile, component)
 	}
 	if method.Name == "<init>" && method.Descriptor == canonicalDescriptor(components) {
+		// One whose annotations are not the header's is source's too.
+		if !recordConstructorIsTheHeaders(method, classFile, components) {
+			return false
+		}
 		// The canonical constructor javac writes chains to `Record` and stores
 		// each component into its own field, in order, from its own parameter -
 		// one that source wrote does more, or does it differently, and has to stay.
@@ -11071,7 +11120,7 @@ func enumConstants(classFile *ClassFile) []string {
 			continue
 		}
 		constant, ok := built[field.Name]
-		text := field.Name
+		text := annotationsOf(field.Attributes, classFile).inline() + field.Name
 		if ok && len(constant.Arguments) > 0 {
 			text += "(" + strings.Join(constant.Arguments, ", ") + ")"
 		}
@@ -11133,7 +11182,7 @@ func writableTypeName(binaryName string) bool {
 	return true
 }
 
-func classHead(classFile *ClassFile, components []decompiledRecordComponent) string {
+func classHead(classFile *ClassFile, components []decompiledRecordComponent, notes *annotationSet) string {
 	isInterface := classFile.Flags&accInterface != 0
 	isAnnotation := classFile.Flags&accAnnotation != 0
 	isEnum := isEnumDeclaration(classFile)
@@ -11193,7 +11242,9 @@ func classHead(classFile *ClassFile, components []decompiledRecordComponent) str
 		head = append(head, accessModifiers(classFile.Flags)...)
 		var declared []string
 		for _, one := range components {
-			declared = append(declared, sourceTypeText(one.Type, selfOf(classFile))+" "+one.Name)
+			own := recordComponentAnnotations(classFile, one)
+			typ := own.typed(sourceTypeText(one.Type, selfOf(classFile)), one.Descriptor, targetField, 0, own.decl)
+			declared = append(declared, own.inline()+typ+" "+one.Name)
 		}
 		head = append(head, "record",
 			simpleClassName(classFile.ThisClass)+"("+strings.Join(declared, ", ")+")")
@@ -11201,12 +11252,13 @@ func classHead(classFile *ClassFile, components []decompiledRecordComponent) str
 	// The implicit supertypes are not written in source.
 	implicit := map[string]bool{"java/lang/Object": true, "java/lang/Enum": true, "java/lang/Record": true}
 	if !isInterface && classFile.SuperClass != "" && !implicit[classFile.SuperClass] {
-		head = append(head, "extends", typeName(classFile.SuperClass, self))
+		head = append(head, "extends",
+			notes.typed(typeName(classFile.SuperClass, self), "L"+classFile.SuperClass+";", targetSupertype, superclassIndex, nil))
 	}
 	var interfaces []string
-	for _, name := range classFile.Interfaces {
+	for index, name := range classFile.Interfaces {
 		if name != "java/lang/annotation/Annotation" {
-			interfaces = append(interfaces, typeName(name, self))
+			interfaces = append(interfaces, notes.typed(typeName(name, self), "L"+name+";", targetSupertype, index, nil))
 		}
 	}
 	if len(interfaces) > 0 {
@@ -11231,7 +11283,8 @@ func classHead(classFile *ClassFile, components []decompiledRecordComponent) str
 
 // DecompileClass renders one class as (unformatted) Java source.
 func DecompileClass(classFile *ClassFile) (string, error) {
-	return decompileClassAt(classFile, 0)
+	text, _, err := decompileClassAt(classFile, 0)
+	return text, err
 }
 
 // NestedClasses names the classes a class declares, in the order their names
@@ -11258,19 +11311,23 @@ func NestedClasses(classFile *ClassFile) []string {
 // file javac wrote cannot nest without end; one that was edited could.
 const NestedDepth = 8
 
-func decompileClassAt(classFile *ClassFile, depth int) (string, error) {
+// decompileClassAt also reports how many lines stand in front of the head of
+// the class: its annotations.
+func decompileClassAt(classFile *ClassFile, depth int) (string, int, error) {
 	var lines []string
 	packageName := ""
 	if slash := strings.LastIndex(classFile.ThisClass, "/"); slash > 0 {
 		packageName = strings.ReplaceAll(classFile.ThisClass[:slash], "/", ".")
 	}
+	notes := annotationsOf(classFile.Attributes, classFile)
 	// A package-info.class only carries the package's annotations, and its name
-	// is not an identifier - the package declaration is the whole source.
+	// is not an identifier - the package declaration and what stands in front
+	// of it is the whole source.
 	if simpleClassName(classFile.ThisClass) == "package-info" {
 		if packageName == "" {
-			return "", nil
+			return "", 0, nil
 		}
-		return "package " + packageName + ";\n", nil
+		return strings.Join(append(notes.front(), "package "+packageName+";"), "\n") + "\n", 0, nil
 	}
 	if packageName != "" {
 		lines = append(lines, "package "+packageName+";", "")
@@ -11294,9 +11351,14 @@ func decompileClassAt(classFile *ClassFile, depth int) (string, error) {
 		if components != nil && isGeneratedRecordMember(method, classFile, components) {
 			continue
 		}
+		// An outline is of what a class declares; a static initializer has no
+		// signature to show.
+		if classFile.outline && method.Name == "<clinit>" {
+			continue
+		}
 		body, reconstructed, err := methodSource(method, classFile, nil)
 		if err != nil {
-			return "", err
+			return "", 0, err
 		}
 		if !reconstructed && method.Name == "<clinit>" {
 			staticInitializerLost = true
@@ -11309,7 +11371,9 @@ func decompileClassAt(classFile *ClassFile, depth int) (string, error) {
 		bodies = append(bodies, body)
 	}
 
-	lines = append(lines, classHead(classFile, components))
+	head := classHead(classFile, components, notes)
+	front := notes.front()
+	lines = append(append(lines, front...), head)
 	if isEnumDeclaration(classFile) {
 		// An enum body opens with its constant list; even an empty one needs
 		// the `;` before any member. How the constants are constructed lives in
@@ -11355,28 +11419,28 @@ func decompileClassAt(classFile *ClassFile, depth int) (string, error) {
 			if !ok {
 				continue
 			}
-			nested.Siblings, nested.DeclaredNested = classFile.Siblings, true
+			nested.Siblings, nested.DeclaredNested, nested.outline = classFile.Siblings, true, classFile.outline
 			nested.DeclaredInner = InnerClassFlags(classFile)[name]&accStatic == 0
-			text, err := decompileClassAt(nested, depth+1)
+			text, head, err := decompileClassAt(nested, depth+1)
 			if err != nil {
-				return "", err
+				return "", 0, err
 			}
 			declared := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
 			for len(declared) > 0 && (strings.HasPrefix(declared[0], "package ") || declared[0] == "") {
 				declared = declared[1:]
 			}
-			if len(declared) == 0 {
+			if len(declared) <= head {
 				continue
 			}
 			simple := name[strings.LastIndex(name, "$")+1:]
-			declared[0] = nestedDeclaration(declared[0], simpleClassName(name), simple,
+			declared[head] = nestedDeclaration(declared[head], simpleClassName(name), simple,
 				InnerClassFlags(classFile)[name])
 			renameConstructors(declared, simpleClassName(name), simple)
 			lines = append(append(lines, ""), declared...)
 		}
 	}
 	lines = append(lines, "}")
-	return strings.Join(lines, "\n") + "\n", nil
+	return strings.Join(lines, "\n") + "\n", len(front), nil
 }
 
 // storesOnlyTheEnclosingInstance reports a constructor that has done nothing
@@ -11430,11 +11494,14 @@ func enclosingField(classFile *ClassFile) (Member, bool) {
 // nothing else in its own text does. An interface, an enum and a record are
 // static by being nested and say nothing.
 func nestedDeclaration(declaration, binary, simple string, access uint16) string {
+	// The keyword stands in front of the name; what follows the name may hold
+	// anything, an annotation's string that says `class ` included.
+	modifiers := max(strings.Index(declaration, binary), 0)
 	declaration = strings.Replace(declaration, binary, simple, 1)
 	// An inner class says nothing; a static nested class says `static`, which
 	// nothing in its own text does. An interface, an enum and a record are
 	// static by being nested and say nothing either.
-	at := strings.Index(declaration, "class ")
+	at := strings.Index(declaration[:modifiers], "class ")
 	if access&accStatic == 0 || at < 0 || strings.Contains(declaration[:at], "static") {
 		return declaration
 	}
@@ -11464,10 +11531,10 @@ func DecompileWith(b []byte, siblings Siblings) (string, error) {
 		return "", err
 	}
 	classFile.Siblings = siblings
-	// Same reasoning as Disassemble: a module descriptor carries no members, so
-	// rendering it as a class would print a plausible-looking empty type.
+	// A module descriptor carries no members: rendering it as a class would
+	// print a plausible-looking empty type, so it is read as what it declares.
 	if classFile.Flags&accModule != 0 {
-		return "", errors.New("module descriptors are not supported yet")
+		return decompileModule(classFile)
 	}
 	return DecompileClass(classFile)
 }

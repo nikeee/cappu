@@ -5,31 +5,44 @@ package mcp
 // Protocol: newline-delimited JSON-RPC 2.0. Tool logic lives in tools.go,
 // files.go and project.go (pure, tested); this module owns config-aware workspace loading,
 // disk freshness and transport. Port of src/services/mcpServer.ts.
+//
+// Tool calls run concurrently, each on its own goroutine. Everything that
+// touches the programs runs under Server.mu, one call at a time (the compiler
+// front end is not goroutine-safe, see GO-PATTERNS.md); the project tools,
+// which wait on the network, run outside it, so a slow `audit` holds up
+// neither the language tools nor each other.
 
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/nikeee/cappu/internal/compiler"
 	"github.com/nikeee/cappu/internal/config"
 	"github.com/nikeee/cappu/internal/format"
+	buildmeta "github.com/nikeee/cappu/internal/meta"
 	"github.com/nikeee/cappu/internal/processors"
 	"github.com/nikeee/cappu/internal/services"
+	jtest "github.com/nikeee/cappu/internal/testing"
 )
 
 // instructions are surfaced to the host in the initialize response.
 const instructions = `cappu server read-only. Look at Java code, dependency tree, and the source of
-a dependency class (decompile). Never write file, never compile, never run code.
+a dependency class or jar (decompile). Never write file, never compile, never run code.
 
 Need write disk or run JVM? Use cappu CLI in shell:
   - Build (.class / jar / fat-jar in ./dist):  cappu compile
@@ -46,38 +59,72 @@ const protocolVersion = "2024-11-05"
 // them (the TS SDK negotiates the same way).
 var supportedProtocolVersions = []string{"2024-11-05", "2025-03-26", "2025-06-18"}
 
+// structuredOutputVersion is the protocol version that brought outputSchema
+// and structuredContent; older clients get the text block alone.
+const structuredOutputVersion = "2025-06-18"
+
+// progressInterval is how often a running tool call reports progress to a
+// client that passed a progressToken. A variable so tests need not wait.
+var progressInterval = time.Second
+
 // Server is the MCP stdio server.
 type Server struct {
-	program *compiler.Program
-	checker *compiler.Checker
-	tools   *Tools
-	project *ProjectTools
-	config  *config.Config
+	// mu guards the fields down to registry and every use of the compiler
+	// front end: a tool call holds it from its refresh to its result, unless
+	// it is a project tool, which lets go before it turns to the network.
+	mu sync.Mutex
+	// program is what the tools answer from. With test sources it holds them
+	// and the test classpath next to the main sources; mainProgram is then the
+	// same without both, for what a main source itself may resolve (see
+	// Tools.main), and nil otherwise.
+	program     *compiler.Program
+	mainProgram *compiler.Program
+	checker     *compiler.Checker
+	tools       *Tools
+	// project is nil without a cappu.json: the project tools are then not
+	// listed (see visible). projectDeps is what it is built with (tests inject
+	// sources).
+	project     *ProjectTools
+	projectDeps ProjectToolDeps
+	config      *config.Config
 
-	w      io.Writer
-	wmu    sync.Mutex
 	mtimes map[string]int64
 	// cpFingerprint/configMtime detect classpath and cappu.json changes
 	// between tool calls (see refresh).
 	cpFingerprint map[string]int64
 	configMtime   int64
+	// discoverError is the last failure to load a cappu.json that appeared
+	// after start, so it is logged once and not on every call.
+	discoverError string
 
 	registry []toolDef
+
+	w   io.Writer
+	wmu sync.Mutex
+	// structured is set once the client negotiated structuredOutputVersion.
+	structured atomic.Bool
+	// calls are the tool calls in flight, by request id, with what cancels
+	// each (notifications/cancelled); pending lets Run wait for them at EOF.
+	callsMu sync.Mutex
+	calls   map[string]context.CancelFunc
+	pending sync.WaitGroup
 }
 
 type toolDef struct {
 	name        string
 	description string
 	inputSchema map[string]any
-	// usesProgram requires a workspace refresh before the call (the file tools
-	// set it for the config reload alone).
+	// usesProgram requires a workspace refresh before the call.
 	usesProgram bool
 	handler     func(args json.RawMessage) (any, error)
+	// project is set instead of handler by a project tool. It gets the
+	// ProjectTools of the moment the call started and runs outside Server.mu.
+	project func(p *ProjectTools, args json.RawMessage) (any, error)
 }
 
 // NewServer builds the MCP server from the project config (may be nil).
 func NewServer(cfg *config.Config) *Server {
-	s := &Server{}
+	s := &Server{calls: map[string]context.CancelFunc{}}
 	s.rebuild(cfg)
 	s.registerTools()
 	return s
@@ -86,43 +133,65 @@ func NewServer(cfg *config.Config) *Server {
 // rebuild replaces the whole semantic state from cfg. A classpath or config
 // change cannot be patched incrementally (LoadClassPath never removes stubs
 // for classes that disappeared), so program, checker and tools are rebuilt
-// from scratch exactly like at startup. Tool handlers read s.tools/s.project
-// at call time, so registerTools need not re-run.
+// from scratch exactly like at startup. Tool handlers read s.tools at call
+// time and are handed s.project, so registerTools need not re-run. The project tools exist only
+// for a config read from a cappu.json.
 func (s *Server) rebuild(cfg *config.Config) {
 	s.config = cfg
 	s.program = compiler.NewProgram()
 	compiler.InstallJdkTypes(s.program, cfg)
-	if cfg != nil {
-		loadConfiguredSources(s.program, cfg)
-	}
-	s.checker = compiler.NewChecker(s.program)
-	// Language-level features are fixed by the configured release; recomputed on
-	// each rebuild so a cappu.json release change takes effect.
-	var release *int
-	if cfg != nil {
-		release = cfg.CompilerOptions.Release
-	}
-	layout := format.ImportOrderOptions{Style: "google"}
-	if s.config != nil {
-		layout = format.ImportOrderOptions{
-			Style:       s.config.FormatterOptions.Style,
-			ImportOrder: s.config.FormatterOptions.ImportOrder,
-		}
-	}
-	s.tools = NewToolsLayout(s.program, s.checker, services.NewLanguageFeatures(release), layout)
-	if cfg != nil {
-		s.project = NewProjectTools(cfg, ProjectToolDeps{})
-	}
+	s.mainProgram = nil
 	s.mtimes = map[string]int64{}
+	if cfg != nil {
+		if hasTestSources(cfg) {
+			s.mainProgram = compiler.NewProgram()
+			compiler.InstallJdkTypes(s.mainProgram, cfg)
+			compiler.LoadClassPath(s.mainProgram, mainClassPath(cfg))
+		}
+		compiler.LoadClassPath(s.program, s.classPath())
+		s.syncSources()
+	}
+	s.resetChecker()
+	s.project = nil
+	if cfg != nil && cfg.FromFile {
+		s.project = NewProjectTools(cfg, s.projectDeps)
+	}
 	s.cpFingerprint = nil
 	s.configMtime = 0
+	s.discoverError = ""
 	if cfg != nil {
-		s.cpFingerprint = classpathFingerprint(cfg)
+		s.cpFingerprint = classpathFingerprint(s.classPath())
 		if cfg.ConfigPath != "" {
 			if info, err := os.Stat(cfg.ConfigPath); err == nil {
 				s.configMtime = info.ModTime().UnixNano()
 			}
 		}
+	}
+}
+
+// resetChecker replaces the checker (and the tools over it). A checker caches
+// the types of nodes and symbols and the resolver the symbol of every name,
+// and neither invalidates them, so after a source change an untouched file
+// would keep resolving through a type that changed or disappeared; every
+// change of the program therefore starts from fresh ones.
+func (s *Server) resetChecker() {
+	compiler.ClearResolutionLinks()
+	s.checker = compiler.NewChecker(s.program)
+	// Language-level features are fixed by the configured release; recomputed on
+	// each rebuild so a cappu.json release change takes effect.
+	var release *int
+	layout := format.ImportOrderOptions{Style: "google"}
+	if s.config != nil {
+		release = s.config.CompilerOptions.Release
+		layout = format.ImportOrderOptions{
+			Style:       s.config.FormatterOptions.Style,
+			ImportOrder: s.config.FormatterOptions.ImportOrder,
+		}
+	}
+	features := services.NewLanguageFeatures(release)
+	s.tools = NewToolsLayout(s.program, s.checker, features, layout)
+	if s.mainProgram != nil {
+		s.tools.main = NewToolsLayout(s.mainProgram, compiler.NewChecker(s.mainProgram), features, layout)
 	}
 }
 
@@ -284,18 +353,22 @@ func (s *Server) registerTools() {
 	})
 
 	// File tools work on one file (or one class on the classPath) without the
-	// Java program; they refresh only so that a cappu.json change (classPath,
-	// formatterOptions) is loaded before they read s.config.
+	// Java program; they read s.config (classPath, formatterOptions), which is
+	// reloaded before every call.
 	boolean := map[string]any{"type": "boolean"}
 	s.registry = append(s.registry, toolDef{
 		name:        "decompile",
-		description: "Reconstruct Java source from a `.class` file (`file`, absolute or relative to the server's working directory), or from a class on the project's classPath by binary name (`className`, e.g. `com.acme.Foo$Bar`). `disasm` gives the bytecode in `javap -c -p` layout instead. A method the decompiler cannot reconstruct is left as a commented disassembly.",
-		inputSchema: objSchema(map[string]any{"file": str, "className": str, "disasm": boolean}),
+		description: "Reconstruct Java source from a `.class` file (`file`, absolute or relative to the server's working directory), or from a class by binary name (`className`, e.g. `com.acme.Foo$Bar`): on the project's classPath, or in any jar file given as `jar`. `jar` without a `className` lists the classes of the jar (`name`, `kind`, `access`); a pattern as `className` narrows the list (`com.acme.*`, `com.acme.**` with the packages below), which a large jar needs: the list is not cut short. `outline` leaves every body out (`/* left out */`): the declaration, fields and member signatures, far fewer tokens than the full source. `member` (or `className` as `Type#method`) returns only the methods of that name; `name(int, String)` or a descriptor `name(ILjava/lang/String;)V` picks one overload (erased parameter types, simple or qualified, as the outline prints them). `disasm` gives the bytecode in `javap -c -p` layout instead, also for one `member`. A method the decompiler cannot reconstruct is left as a commented disassembly.",
+		inputSchema: objSchema(map[string]any{"file": str, "className": str, "jar": str, "member": str, "outline": boolean, "disasm": boolean}),
 		usesProgram: true,
 		handler: func(args json.RawMessage) (any, error) {
 			var a DecompileArgs
 			sj(args, &a)
-			return DecompileTool(s.config, a)
+			var classPath []string
+			if s.config != nil {
+				classPath = s.classPath()
+			}
+			return DecompileTool(s.config, classPath, a)
 		},
 	})
 	s.registry = append(s.registry, toolDef{
@@ -312,41 +385,38 @@ func (s *Server) registerTools() {
 		},
 	})
 
-	if s.project == nil {
-		return
-	}
 	emptySchema := map[string]any{"type": "object", "properties": map[string]any{}}
 	s.registry = append(s.registry,
-		toolDef{name: "audit", description: "Scan the project's resolved dependencies (transitive) for known vulnerabilities (OSV).", inputSchema: emptySchema, handler: func(json.RawMessage) (any, error) { return s.project.Audit() }},
-		toolDef{name: "licenses", description: "List every resolved dependency and the license it ships under (best-effort SPDX).", inputSchema: emptySchema, handler: func(json.RawMessage) (any, error) {
-			rows, err := s.project.Licenses()
+		toolDef{name: "audit", description: "Scan the project's resolved dependencies (transitive) for known vulnerabilities (OSV).", inputSchema: emptySchema, project: func(p *ProjectTools, _ json.RawMessage) (any, error) { return p.Audit() }},
+		toolDef{name: "licenses", description: "List every resolved dependency and the license it ships under (best-effort SPDX).", inputSchema: emptySchema, project: func(p *ProjectTools, _ json.RawMessage) (any, error) {
+			rows, err := p.Licenses()
 			return map[string]any{"licenses": rows}, err
 		}},
-		toolDef{name: "search_packages", description: "Search the configured package sources; returns group:artifact:version coords.", inputSchema: objSchema(map[string]any{"query": str}, "query"), handler: func(args json.RawMessage) (any, error) {
+		toolDef{name: "search_packages", description: "Search the configured package sources; returns group:artifact:version coords.", inputSchema: objSchema(map[string]any{"query": str}, "query"), project: func(p *ProjectTools, args json.RawMessage) (any, error) {
 			var a struct {
 				Query string `json:"query"`
 			}
 			sj(args, &a)
-			matches, err := s.project.SearchPackages(a.Query)
+			matches, err := p.SearchPackages(a.Query)
 			return map[string]any{"matches": matches}, err
 		}},
-		toolDef{name: "outdated", description: "Declared dependencies with a newer conflict-free stable version available (preview of `cappu update`; writes nothing).", inputSchema: emptySchema, handler: func(json.RawMessage) (any, error) {
-			outdated, err := s.project.Outdated()
+		toolDef{name: "outdated", description: "Declared dependencies with a newer conflict-free stable version available (preview of `cappu update`; writes nothing).", inputSchema: emptySchema, project: func(p *ProjectTools, _ json.RawMessage) (any, error) {
+			outdated, err := p.Outdated()
 			return map[string]any{"outdated": outdated}, err
 		}},
-		toolDef{name: "latest_version", description: "The newest published version of a `group:artifact` across the sources.", inputSchema: objSchema(map[string]any{"coord": str}, "coord"), handler: func(args json.RawMessage) (any, error) {
+		toolDef{name: "latest_version", description: "The newest published version of a `group:artifact` across the sources.", inputSchema: objSchema(map[string]any{"coord": str}, "coord"), project: func(p *ProjectTools, args json.RawMessage) (any, error) {
 			var a struct {
 				Coord string `json:"coord"`
 			}
 			sj(args, &a)
-			return s.project.LatestVersion(a.Coord)
+			return p.LatestVersion(a.Coord)
 		}},
-		toolDef{name: "dependency_tree", description: "The resolved transitive dependency graph, or - with `coord` (group:artifact:version) - the path that pulls it onto the classpath.", inputSchema: objSchema(map[string]any{"coord": str}), handler: func(args json.RawMessage) (any, error) {
+		toolDef{name: "dependency_tree", description: "The resolved transitive dependency graph, or - with `coord` (group:artifact:version) - the path that pulls it onto the classpath.", inputSchema: objSchema(map[string]any{"coord": str}), project: func(p *ProjectTools, args json.RawMessage) (any, error) {
 			var a struct {
 				Coord string `json:"coord"`
 			}
 			sj(args, &a)
-			return s.project.DependencyTree(a.Coord)
+			return p.DependencyTree(a.Coord)
 		}},
 	)
 }
@@ -371,17 +441,20 @@ func refArg(args json.RawMessage) string {
 	return a.Ref
 }
 
-// refresh keeps tool results current with on-disk changes between calls.
-// A cappu.json edit reloads the config and rebuilds everything (malformed
-// edits keep the last good config, logged once); a classpath change (jar
-// added/removed/replaced, e.g. by `cappu install`) rebuilds too. Source
-// .java files are re-read individually by mtime. A config file appearing
-// (server started without one) or disappearing is deliberately not handled:
-// the tool list is a startup snapshot.
-func (s *Server) refresh() {
+// reloadConfig keeps the config current with cappu.json, before every tool
+// call and tools/list. An edit reloads it and rebuilds everything (malformed
+// edits keep the last good config, logged once). A server started without a
+// cappu.json looks for one where the CLI did at start (the working directory
+// and upward), so `cappu init` in a running session takes effect: the project
+// tools appear and the client is told that the tool list changed. Once a
+// cappu.json is loaded the server stays with that file: one disappearing, or
+// another one appearing closer to the working directory, is deliberately not
+// handled.
+func (s *Server) reloadConfig() {
 	if s.config == nil {
 		return
 	}
+	hadProject := s.project != nil
 	if s.config.ConfigPath != "" {
 		if info, err := os.Stat(s.config.ConfigPath); err == nil {
 			if mtime := info.ModTime().UnixNano(); mtime != s.configMtime {
@@ -396,49 +469,106 @@ func (s *Server) refresh() {
 				}
 			}
 		}
+	} else if next, lerr := config.Load("", s.config.BaseDir); lerr != nil {
+		if message := lerr.Error(); message != s.discoverError {
+			s.discoverError = message
+			fmt.Fprintf(os.Stderr, "cappu: %s (keeping the defaults)\n", lerr)
+		}
+	} else if next.ConfigPath != "" {
+		s.rebuild(next)
 	}
-	if fp := classpathFingerprint(s.config); !maps.Equal(fp, s.cpFingerprint) {
+	if (s.project != nil) != hadProject {
+		s.notify("notifications/tools/list_changed", nil)
+	}
+}
+
+// refresh keeps tool results current with on-disk changes between calls, after
+// reloadConfig: a classpath change (jar added/removed/replaced, e.g. by `cappu
+// install`) rebuilds everything, and so does the first test source appearing
+// or the last one going away. Source .java files are synced individually (see
+// syncSources).
+func (s *Server) refresh() {
+	if s.config == nil {
+		return
+	}
+	if hasTestSources(s.config) != (s.mainProgram != nil) || !maps.Equal(classpathFingerprint(s.classPath()), s.cpFingerprint) {
 		s.rebuild(s.config)
 	}
-	for _, p := range s.config.CompilerOptions.SourcePaths {
-		base := s.config.ResolvePath(p)
+	if s.syncSources() {
+		s.resetChecker()
+	}
+}
+
+// syncSources brings the project files of the programs in line with the .java
+// files under the source directories: new and changed ones (by mtime) are
+// (re)read, and one that disappeared is removed, so its types leave the index.
+// Test sources go into s.program alone. It reports whether anything changed.
+func (s *Server) syncSources() bool {
+	changed := false
+	seen := map[string]bool{}
+	programs := []*compiler.Program{s.program}
+	if s.mainProgram != nil {
+		programs = append(programs, s.mainProgram)
+	}
+	sync := func(base string, into []*compiler.Program) {
 		_ = filepath.WalkDir(base, func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".java") {
 				return nil
 			}
-			info, ierr := d.Info()
+			// Stat, not d.Info: a symlink counts by its target, so a dangling
+			// one is gone and an edited target is re-read.
+			info, ierr := os.Stat(path)
 			if ierr != nil {
 				return nil
 			}
+			seen[path] = true
 			mtime := info.ModTime().UnixNano()
-			if s.mtimes[path] == mtime {
+			if known, ok := s.mtimes[path]; ok && known == mtime {
 				return nil
 			}
 			text, rerr := os.ReadFile(path)
 			if rerr != nil {
 				return nil
 			}
-			s.program.AddProjectFile(pathToURI(filepath.ToSlash(path)), string(text))
+			for _, program := range into {
+				program.AddProjectFile(pathToURI(filepath.ToSlash(path)), string(text))
+			}
 			s.mtimes[path] = mtime
+			changed = true
 			return nil
 		})
 	}
+	for _, base := range sourceDirs(s.config) {
+		sync(base, programs)
+	}
+	if s.mainProgram != nil {
+		sync(testSourceDir(s.config), programs[:1])
+	}
+	for path := range s.mtimes {
+		if !seen[path] {
+			for _, program := range programs {
+				program.RemoveProjectFile(pathToURI(filepath.ToSlash(path)))
+			}
+			delete(s.mtimes, path)
+			changed = true
+		}
+	}
+	return changed
 }
 
 // classpathFingerprint maps every .jar/.class file reachable from the
-// config's classPath entries to its mtime - exactly the set LoadClassPath
-// reads. Map inequality means the classpath changed (add, remove, replace);
-// directory mtimes are deliberately not used (unreliable for nested changes).
+// classpath entries to its mtime - exactly the set LoadClassPath reads. Map
+// inequality means the classpath changed (add, remove, replace); directory
+// mtimes are deliberately not used (unreliable for nested changes).
 // Port of src/workspace.ts classpathFingerprint.
-func classpathFingerprint(cfg *config.Config) map[string]int64 {
+func classpathFingerprint(entries []string) map[string]int64 {
 	fp := map[string]int64{}
 	stat := func(path string) {
 		if info, err := os.Stat(path); err == nil {
 			fp[path] = info.ModTime().UnixNano()
 		}
 	}
-	for _, p := range cfg.CompileClassPath() {
-		entry := cfg.ResolvePath(p)
+	for _, entry := range entries {
 		if strings.HasSuffix(entry, ".jar") {
 			stat(entry)
 			continue
@@ -456,36 +586,74 @@ func classpathFingerprint(cfg *config.Config) map[string]int64 {
 	return fp
 }
 
-// loadConfiguredSources registers the config's classPath (.class stubs) and
-// sourcePaths (.java sources, plus the generated-sources tree) into a program
-// at startup. Port of loadConfiguredPaths in src/compiler/compiler.ts (as used
-// by src/services/mcpServer.ts).
-func loadConfiguredSources(program *compiler.Program, cfg *config.Config) {
-	var classPaths []string
+// mainClassPath are the resolved classpath entries main code compiles against.
+func mainClassPath(cfg *config.Config) []string {
+	var entries []string
 	for _, p := range cfg.CompileClassPath() {
-		classPaths = append(classPaths, cfg.ResolvePath(p))
+		entries = append(entries, cfg.ResolvePath(p))
 	}
-	compiler.LoadClassPath(program, classPaths)
-	// .cappu/generated-sources/sources (annotation-processor output) is an
-	// implicit extra source path; absent until the first processing compile.
-	sourceDirs := make([]string, 0, len(cfg.CompilerOptions.SourcePaths)+1)
+	return entries
+}
+
+// classPath are the entries s.program is loaded from: the main classpath and,
+// with test sources, what `cappu test` adds for them (the runtimeOnly and test
+// dependencies), so JUnit types resolve too. The class output directories are
+// left out, as the sources themselves are loaded; so are the test resources,
+// which LoadClassPath would search for fixture jars and classes that no
+// compile sees, and a jar under a directory entry, which it walks anyway.
+func (s *Server) classPath() []string {
+	entries := mainClassPath(s.config)
+	if s.mainProgram == nil {
+		return entries
+	}
+	covered := map[string]bool{
+		jtest.TestClassesDir(s.config):                       true,
+		jtest.MainClassesDir(s.config):                       true,
+		s.config.ResolvePath(config.DefaultTestResourcePath): true,
+	}
+	for _, entry := range entries {
+		covered[entry] = true
+	}
+	for _, entry := range jtest.TestRuntimeClassPath(s.config) {
+		if covered[entry] || (strings.HasSuffix(entry, ".jar") && covered[filepath.Dir(entry)]) {
+			continue
+		}
+		covered[entry] = true
+		entries = append(entries, entry)
+	}
+	return entries
+}
+
+func testSourceDir(cfg *config.Config) string {
+	return cfg.ResolvePath(config.DefaultTestSourcePath)
+}
+
+// hasTestSources reports whether the test source directory holds a .java
+// file. `cappu init` creates the directory, and without a test in it the
+// second program would cost its memory for nothing.
+func hasTestSources(cfg *config.Config) bool {
+	found := false
+	_ = filepath.WalkDir(testSourceDir(cfg), func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(path, ".java") {
+			found = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return found
+}
+
+// sourceDirs are the directories whose .java files make up the project: the
+// config's sourcePaths plus .cappu/generated-sources/sources
+// (annotation-processor output), an implicit extra source path that is absent
+// until the first processing compile. Port of loadConfiguredPaths in
+// src/compiler/compiler.ts (as used by src/services/mcpServer.ts).
+func sourceDirs(cfg *config.Config) []string {
+	dirs := make([]string, 0, len(cfg.CompilerOptions.SourcePaths)+1)
 	for _, p := range cfg.CompilerOptions.SourcePaths {
-		sourceDirs = append(sourceDirs, cfg.ResolvePath(p))
+		dirs = append(dirs, cfg.ResolvePath(p))
 	}
-	sourceDirs = append(sourceDirs, processors.GeneratedSourcesDir(cfg))
-	for _, base := range sourceDirs {
-		_ = filepath.WalkDir(base, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".java") {
-				return nil
-			}
-			text, rerr := os.ReadFile(path)
-			if rerr != nil {
-				return nil
-			}
-			program.AddProjectFile(pathToURI(filepath.ToSlash(path)), string(text))
-			return nil
-		})
-	}
+	return append(dirs, processors.GeneratedSourcesDir(cfg))
 }
 
 // --- transport (newline-delimited JSON-RPC 2.0) ------------------------------
@@ -497,7 +665,9 @@ type mcpRequest struct {
 	Params  json.RawMessage `json:"params"`
 }
 
-// Run reads newline-delimited JSON-RPC requests and serves them until EOF.
+// Run reads newline-delimited JSON-RPC requests and serves them until EOF,
+// then waits for the calls still running, so piped-in requests are all
+// answered.
 func (s *Server) Run(reader io.Reader, writer io.Writer) error {
 	s.w = writer
 	scanner := bufio.NewScanner(reader)
@@ -513,6 +683,7 @@ func (s *Server) Run(reader io.Reader, writer io.Writer) error {
 		}
 		s.dispatch(req)
 	}
+	s.pending.Wait()
 	return scanner.Err()
 }
 
@@ -529,24 +700,56 @@ func (s *Server) dispatch(req mcpRequest) {
 		if slices.Contains(supportedProtocolVersions, init.ProtocolVersion) {
 			version = init.ProtocolVersion
 		}
+		s.structured.Store(version == structuredOutputVersion)
 		s.reply(req.ID, map[string]any{
 			"protocolVersion": version,
-			"capabilities":    map[string]any{"tools": map[string]any{}},
-			"serverInfo":      map[string]any{"name": "cappu", "version": "1.0.0"},
+			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": true}},
+			"serverInfo":      map[string]any{"name": "cappu", "version": buildmeta.Version},
 			"instructions":    instructions,
 		})
 	case "notifications/initialized", "initialized":
 		// notification: no response
 	case "ping":
 		s.reply(req.ID, map[string]any{})
-	case "tools/list":
-		var tools []map[string]any
-		for _, t := range s.registry {
-			tools = append(tools, map[string]any{"name": t.name, "description": t.description, "inputSchema": t.inputSchema})
+	case "notifications/cancelled":
+		var cancelled struct {
+			RequestID json.RawMessage `json:"requestId"`
 		}
-		s.reply(req.ID, map[string]any{"tools": tools})
+		sj(req.Params, &cancelled)
+		s.callsMu.Lock()
+		if cancel, ok := s.calls[callKey(cancelled.RequestID)]; ok {
+			cancel()
+		}
+		s.callsMu.Unlock()
+	case "tools/list":
+		// Off the read loop like a tool call: it waits for the lock, and a ping
+		// must not wait with it.
+		s.pending.Go(func() { s.handleToolsList(req) })
 	case "tools/call":
-		s.handleToolCall(req)
+		// Registered before the next line is read, so a cancellation that
+		// follows at once finds the call.
+		ctx, cancel := context.WithCancel(context.Background())
+		key := callKey(req.ID)
+		s.callsMu.Lock()
+		_, running := s.calls[key]
+		if !running {
+			s.calls[key] = cancel
+		}
+		s.callsMu.Unlock()
+		if running {
+			// Two calls under one id could not be told apart, neither by the
+			// client nor by a cancellation.
+			cancel()
+			s.replyError(req.ID, -32600, "a request with this id is still running")
+			return
+		}
+		s.pending.Go(func() {
+			s.handleToolCall(ctx, req)
+			s.callsMu.Lock()
+			delete(s.calls, key)
+			s.callsMu.Unlock()
+			cancel()
+		})
 	default:
 		if len(req.ID) > 0 {
 			s.replyError(req.ID, -32601, "method not found: "+req.Method)
@@ -554,32 +757,148 @@ func (s *Server) dispatch(req mcpRequest) {
 	}
 }
 
-func (s *Server) handleToolCall(req mcpRequest) {
+// callKey names a request by its id as sent (a number or a string).
+func callKey(id json.RawMessage) string {
+	return string(bytes.TrimSpace(id))
+}
+
+// visible reports whether a tool is on offer: the project tools only with a
+// cappu.json.
+func (s *Server) visible(t toolDef) bool {
+	return t.project == nil || s.project != nil
+}
+
+func (s *Server) handleToolsList(req mcpRequest) {
+	s.mu.Lock()
+	s.reloadConfig()
+	tools := []map[string]any{}
+	for _, t := range s.registry {
+		if !s.visible(t) {
+			continue
+		}
+		meta := toolMetas[t.name]
+		tool := map[string]any{
+			"name":        t.name,
+			"title":       meta.title,
+			"description": t.description,
+			"inputSchema": t.inputSchema,
+			// The server never writes or runs anything, so every tool is
+			// read-only; openWorldHint defaults to true and is spelled out.
+			// The title is repeated where a 2025-03-26 client looks for it.
+			"annotations": map[string]any{"title": meta.title, "readOnlyHint": true, "openWorldHint": meta.openWorld},
+		}
+		if s.structured.Load() {
+			tool["outputSchema"] = schemaOf(reflect.TypeOf(meta.output), nil)
+		}
+		tools = append(tools, tool)
+	}
+	s.mu.Unlock()
+	s.reply(req.ID, map[string]any{"tools": tools})
+}
+
+// handleToolCall runs one tool call and answers it, unless the client
+// cancelled it meanwhile: then it gets no response. A cancelled call that
+// still waits for the lock does no work; one that is already running finishes
+// (neither the checker nor the package sources can be interrupted) and its
+// result is dropped.
+func (s *Server) handleToolCall(ctx context.Context, req mcpRequest) {
 	var params struct {
 		Name      string          `json:"name"`
 		Arguments json.RawMessage `json:"arguments"`
+		Meta      struct {
+			ProgressToken json.RawMessage `json:"progressToken"`
+		} `json:"_meta"`
 	}
 	sj(req.Params, &params)
+	stopProgress := s.reportProgress(ctx, params.Meta.ProgressToken, params.Name)
+	result, err := s.callTool(ctx, params.Name, params.Arguments)
+	stopProgress()
+	switch {
+	case ctx.Err() != nil:
+	case err != nil:
+		s.replyError(req.ID, -32602, err.Error())
+	default:
+		s.reply(req.ID, result)
+	}
+}
+
+// callTool is the result of a tool call, or the error of a call that is
+// invalid as a request (unknown tool, bad arguments).
+func (s *Server) callTool(ctx context.Context, name string, args json.RawMessage) (map[string]any, error) {
+	s.mu.Lock()
+	locked := true
+	unlock := func() {
+		if locked {
+			locked = false
+			s.mu.Unlock()
+		}
+	}
+	defer unlock()
+	if ctx.Err() != nil {
+		return nil, nil
+	}
+	s.reloadConfig()
 	for _, t := range s.registry {
-		if t.name != params.Name {
+		if t.name != name || !s.visible(t) {
 			continue
 		}
-		if err := validateArgs(t, params.Arguments); err != nil {
-			s.replyError(req.ID, -32602, err.Error())
-			return
+		if err := validateArgs(t, args); err != nil {
+			return nil, err
 		}
-		if t.usesProgram {
-			s.refresh()
+		var data any
+		var err error
+		if t.project != nil {
+			project := s.project
+			unlock()
+			data, err = t.project(project, args)
+		} else {
+			if t.usesProgram {
+				s.refresh()
+			}
+			data, err = t.handler(args)
 		}
-		data, err := t.handler(params.Arguments)
 		if err != nil {
-			s.reply(req.ID, toolText(map[string]any{"error": err.Error()}, true))
-			return
+			return toolText(map[string]any{"error": err.Error()}, true), nil
 		}
-		s.reply(req.ID, toolText(data, false))
-		return
+		result := toolText(data, false)
+		if s.structured.Load() {
+			result["structuredContent"] = data
+		}
+		return result, nil
 	}
-	s.replyError(req.ID, -32602, "unknown tool: "+params.Name)
+	return nil, errors.New("unknown tool: " + name)
+}
+
+// reportProgress sends notifications/progress for a call whose client passed
+// a progressToken, every progressInterval until the call is cancelled or the
+// returned stop is called (which is before the call is answered: a token is
+// only valid while its request runs). No tool knows how far along it is, so the progress is the
+// count of intervals the call has been running: a sign of life that lets the
+// client keep a slow `audit` from timing out.
+func (s *Server) reportProgress(ctx context.Context, token json.RawMessage, name string) (stop func()) {
+	if len(token) == 0 || string(token) == "null" {
+		return func() {}
+	}
+	done := make(chan struct{})
+	var reporter sync.WaitGroup
+	reporter.Go(func() {
+		ticker := time.NewTicker(progressInterval)
+		defer ticker.Stop()
+		for progress := 1; ; progress++ {
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				s.notify("notifications/progress", map[string]any{"progressToken": token, "progress": progress, "message": name + " is running"})
+			}
+		}
+	})
+	return func() {
+		close(done)
+		reporter.Wait()
+	}
 }
 
 // validateArgs enforces the tool's declared required fields and property
@@ -645,7 +964,18 @@ func (s *Server) reply(id json.RawMessage, result any) {
 }
 
 func (s *Server) replyError(id json.RawMessage, code int, message string) {
+	if len(id) == 0 {
+		return // notification
+	}
 	s.write(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": code, "message": message}})
+}
+
+func (s *Server) notify(method string, params any) {
+	msg := map[string]any{"jsonrpc": "2.0", "method": method}
+	if params != nil {
+		msg["params"] = params
+	}
+	s.write(msg)
 }
 
 func (s *Server) write(msg any) {

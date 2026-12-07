@@ -23,16 +23,39 @@ import (
 type DecompileArgs struct {
 	// File is the path to a `.class` file.
 	File *string `json:"file"`
-	// ClassName is the binary name of a class on the configured classPath
-	// (`com.acme.Foo$Bar`).
+	// ClassName is the binary name of a class (`com.acme.Foo$Bar`): on the
+	// configured classPath, or in Jar when that is given. `Type#method` names
+	// a member of it, as Member does. With Jar, a pattern (`com.acme.*`)
+	// narrows the listing.
 	ClassName *string `json:"className"`
+	// Jar is the path to a jar file, on the classPath or not. Without a
+	// ClassName naming one class, the result is the list of its classes.
+	Jar *string `json:"jar"`
+	// Member narrows the result to the methods of that name: `name`,
+	// `name(int, String)` or `name(ILjava/lang/String;)V` to pick an overload.
+	Member *string `json:"member"`
+	// Outline leaves every body out: declarations and signatures only.
+	Outline bool `json:"outline"`
 	// Disasm asks for bytecode in `javap -c -p` layout instead of source.
 	Disasm bool `json:"disasm"`
 }
 
-// DecompileResult is the `decompile` tool's result.
+// JarClassInfo is one class of a jar's listing.
+type JarClassInfo struct {
+	// Name is the binary name (`com.acme.Foo$Bar`), as ClassName takes it.
+	Name string `json:"name"`
+	// Kind is class, interface, enum, record, annotation, module or package.
+	Kind string `json:"kind"`
+	// Access is public, protected, private or package.
+	Access string `json:"access"`
+}
+
+// DecompileResult is the `decompile` tool's result: Source, or for the
+// listing of a jar its Classes and the entries that could not be read.
 type DecompileResult struct {
-	Source string `json:"source"`
+	Source   string         `json:"source"`
+	Classes  []JarClassInfo `json:"classes,omitzero"` // a jar without classes lists none: []
+	Problems []string       `json:"problems,omitempty"`
 }
 
 // FormatResult is the `format` tool's result.
@@ -63,28 +86,44 @@ func readFile(file string) ([]byte, error) {
 	return b, nil
 }
 
-// findClass is the bytes of className from the config's classPath: a jar entry
-// (the jar given directly, or found anywhere under a directory entry, in path
-// order), or the `.class` at its binary-name path under a directory entry.
-func findClass(cfg *config.Config, className string) ([]byte, error) {
+// openJar reads a jar the way `cappu decompile` does (compiler.OpenJar): a
+// multi-release jar gives the classes of the project's compilerOptions.release,
+// and the newest ones when there is no project or it names no release.
+func openJar(cfg *config.Config, path string) (*compiler.Jar, error) {
+	data, err := readFile(path)
+	if err != nil {
+		return nil, err
+	}
+	release := 0
+	if cfg != nil && cfg.CompilerOptions.Release != nil {
+		release = *cfg.CompilerOptions.Release
+	}
+	jar, err := compiler.OpenJar(data, release)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return jar, nil
+}
+
+// findClass is the bytes of className from classPath, the resolved entries
+// the server's program is loaded from: a jar entry (the jar given directly, or
+// found anywhere under a directory entry, in path order), or the `.class` at
+// its binary-name path under a directory entry.
+func findClass(cfg *config.Config, classPath []string, className string) ([]byte, error) {
 	if cfg == nil {
 		return nil, errors.New("className needs a project config (cappu.json) with a classPath")
 	}
-	entryName := strings.ReplaceAll(className, ".", "/") + ".class"
-	inJar := func(jar string) []byte {
-		data, err := os.ReadFile(jar)
+	binaryName := strings.ReplaceAll(className, ".", "/")
+	entryName := binaryName + ".class"
+	inJar := func(path string) []byte {
+		jar, err := openJar(cfg, path)
 		if err != nil {
 			return nil // an unreadable jar matches nothing
 		}
-		for _, entry := range compiler.ReadZipEntries(data) {
-			if entry.Name == entryName {
-				return entry.Read()
-			}
-		}
-		return nil
+		b, _ := jar.Read(binaryName)
+		return b
 	}
-	for _, raw := range cfg.CompileClassPath() {
-		entry := cfg.ResolvePath(raw)
+	for _, entry := range classPath {
 		if strings.HasSuffix(entry, ".jar") {
 			if b := inJar(entry); b != nil {
 				return b, nil
@@ -122,45 +161,121 @@ func thisClassOf(b []byte) string {
 	return read.ThisClass
 }
 
-// decompileToSource is cli.DecompileToSource (that package wires `cappu mcp`,
-// so this one cannot import it): the formatter lays out the decompiler's rough
-// text, and a body it refuses stays unformatted.
-func decompileToSource(b []byte, siblings compiler.Siblings) (string, error) {
-	source, err := compiler.DecompileWith(b, siblings)
+// formatted is cli.DecompileToSource's second half (that package wires `cappu
+// mcp`, so this one cannot import it): the formatter lays out the decompiler's
+// rough text, and a body it refuses stays unformatted.
+func formatted(source string, err error) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	formatted, err := format.FormatSource(source, format.FormatOptions{}, "")
+	laidOut, err := format.FormatSource(source, format.FormatOptions{}, "")
 	if err != nil {
 		return source, nil
 	}
-	return formatted, nil
+	return laidOut, nil
 }
 
-// DecompileTool is the `decompile` tool.
-func DecompileTool(cfg *config.Config, args DecompileArgs) (DecompileResult, error) {
-	file, className := "", ""
+// listClasses is the `decompile` tool for a jar and no single class: what the
+// jar holds, narrowed by pattern (`com.acme.*`) when there is one. A local or
+// anonymous class is left out - it is read as part of the class around it.
+func listClasses(jar *compiler.Jar, pattern string) DecompileResult {
+	matches := func(string) bool { return true }
+	if pattern != "" {
+		matches = compiler.ClassNamePattern(pattern)
+	}
+	classes, problems := jar.Classes()
+	result := DecompileResult{Classes: []JarClassInfo{}}
+	for _, class := range classes {
+		if !class.Local && matches(class.Name) {
+			result.Classes = append(result.Classes, JarClassInfo{
+				Name: strings.ReplaceAll(class.Name, "/", "."), Kind: class.Kind, Access: class.Access,
+			})
+		}
+	}
+	for _, problem := range problems {
+		result.Problems = append(result.Problems, problem.Entry+": "+problem.Err.Error())
+	}
+	return result
+}
+
+// DecompileTool is the `decompile` tool. What it reads is whatever someone
+// packed: a class the decompiler trips over is that call's error, not the end
+// of the server.
+func DecompileTool(cfg *config.Config, classPath []string, args DecompileArgs) (result DecompileResult, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			result, err = DecompileResult{}, fmt.Errorf("the class cannot be read back (%v)", r)
+		}
+	}()
+	return decompileTool(cfg, classPath, args)
+}
+
+func decompileTool(cfg *config.Config, classPath []string, args DecompileArgs) (DecompileResult, error) {
+	file, className, jarPath, member := "", "", "", ""
 	if args.File != nil {
 		file = *args.File
 	}
 	if args.ClassName != nil {
 		className = *args.ClassName
 	}
-	if (file == "") == (className == "") {
-		return DecompileResult{}, errors.New("give exactly one of file or className")
+	if args.Jar != nil {
+		jarPath = *args.Jar
+	}
+	if args.Member != nil {
+		member = *args.Member
+	}
+	// `Type#method` names a member the way the other tools' refs do.
+	if class, named, ok := strings.Cut(className, "#"); ok {
+		if member != "" {
+			return DecompileResult{}, errors.New("give the member once: in className (Type#method) or as member")
+		}
+		if class == "" || named == "" {
+			return DecompileResult{}, fmt.Errorf("className %q: Type#method needs a class and a method name", className)
+		}
+		className, member = class, named
+	}
+	if (file == "") == (className == "" && jarPath == "") {
+		return DecompileResult{}, errors.New("give exactly one of file or className (a jar may come with className; alone it lists its classes)")
+	}
+	if args.Outline && (args.Disasm || member != "") {
+		return DecompileResult{}, errors.New("outline goes with neither disasm nor member")
 	}
 	var b []byte
 	var err error
-	// The classes javac wrote beside this one: next to the file, or on the
-	// same classPath the class itself came from.
+	// The classes javac wrote beside this one: next to the file, in the jar,
+	// or on the same classPath the class itself came from.
 	var siblings compiler.Siblings
-	if file != "" {
+	switch {
+	case file != "":
 		b, err = readFile(file)
 		siblings = compiler.SiblingsBeside(file, thisClassOf(b))
-	} else {
-		b, err = findClass(cfg, className)
+	case jarPath != "":
+		jar, err := openJar(cfg, jarPath)
+		if err != nil {
+			return DecompileResult{}, err
+		}
+		if className == "" || strings.Contains(className, "*") {
+			if args.Outline || args.Disasm || member != "" {
+				return DecompileResult{}, errors.New("outline, disasm and member need the className of one class")
+			}
+			return listClasses(jar, className), nil
+		}
+		binaryName := strings.ReplaceAll(className, ".", "/")
+		found, ok := jar.Read(binaryName)
+		if !ok {
+			// A class under a prefix (`BOOT-INF/classes/`) is known by its
+			// name once every class was read.
+			jar.Classes()
+			found, ok = jar.Read(binaryName)
+		}
+		if !ok {
+			return DecompileResult{}, fmt.Errorf("class %s not found in %s", className, jarPath)
+		}
+		b, siblings = found, jar.Read
+	default:
+		b, err = findClass(cfg, classPath, className)
 		siblings = func(binaryName string) ([]byte, bool) {
-			b, err := findClass(cfg, strings.ReplaceAll(binaryName, "/", "."))
+			b, err := findClass(cfg, classPath, strings.ReplaceAll(binaryName, "/", "."))
 			return b, err == nil
 		}
 	}
@@ -168,10 +283,17 @@ func DecompileTool(cfg *config.Config, args DecompileArgs) (DecompileResult, err
 		return DecompileResult{}, err
 	}
 	var text string
-	if args.Disasm {
+	switch {
+	case member != "" && args.Disasm:
+		text, err = compiler.DisassembleMember(b, member)
+	case member != "":
+		text, err = formatted(compiler.DecompileMember(b, siblings, member))
+	case args.Outline:
+		text, err = formatted(compiler.DecompileOutline(b, siblings))
+	case args.Disasm:
 		text, err = compiler.Disassemble(b)
-	} else {
-		text, err = decompileToSource(b, siblings)
+	default:
+		text, err = formatted(compiler.DecompileWith(b, siblings))
 	}
 	if err != nil {
 		// A class-file error names what it was read from, like the I/O ones.

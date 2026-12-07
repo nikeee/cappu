@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -541,6 +542,47 @@ func TestLoadRejectsSchemelessSourceAndNull(t *testing.T) {
 	} {
 		if _, err := Load(writeConfig(t, tc.body), ""); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want one containing %q", tc.body, err, tc.want)
+		}
+	}
+}
+
+// runOptions and testOptions carry the JVM arguments and environment of the
+// program and of the tests (nikeee/cappu#87).
+func TestJvmArgsAndEnv(t *testing.T) {
+	cfg, err := Load(writeConfig(t, `{}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.RunOptions.JvmArgs == nil || len(cfg.RunOptions.JvmArgs) != 0 || cfg.RunOptions.Env == nil ||
+		cfg.TestOptions.JvmArgs == nil || len(cfg.TestOptions.JvmArgs) != 0 || cfg.TestOptions.Env == nil {
+		t.Errorf("defaults must be empty, not nil: %+v %+v", cfg.RunOptions, cfg.TestOptions)
+	}
+	cfg, err = Load(writeConfig(t, `{
+		"runOptions": { "jvmArgs": ["-Xmx1g", "-Dapp.mode=dev"], "env": { "PORT": "8080" } },
+		"testOptions": { "jvmArgs": ["--add-opens=java.base/java.lang=ALL-UNNAMED"], "env": { "DB_URL": "jdbc:h2:mem:t", "EMPTY": "" } }
+	}`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(cfg.RunOptions.JvmArgs, []string{"-Xmx1g", "-Dapp.mode=dev"}) || !maps.Equal(cfg.RunOptions.Env, map[string]string{"PORT": "8080"}) {
+		t.Errorf("runOptions = %+v", cfg.RunOptions)
+	}
+	if !slices.Equal(cfg.TestOptions.JvmArgs, []string{"--add-opens=java.base/java.lang=ALL-UNNAMED"}) ||
+		!maps.Equal(cfg.TestOptions.Env, map[string]string{"DB_URL": "jdbc:h2:mem:t", "EMPTY": ""}) {
+		t.Errorf("testOptions = %+v", cfg.TestOptions)
+	}
+	for _, section := range []string{"runOptions", "testOptions"} {
+		_, err := Load(writeConfig(t, `{ "`+section+`": { "jvmArgs": ["-Xmx1g", ""] } }`), "")
+		if err == nil || !strings.Contains(err.Error(), section+".jvmArgs[1]: must not be empty") {
+			t.Errorf("%s empty JVM argument: err = %v", section, err)
+		}
+	}
+	for section, want := range map[string]string{"runOptions": "runOptions.env", "testOptions": "testOptions.env"} {
+		for _, name := range []string{"", "A=B"} {
+			_, err := Load(writeConfig(t, `{ "`+section+`": { "env": { "`+name+`": "x" } } }`), "")
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s env name %q: err = %v", section, name, err)
+			}
 		}
 	}
 }

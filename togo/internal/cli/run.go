@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/nikeee/cappu/internal/build"
@@ -67,8 +68,15 @@ func DetectMainClasses(written []string, outDir string) []string {
 // instead of dropping the user to a raw `java -jar dist/<name>.jar`. Compiles to
 // a private .cappu/run-build/classes tree (no jar packaging), assembles the
 // runtime classpath from it plus the configured dependency classPath, and execs
-// the same java the test runner resolves. Port of src/cli/run.ts.
-func RunRun(args []string, cfg *config.Config) int {
+// the same java the test runner resolves. The JVM gets runOptions.jvmArgs,
+// then jvmArgs (this run's --jvm-arg values), and runOptions.env. Port of
+// src/cli/run.ts.
+func RunRun(args, jvmArgs []string, cfg *config.Config) int {
+	// java would take an empty argument for the main class
+	if slices.Contains(jvmArgs, "") {
+		fmt.Fprintln(os.Stderr, "cappu: --jvm-arg must not be empty")
+		return 2
+	}
 	sources := build.SourceJavaFiles(cfg)
 	if len(sources) == 0 {
 		fmt.Fprintln(os.Stderr, "cappu: no .java files under the configured sourcePaths")
@@ -99,8 +107,12 @@ func RunRun(args []string, cfg *config.Config) int {
 	}
 
 	classPath := append([]string{outDir}, build.RuntimeClassPath(cfg)...)
-	cmdArgs := append([]string{"-cp", strings.Join(classPath, string(os.PathListSeparator)), mainClass}, args...)
+	cmdArgs := append([]string{}, cfg.RunOptions.JvmArgs...)
+	cmdArgs = append(cmdArgs, jvmArgs...)
+	cmdArgs = append(cmdArgs, "-cp", strings.Join(classPath, string(os.PathListSeparator)), mainClass)
+	cmdArgs = append(cmdArgs, args...)
 	cmd := exec.Command(testing.ResolveJava(cfg), cmdArgs...)
+	cmd.Env = testing.Environ(cfg.RunOptions.Env)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		var exit *exec.ExitError

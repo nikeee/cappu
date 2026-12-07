@@ -211,6 +211,50 @@
         "coverage": {
           "default": false,
           "type": "boolean"
+        },
+        "jvmArgs": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "env": {
+          "default": {},
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[^=]+$"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "runOptions": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "jvmArgs": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "env": {
+          "default": {},
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[^=]+$"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
         }
       }
     },

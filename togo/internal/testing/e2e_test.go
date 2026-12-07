@@ -59,7 +59,7 @@ class SampleTest {
 		t.Fatalf("javac failed: %v\n%s", err, out)
 	}
 
-	run := exec.Command(ResolveJava(cfg), TestRunArgs(cfg, launcher, "")...)
+	run := exec.Command(ResolveJava(cfg), TestRunArgs(cfg, launcher, "", nil, Selection{})...)
 	if out, err := run.CombinedOutput(); err != nil {
 		t.Fatalf("launcher run failed: %v\n%s", err, out)
 	}
@@ -148,7 +148,7 @@ class SampleTest {
 	if err := os.MkdirAll(reportsDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	run := exec.Command(ResolveJava(cfg), TestRunArgs(cfg, launcher, agent)...)
+	run := exec.Command(ResolveJava(cfg), TestRunArgs(cfg, launcher, agent, nil, Selection{})...)
 	if out, err := run.CombinedOutput(); err != nil {
 		t.Fatalf("launcher run failed: %v\n%s", err, out)
 	}

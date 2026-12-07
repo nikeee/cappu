@@ -7,6 +7,7 @@ package dap
 type Capabilities struct {
 	SupportsConfigurationDoneRequest bool `json:"supportsConfigurationDoneRequest,omitempty"`
 	SupportsTerminateRequest         bool `json:"supportsTerminateRequest,omitempty"`
+	SupportsSetVariable              bool `json:"supportsSetVariable,omitempty"`
 }
 
 type LaunchArguments struct {
@@ -77,10 +78,21 @@ type Variable struct {
 	Value              string `json:"value"`
 	Type               string `json:"type,omitempty"`
 	VariablesReference int    `json:"variablesReference"`
+	IndexedVariables   int    `json:"indexedVariables,omitempty"`
 }
 
+// VariablesArguments names the variables to read. Start and Count page the
+// indexed children (array elements); a Count of 0 asks for all of them.
 type VariablesArguments struct {
 	VariablesReference int `json:"variablesReference"`
+	Start              int `json:"start,omitempty"`
+	Count              int `json:"count,omitempty"`
+}
+
+type SetVariableArguments struct {
+	VariablesReference int    `json:"variablesReference"`
+	Name               string `json:"name"`
+	Value              string `json:"value"`
 }
 
 type ThreadArgument struct {
@@ -129,6 +141,13 @@ type ScopesResponseBody struct {
 
 type VariablesResponseBody struct {
 	Variables []Variable `json:"variables"`
+}
+
+type SetVariableResponseBody struct {
+	Value              string `json:"value"`
+	Type               string `json:"type,omitempty"`
+	VariablesReference int    `json:"variablesReference"`
+	IndexedVariables   int    `json:"indexedVariables,omitempty"`
 }
 
 type SetBreakpointsResponseBody struct {

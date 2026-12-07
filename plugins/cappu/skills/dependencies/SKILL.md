@@ -149,7 +149,7 @@ override with `CAPPU_PACKAGE_STORE`) against the recorded hashes;
 
 When the cappu MCP server is attached (`mcp__cappu__*` tools), prefer these
 read-only tools over shelling out; they exist only when the server found a
-`cappu.json`: `search_packages(query)`, `latest_version("g:a")`,
+`cappu.json` (one created later is picked up on the next call): `search_packages(query)`, `latest_version("g:a")`,
 `dependency_tree(coord?)`, `outdated()`, `audit()`, `licenses()`. In the Go
 build, `audit()` marks an ignored advisory with `ignored: "<reason>"` and lists
 unmatched entries in `staleIgnores`. Anything that

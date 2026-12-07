@@ -48,6 +48,9 @@ feature gaps behind these steps.
 | compiler-plugin `<compilerArgs>` / `<parameters>true`, Gradle `options.compilerArgs` | `compilerOptions.javacOptions` (string array, e.g. `["-parameters", "-Xlint:all"]`) |
 | non-default `<sourceDirectory>` / build-helper generated sources | `compilerOptions.sourcePaths` (array) |
 | a runnable main | `compilerOptions.mainClass` |
+| surefire/failsafe `<argLine>` / `<systemPropertyVariables>`, Gradle `test { jvmArgs / systemProperty }` | `testOptions.jvmArgs` (one entry per argument, e.g. `["-Xmx1g", "-Dkey=value"]`) |
+| surefire `<environmentVariables>`, Gradle `test { environment }` | `testOptions.env` |
+| exec-maven-plugin JVM flags, Gradle `application { applicationDefaultJvmArgs }` / `run { environment }` | `runOptions.jvmArgs` / `runOptions.env` |
 | fat/shaded jar | `compilerOptions.output: "fat-jar"` (else `"classes"` or `"jar"`) |
 
 Dependency coordinates are `"group:artifact": "version"`. **Get the groupId

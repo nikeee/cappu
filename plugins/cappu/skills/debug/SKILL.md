@@ -7,12 +7,13 @@ description: "Use when you need to debug a running Java program in a cappu proje
 
 `cappu dap` is a Debug Adapter Protocol server: it compiles the project with
 debug info, launches the main class under JDWP itself, and bridges breakpoints,
-stepping, stack frames and locals. Launch only, no attach. Advertised
-capabilities are just `configurationDone` and `terminate`: no conditional
-breakpoints, no `evaluate` or watch expressions, no `setVariable`, no hit
-counts. You read state through `variables`. No editor ships a `cappu-dap`
-debugger type yet, so from an agent you drive the protocol yourself; a runnable
-Node client is in `references/dap-client.md`.
+stepping, stack frames and variables. Launch only, no attach. Advertised
+capabilities are `configurationDone`, `terminate` and `setVariable`: no
+conditional breakpoints, no `evaluate` or watch expressions, no hit counts.
+You read state through `variables` and change it with `setVariable`. VS Code
+gets a `cappu` debugger type from cappu's `vscode-extension/`; from an agent
+you drive the protocol yourself, and a runnable Node client is in
+`references/dap-client.md`.
 
 ## When to use it
 
@@ -33,25 +34,55 @@ the trace are usually enough.
    |---|---|---|
    | 1 | `initialize` `{ adapterID: "cappu" }` | then wait for the `initialized` event |
    | 2 | `launch` `{ mainClass?, args?, vmArgs?, classPath?, env?, cwd?, stopOnEntry? }` | compiles and starts the JVM suspended |
-   | 3 | `setBreakpoints` `{ source: { path: "/abs/App.java" }, breakpoints: [{ line: 8 }] }` | absolute path; one request per file, it replaces that file's breakpoints |
+   | 3 | `setBreakpoints` `{ source: { path: "/abs/App.java" }, breakpoints: [{ line: 8 }] }` | absolute path; one request per file, it replaces that file's breakpoints. Each answer has `verified` and the `line` it bound to; lines in nested, anonymous and local classes and lambdas work, and one whose class is not loaded yet is `verified: false` until a `breakpoint` event (`reason: "changed"`) reports it |
    | 4 | `configurationDone` | the program runs |
    | 5 | wait for `stopped` | `body.reason` is `breakpoint`, `entry` or `step`; `body.threadId` |
-   | 6 | `threads`, `stackTrace { threadId }`, `scopes { frameId }`, `variables { variablesReference }` | frame `name` is `pkg.Class.method`, `line` is 1-based; locals are `name`/`value` strings, objects render as `java.lang.String[]@<id>` |
+   | 6 | `threads`, `stackTrace { threadId }`, `scopes { frameId }`, `variables { variablesReference }` | frame `name` is `pkg.Class.method`, `line` is 1-based; variables are `name`/`value`/`type` strings, see "Inspecting values" |
    | 7 | `next { threadId }` or `continue { threadId }` | `next` yields another `stopped` with reason `step` |
    | 8 | wait for `terminated`, then `disconnect`, then close stdin | program stdout arrives as `output` events during the run |
 
 4. **Stop cleanly.** The JVM exits when the program ends; after `disconnect`
    close the adapter's stdin so the `cappu dap` process exits.
 
+## Inspecting values
+
+- **Scopes**: `Locals` (first; `this` leads it in an instance method) and, when
+  the frame's class declares static fields, `Statics`.
+- **Expanding**: a variable with `variablesReference > 0` has children; ask for
+  them with `variables { variablesReference }`. An object lists its instance
+  fields, its own first, then the inherited ones; an inherited field hidden by
+  one of the same name is named with its class, `x (pkg.Base)`. An array lists
+  its elements, named `0`, `1`, ...; its `indexedVariables` is the length, and
+  `variables { variablesReference, start, count }` reads one page of a large
+  array (`count: 0` or absent reads everything from `start`). A string is shown
+  whole and is not expandable. References and frame ids die at the next
+  `continue` or step and are not handed out again.
+- **Values**: `"strings"` and chars as Java literals (`'c'`, `'\n'`,
+  `'\u0000'`), floats and doubles as Java prints them (`1.0`, `1.0E7`,
+  `Infinity`), `null`, arrays as `int[3]`, boxed primitives as their value
+  (`42`), enum constants by name (`GREEN`), common `java.util` collections and
+  maps with their size, `java.util.ArrayList (size=3)`, anything else as
+  `pkg.Type@<id>`. The size is read from fields, no code runs in the program,
+  so other implementations (`ArrayDeque`, `ConcurrentHashMap`, `List.of(x)`,
+  `Collections.emptyList()`, `Arrays.asList`, map views) stay `pkg.Type@<id>`:
+  expand them.
+- **`setVariable { variablesReference, name, value }`** on the `Locals` or
+  `Statics` scope or on an expanded object changes a local or a field. `value`
+  is a Java literal for a primitive (`5`, `true`, `'c'`, `1.5`, `7L`); for an
+  object it is `null`, or a `"string literal"` when the declared type is
+  `String`, `Object`, `CharSequence`, `Comparable` or `Serializable`. `this`,
+  `final` fields and array elements cannot be set, and nothing is evaluated: no
+  `new`, no calls, no other variable's name.
+
 ## Launch request fields
 
 | Field | Default | Meaning |
 |---|---|---|
-| `mainClass` | `compilerOptions.mainClass` or the single `main` found | class to launch |
+| `mainClass` | `compilerOptions.mainClass` (no other fallback: the launch fails without one) | class to launch |
 | `args` | `[]` | program arguments |
-| `vmArgs` | `[]` | JVM flags, e.g. `["-Xmx256m", "-Dkey=value"]`; a `-da` here overrides `enableAssertions` |
+| `vmArgs` | `[]` | JVM flags, e.g. `["-Xmx256m", "-Dkey=value"]`, placed after `runOptions.jvmArgs` from `cappu.json`; a `-da` here overrides `enableAssertions` |
 | `classPath` | none | extra classpath entries on top of the project's |
-| `env` | inherited | extra environment for the debuggee |
+| `env` | inherited | extra environment for the debuggee, over `runOptions.env` from `cappu.json` |
 | `cwd` | project root | working directory of the debuggee |
 | `stopOnEntry` | `false` | stop on the first line of `main` before any user code |
 
@@ -61,8 +92,15 @@ Project-wide assertions: `{ "dapOptions": { "enableAssertions": true } }` in
 ## Troubleshooting
 
 - **No `stopped` event**: the breakpoint path was relative, or the line has no
-  executable code (declaration-only lines, blank lines, closing braces). Use the
-  first statement line inside the block.
+  executable code. A line without code inside a method (its header, a blank or
+  comment line) moves to the next line with code of that same method, and the
+  answer's `line` says where. It then stops in that method only. A line outside
+  any method (between members, a field without initializer) is never moved into
+  another method or class: it stays `verified: false` and never stops.
+- **Two stops on one line**: a line that has code itself, in several methods,
+  stops once in each: a lambda and the method around it, a `new T() {` line (the method, then
+  the anonymous class's constructor `Outer$1.<init>`), a class header (its
+  implicit constructor), a one-line class.
 - **`launch` fails**: compile error (fix with `cappu check` or `cappu compile`)
   or no unambiguous main class.
 - **Values look wrong**: a breakpoint stops before the line executes; `sum` at a
@@ -72,6 +110,6 @@ Project-wide assertions: `{ "dapOptions": { "enableAssertions": true } }` in
 
 - [ ] Breakpoints after `launch`, before `configurationDone`.
 - [ ] Absolute `source.path`, executable line.
-- [ ] No `evaluate`; inspect via `scopes` and `variables` only.
+- [ ] No `evaluate`; inspect via `scopes` and `variables`, change via `setVariable`.
 - [ ] Launch only; attaching to a running JVM is not possible.
 - [ ] `disconnect`, then close stdin, so the adapter process exits.

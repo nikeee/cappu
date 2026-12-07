@@ -18,6 +18,7 @@ Unknown keys are ignored silently, so a typo does nothing rather than fail.
 | `dependencies` | object | `{}` | six configuration maps plus `platform`, see below |
 | `compilerOptions` | object | `{}` | |
 | `testOptions` | object | `{}` | |
+| `runOptions` | object | `{}` | |
 | `formatterOptions` | object | `{}` | |
 | `lspOptions` | object | `{}` | |
 | `dapOptions` | object | `{}` | |
@@ -76,8 +77,25 @@ Not a field: `quiet`. Use `cappu compile -q`.
 | `outputFormat` | `"text"` \| `"junit"` | `"text"` | `junit` additionally writes JUnit XML into `reportsDir`; the text summary always streams to stdout |
 | `reportsDir` | string | `"./dist/test-results"` | |
 | `coverage` | boolean | `false` | attaches the JaCoCo agent and writes `jacoco.exec` into `reportsDir` |
+| `jvmArgs` | string[] | `[]` | JVM arguments of the test JVM (`-Xmx1g`, `-Dkey=value`, `--add-opens=...`, `-javaagent:...`), one array entry per argument, for `cappu test` and BSP `buildTarget/test`; `cappu test --jvm-arg=<arg>` values and a BSP request's `jvmOptions` come after them. An entry must not be empty |
+| `env` | object (name to string) | `{}` | environment variables of the test JVM, over the inherited environment; a BSP request's `environmentVariables` go over these. A name must be non-empty and without `=` |
 
-`cappu test` has no CLI flags; these are the only knobs. There is no test filter.
+Selecting tests is not configured here: use the `cappu test` flags `--class`,
+`--method`, `--include-tag` and `--exclude-tag` (and `--fail-fast` to stop at
+the first failure).
+
+## runOptions
+
+How the program's JVM starts: `cappu run`, a `cappu dap` launch and BSP
+`buildTarget/run`. Tests do not get these; they have `testOptions.jvmArgs` and
+`testOptions.env`.
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `jvmArgs` | string[] | `[]` | JVM arguments (`-Xmx1g`, `-Dkey=value`, `--add-opens=...`, `-javaagent:...`), one array entry per argument, placed before the classpath and main class; `cappu run --jvm-arg=<arg>` values and a DAP launch's `vmArgs` come after them, so a `-D` or `-Xmx` repeated there wins. An entry must not be empty; cappu's own `-cp` follows all of them |
+| `env` | object (name to string) | `{}` | environment variables of the program, over the inherited environment (a name set here beats the shell's); a DAP launch's `env` and a BSP request's `environmentVariables` go over these. A name must be non-empty and without `=` |
+
+Program arguments are not configured: `cappu run -- arg1 arg2`.
 
 ## formatterOptions
 
@@ -100,7 +118,7 @@ The MCP tool `organize_imports` follows the same settings, so it agrees with `ca
 
 | Field | Type | Default | Notes |
 |---|---|---|---|
-| `enableAssertions` | boolean | `false` | passes `-ea` to every debug launch; a launch request's `vmArgs` (`-da`) still override |
+| `enableAssertions` | boolean | `false` | passes `-ea` to every debug launch, before `runOptions.jvmArgs`; a launch request's `vmArgs` (`-da`) still override |
 
 ## auditOptions
 

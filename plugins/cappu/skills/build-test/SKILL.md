@@ -1,6 +1,6 @@
 ---
 name: build-test
-description: "Use when compiling, type-checking, running, testing or formatting Java in a cappu project: choosing between cappu compile and cappu check, reading their diagnostics and exit codes, producing a jar or fat jar, running the main class, configuring JUnit XML reports or JaCoCo coverage, or fixing formatting and import order. Covers compile, check, run, test, format."
+description: "Use when compiling, type-checking, running, testing or formatting Java in a cappu project: choosing between cappu compile and cappu check, reading their diagnostics and exit codes, producing a jar or fat jar, running the main class, configuring JUnit XML reports or JaCoCo coverage, or fixing formatting and import order, or deleting the build output. Covers compile, check, run, test, format, clean."
 ---
 
 # Build, check, run, test and format with cappu
@@ -8,8 +8,8 @@ description: "Use when compiling, type-checking, running, testing or formatting 
 `cappu compile` builds with javac and writes to `./dist`. `cappu check` runs
 cappu's own type checker (the same engine behind the LSP and the MCP
 `diagnostics` tool), writes nothing, and reports more than javac does, so the
-two can disagree in both directions. `cappu test` has no flags at all: there is
-no way to run a single test class or method, and coverage is config-only.
+two can disagree in both directions. `cappu test` runs the whole suite unless
+`--class`, `--method` or a tag flag narrows it; coverage is config-only.
 
 ## Commands
 
@@ -17,13 +17,21 @@ no way to run a single test class or method, and coverage is config-only.
 |---|---|---|
 | `cappu compile [files] [-o classes\|jar\|fat-jar] [--artifact <name>] [-q]` | javac over `sourcePaths` (or the given files), resources copied in, output in `./dist` | 0 ok, 1 compile error, 2 bad flag |
 | `cappu check [files]` | cappu's checker over `sourcePaths` (or the files); includes jspecify nullness when enabled | 0 no errors, 1 error diagnostics, 2 no files |
-| `cappu run [-- args...]` | `compile`, then `java` with the main class; arguments after `--` reach the program verbatim | the program's exit code; 1 compile error; 2 no or ambiguous main class |
-| `cappu test` | compile main, compile `src/test/java`, run the JUnit Platform launcher (JUnit 5 and Vintage) | the launcher's exit code, 0 = all green; 1 no tests under `./src/test/java` or compile error |
+| `cappu run [--jvm-arg=<arg>] [-- args...]` | `compile`, then `java` with the main class; arguments after `--` reach the program verbatim, `--jvm-arg` values reach the JVM | the program's exit code; 1 compile error; 2 no or ambiguous main class, or a bad flag |
+| `cappu test [--class <name>] [--method <class>#<method>] [--include-tag <tag>] [--exclude-tag <tag>] [--fail-fast] [--jvm-arg=<arg>]` | compile main, compile `src/test/java`, run the JUnit Platform launcher (JUnit 5 and Vintage) over everything or the selection | the launcher's exit code, 0 = all green; 1 no tests under `./src/test/java` or compile error; 2 a `--class` / `--method` that matches no test class or method |
 | `cappu format [files]` | check mode: prints each unformatted file on stdout | 1 if any file is unformatted, 0 if clean, 2 read error |
 | `cappu format -w [files]` | rewrites in place, prints the rewritten files | always 0 |
+| `cappu clean` | deletes the build output: `./dist` and the build trees under `.cappu/` (`test-build`, `run-build`, `debug-build`, `generated-sources` and its leftover `generated-sources.next-*` staging dirs); keeps `.cappu/lib`, `.cappu/jdks`, the lockfile and everything else; prints each removed path | 0 ok (also when nothing to clean), 1 refused, failed or no `cappu.json` found (nothing deleted on a refusal), 2 unreadable or invalid config |
 
 `-q` hides the per-class listing of `compile`. A `done in ...` timing line goes
 to stderr on every command, so piping stdout is safe.
+
+`cappu clean` checks every target before deleting any: an existing one that is
+or is reached through a symlink or junction (a `dist` on a ramdisk, a linked
+`.cappu`) or that would take an input with it (main and test sources and
+resources, `cappu.json`, the lockfile, classPath entries, the `.cappu/lib`
+dependency dirs, a local package source, JDKs) refuses the whole clean. A
+`testOptions.reportsDir` outside `./dist` is left alone.
 
 ## Procedure: the edit loop
 
@@ -37,17 +45,49 @@ to stderr on every command, so piping stdout is safe.
    `compilerOptions.mainClass`, otherwise the single class declaring
    `public static void main(String[])`; with none or several, exit 2 names the
    candidates. There is no `--no-compile`; `run` always compiles first.
+   JVM arguments (`-Xmx`, `-D...`, `--add-opens`, `-javaagent:`) and environment
+   variables for every run are configured; `--jvm-arg` adds JVM arguments for
+   one run, after the configured ones (a later `-D` wins). Its value starts
+   with a minus, so write the `=` form, once per argument:
+   `cappu run --jvm-arg=-Xmx2g --jvm-arg=-Dapp.mode=dev -- --port 8080`.
+   ```jsonc
+   "runOptions": {
+     "jvmArgs": ["-Xmx1g", "--enable-preview"], // run, dap launches, BSP run
+     "env": { "PORT": "8080" }                  // over the inherited environment
+   }
+   ```
+   For one run, an environment variable is set in the shell (`PORT=9090 cappu
+   run`); a name that `env` also sets keeps the configured value.
 4. **Test.** `cappu test`. Success shows `N tests successful` and `0 tests failed`
-   in the text summary. Reports and coverage are configured, not flagged:
+   in the text summary. Narrow the run while iterating (every flag repeats):
+   - `--class <name>`: a fully qualified name (`com.example.FooTest`), a simple
+     name (`FooTest`) or a `*` pattern (`'*IT'`, `'com.example.*'`), matched
+     against the compiled classes of `src/test/java`. Nested classes run with
+     their outer class; to name one alone, write its `$` name (`'FooTest$Inner'`).
+   - `--method <class>#<method>`: the class as for `--class`, the method by
+     name (every overload, parameterized and inherited tests included), or
+     with parameter types for one overload (`'FooTest#bar(int,java.lang.String)'`).
+     With a class pattern, the classes that have the method.
+   - `--include-tag <tag>` / `--exclude-tag <tag>`: JUnit 5 tags or tag
+     expressions (`'fast & !db'`), alone or on top of a class selection.
+   - `--fail-fast`: end the run at the first failing test, exit 1. The JVM
+     stops right there: no summary tree, and with `outputFormat: "junit"` the
+     earlier XML in `reportsDir` is removed and this run's is incomplete, so
+     do not publish reports from a `--fail-fast` run.
+
+   Reports and coverage are configured, not flagged:
    ```jsonc
    "testOptions": {
      "outputFormat": "junit",             // also write JUnit XML (the text summary still streams)
      "reportsDir": "./dist/test-results", // default
-     "coverage": true                     // JaCoCo agent, writes jacoco.exec into reportsDir
+     "coverage": true,                    // JaCoCo agent, writes jacoco.exec into reportsDir
+     "jvmArgs": ["-Dspring.profiles.active=test"], // JVM arguments of the test JVM
+     "env": { "DB_URL": "jdbc:h2:mem:test" }       // its environment, over the inherited one
    }
    ```
-   To run a subset there is no filter: use `@Disabled` or `@Tag` in the sources,
-   or a temporary copy of the project with the other tests removed.
+   `testOptions.jvmArgs` / `env` are separate from `runOptions`: the tests get
+   none of the program's settings. `cappu test --jvm-arg=-Dkey=value` adds JVM
+   arguments for one run.
 5. **Format.** `cappu format` lists offenders (exit 1); `cappu format -w` fixes
    them. Output is google-java-format compatible. Configure via:
    ```jsonc
@@ -85,9 +125,11 @@ diagnostics and unformatted files are additionally printed as
 - [ ] `check` passing is not `compile` passing; run `compile` before declaring done.
 - [ ] Nullness diagnostics come only from `check` and the LSP; `compile` ignores them.
 - [ ] `format -w` always exits 0; the gate is flagless `format`.
-- [ ] No test filter, no single-test run, no `--coverage` flag; use `testOptions`.
+- [ ] One class or method: `cappu test --class FooTest`, `cappu test --method FooTest#bar`; exit 2 means the name matched no test class or method.
+- [ ] No `--coverage` flag; use `testOptions`.
 - [ ] Tests must live under `./src/test/java`; other locations are not found.
 - [ ] Program arguments go after `--`: `cappu run -- arg1 arg2`.
 - [ ] Ambiguous main class? Set `compilerOptions.mainClass`.
-- [ ] Extra javac flags go in `compilerOptions.javacOptions`; they never reach `java`, so `--enable-preview` also needs `JDK_JAVA_OPTIONS=--enable-preview` for `run` and `test`.
+- [ ] Extra javac flags go in `compilerOptions.javacOptions`; they never reach `java`, so `--enable-preview` also goes into `runOptions.jvmArgs` and `testOptions.jvmArgs`.
+- [ ] JVM arguments for one run: `--jvm-arg=<arg>` (with `=`, once per argument), on `run` before the `--`.
 - [ ] Jar name depends on `artifactId` and `version`; use `--artifact` for a fixed name.

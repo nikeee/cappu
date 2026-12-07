@@ -337,28 +337,6 @@ func TestDisassembleRejectsTruncatedClass(t *testing.T) {
 	}
 }
 
-func TestDisassembleRefusesModuleInfo(t *testing.T) {
-	if !hasTool("javac") {
-		t.Skip("no JDK (javac)")
-	}
-	dir := t.TempDir()
-	source := filepath.Join(dir, "module-info.java")
-	if err := os.WriteFile(source, []byte("module cappu.test.mod { requires java.base; }"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := exec.Command("javac", "-d", dir, source).CombinedOutput(); err != nil {
-		t.Fatalf("javac: %v\n%s", err, out)
-	}
-	b, err := os.ReadFile(filepath.Join(dir, "module-info.class"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = Disassemble(b)
-	if err == nil || !strings.Contains(err.Error(), "module descriptors are not supported yet") {
-		t.Errorf("err = %v, want the module-descriptor refusal", err)
-	}
-}
-
 func TestEscapeStringRendersUnpairedSurrogateLikeJavap(t *testing.T) {
 	// The pool holds a lone high surrogate; it has no encoding, and javap prints "?".
 	lone := encodeUTF16([]uint16{'a', 0xd800, 'b'})

@@ -2,6 +2,7 @@ package dapserver
 
 import (
 	"bytes"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,9 +25,30 @@ func TestDebuggeeVMArgs(t *testing.T) {
 	if got := DebuggeeVMArgs(off, dap.LaunchArguments{VMArgs: []string{"-Xmx32m"}}); !slices.Equal(got, []string{"-Xmx32m"}) {
 		t.Fatalf("disabled: %v", got)
 	}
+	// runOptions.jvmArgs sit between the two: project-wide, yet a launch
+	// request still has the last word (nikeee/cappu#87).
+	run := &config.Config{DapOptions: config.DapOptions{EnableAssertions: true}, RunOptions: config.RunOptions{JvmArgs: []string{"-Xmx1g", "-Dk=config"}}}
+	if got := DebuggeeVMArgs(run, dap.LaunchArguments{VMArgs: []string{"-Dk=launch"}}); !slices.Equal(got, []string{"-ea", "-Xmx1g", "-Dk=config", "-Dk=launch"}) {
+		t.Fatalf("runOptions.jvmArgs: %v", got)
+	}
 	// The project -ea precedes launch vmArgs so a launch -da overrides it.
 	if got := DebuggeeVMArgs(on, dap.LaunchArguments{VMArgs: []string{"-da"}}); !slices.Equal(got, []string{"-ea", "-da"}) {
 		t.Fatalf("override: %v", got)
+	}
+}
+
+// runOptions.env reaches the debuggee, a launch request's env over it.
+func TestDebuggeeEnv(t *testing.T) {
+	cfg := &config.Config{RunOptions: config.RunOptions{Env: map[string]string{"A": "config", "B": "config"}}}
+	got := DebuggeeEnv(cfg, dap.LaunchArguments{Env: map[string]string{"B": "launch", "C": "launch"}})
+	if want := map[string]string{"A": "config", "B": "launch", "C": "launch"}; !maps.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	if got := DebuggeeEnv(&config.Config{}, dap.LaunchArguments{}); len(got) != 0 {
+		t.Fatalf("nothing configured: %v", got)
+	}
+	if cfg.RunOptions.Env["B"] != "config" {
+		t.Fatal("the config's map must not be written to")
 	}
 }
 

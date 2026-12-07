@@ -43,6 +43,14 @@ type ClassInfo struct {
 	Status     int32
 }
 
+// LoadedClass is one entry of VirtualMachine.AllClasses.
+type LoadedClass struct {
+	RefTypeTag byte
+	TypeID     uint64
+	Signature  string
+	Status     int32
+}
+
 type VariableSlot struct {
 	CodeIndex uint64
 	Name      string
@@ -86,7 +94,42 @@ func isObjectTag(tag byte) bool {
 
 // ReadValue reads a JDWP tagged value: leading tag byte then the implied width.
 func ReadValue(r *Reader, s IDSizes) Value {
-	tag := r.U1()
+	return readUntagged(r, s, r.U1())
+}
+
+// WriteValue writes a JDWP tagged value.
+func WriteValue(w *Writer, s IDSizes, v Value) {
+	w.U1(v.Tag)
+	writeUntagged(w, s, v)
+}
+
+// writeUntagged writes a value's payload without the tag byte; the receiver
+// knows the width from the field or array component it is for.
+func writeUntagged(w *Writer, s IDSizes, v Value) {
+	if v.Object {
+		w.ID(v.ObjectID, s.ObjectID)
+		return
+	}
+	switch v.Tag {
+	case TagBoolean:
+		w.Bool(v.Bool)
+	case TagByte:
+		w.U1(byte(v.Int))
+	case TagChar, TagShort:
+		w.U2(uint16(v.Int))
+	case TagInt:
+		w.I4(int32(v.Int))
+	case TagLong:
+		w.U8(uint64(v.Int))
+	case TagFloat:
+		w.U4(math.Float32bits(float32(v.Float)))
+	case TagDouble:
+		w.U8(math.Float64bits(v.Float))
+	}
+}
+
+// readUntagged reads the payload of a value whose tag is already known.
+func readUntagged(r *Reader, s IDSizes, tag byte) Value {
 	if isObjectTag(tag) {
 		return Value{Tag: tag, Object: true, ObjectID: r.ID(s.ObjectID)}
 	}
@@ -157,6 +200,26 @@ func ClassesBySignature(c *Client, signature string) ([]ClassInfo, error) {
 	return out, nil
 }
 
+// AllClasses lists every class the VM has loaded.
+func AllClasses(c *Client) ([]LoadedClass, error) {
+	data, err := c.Send(CSVirtualMachine, VMAllClasses, nil)
+	if err != nil {
+		return nil, err
+	}
+	r := NewReader(data)
+	n := int(r.U4())
+	out := make([]LoadedClass, n)
+	for i := range n {
+		out[i] = LoadedClass{
+			RefTypeTag: r.U1(),
+			TypeID:     r.ID(c.IDSizes.ReferenceTypeID),
+			Signature:  r.String(),
+			Status:     r.I4(),
+		}
+	}
+	return out, nil
+}
+
 // --- ThreadReference --------------------------------------------------------
 
 func ThreadName(c *Client, threadID uint64) (string, error) {
@@ -191,6 +254,18 @@ func ReferenceTypeSignature(c *Client, classID uint64) (string, error) {
 	w := &Writer{}
 	w.ID(classID, c.IDSizes.ReferenceTypeID)
 	data, err := c.Send(CSReferenceType, RTSignature, w.Buffer())
+	if err != nil {
+		return "", err
+	}
+	return NewReader(data).String(), nil
+}
+
+// ReferenceTypeSourceFile is the class's SourceFile attribute ("M.java"); it
+// fails with ABSENT_INFORMATION when the class was compiled without one.
+func ReferenceTypeSourceFile(c *Client, classID uint64) (string, error) {
+	w := &Writer{}
+	w.ID(classID, c.IDSizes.ReferenceTypeID)
+	data, err := c.Send(CSReferenceType, RTSourceFile, w.Buffer())
 	if err != nil {
 		return "", err
 	}
@@ -261,7 +336,7 @@ func MethodLineTableCmd(c *Client, classID, methodID uint64) (LineTable, error) 
 // --- EventRequest -----------------------------------------------------------
 
 // Modifier is one EventRequest.Set modifier; the wire payload depends on Kind
-// (Count, ClassMatch, LocationOnly or Step).
+// (Count, ClassMatch, SourceNameMatch, LocationOnly or Step).
 type Modifier struct {
 	Kind      byte
 	Count     int32
@@ -277,7 +352,7 @@ func writeModifier(w *Writer, s IDSizes, m Modifier) {
 	switch m.Kind {
 	case ModCount:
 		w.I4(m.Count)
-	case ModClassMatch:
+	case ModClassMatch, ModSourceNameMatch:
 		w.String(m.Pattern)
 	case ModLocationOnly:
 		writeLocation(w, s, m.Location)
@@ -330,6 +405,209 @@ func StackFrameGetValues(c *Client, threadID, frameID uint64, slots []Slot) ([]V
 		values[i] = ReadValue(r, c.IDSizes)
 	}
 	return values, nil
+}
+
+// SlotValue is one local to assign with StackFrame.SetValues.
+type SlotValue struct {
+	Slot  int32
+	Value Value
+}
+
+func StackFrameSetValues(c *Client, threadID, frameID uint64, values []SlotValue) error {
+	w := &Writer{}
+	w.ID(threadID, c.IDSizes.ObjectID).ID(frameID, c.IDSizes.FrameID).I4(int32(len(values)))
+	for _, v := range values {
+		w.I4(v.Slot)
+		WriteValue(w, c.IDSizes, v.Value)
+	}
+	_, err := c.Send(CSStackFrame, SFSetValues, w.Buffer())
+	return err
+}
+
+// StackFrameThisObject is the frame's `this`; its ObjectID is 0 in a static or
+// native frame.
+func StackFrameThisObject(c *Client, threadID, frameID uint64) (Value, error) {
+	w := &Writer{}
+	w.ID(threadID, c.IDSizes.ObjectID).ID(frameID, c.IDSizes.FrameID)
+	data, err := c.Send(CSStackFrame, SFThisObject, w.Buffer())
+	if err != nil {
+		return Value{}, err
+	}
+	return ReadValue(NewReader(data), c.IDSizes), nil
+}
+
+// --- Fields, objects and arrays ---------------------------------------------
+
+type FieldInfo struct {
+	FieldID   uint64
+	Name      string
+	Signature string
+	ModBits   int32
+}
+
+// FieldValue is one field to assign. The wire value is untagged, so Value.Tag
+// must be the tag of the field's own signature.
+type FieldValue struct {
+	FieldID uint64
+	Value   Value
+}
+
+// ReferenceTypeFields lists the fields the type declares itself (none of the
+// inherited ones).
+func ReferenceTypeFields(c *Client, classID uint64) ([]FieldInfo, error) {
+	w := &Writer{}
+	w.ID(classID, c.IDSizes.ReferenceTypeID)
+	data, err := c.Send(CSReferenceType, RTFields, w.Buffer())
+	if err != nil {
+		return nil, err
+	}
+	r := NewReader(data)
+	n := int(r.U4())
+	fields := make([]FieldInfo, n)
+	for i := range n {
+		fields[i] = FieldInfo{
+			FieldID:   r.ID(c.IDSizes.FieldID),
+			Name:      r.String(),
+			Signature: r.String(),
+			ModBits:   r.I4(),
+		}
+	}
+	return fields, nil
+}
+
+func writeFieldIDs(w *Writer, s IDSizes, fieldIDs []uint64) {
+	w.I4(int32(len(fieldIDs)))
+	for _, id := range fieldIDs {
+		w.ID(id, s.FieldID)
+	}
+}
+
+func readValues(data []byte, s IDSizes) []Value {
+	r := NewReader(data)
+	n := int(r.U4())
+	values := make([]Value, n)
+	for i := range n {
+		values[i] = ReadValue(r, s)
+	}
+	return values
+}
+
+func writeFieldValues(w *Writer, s IDSizes, values []FieldValue) {
+	w.I4(int32(len(values)))
+	for _, v := range values {
+		w.ID(v.FieldID, s.FieldID)
+		writeUntagged(w, s, v.Value)
+	}
+}
+
+// ReferenceTypeGetValues reads static fields of the type.
+func ReferenceTypeGetValues(c *Client, classID uint64, fieldIDs []uint64) ([]Value, error) {
+	w := &Writer{}
+	w.ID(classID, c.IDSizes.ReferenceTypeID)
+	writeFieldIDs(w, c.IDSizes, fieldIDs)
+	data, err := c.Send(CSReferenceType, RTGetValues, w.Buffer())
+	if err != nil {
+		return nil, err
+	}
+	return readValues(data, c.IDSizes), nil
+}
+
+// ClassSuperclass is the class's direct superclass, 0 for java.lang.Object.
+func ClassSuperclass(c *Client, classID uint64) (uint64, error) {
+	w := &Writer{}
+	w.ID(classID, c.IDSizes.ReferenceTypeID)
+	data, err := c.Send(CSClassType, CTSuperclass, w.Buffer())
+	if err != nil {
+		return 0, err
+	}
+	return NewReader(data).ID(c.IDSizes.ReferenceTypeID), nil
+}
+
+// ClassSetValues assigns static fields of the class.
+func ClassSetValues(c *Client, classID uint64, values []FieldValue) error {
+	w := &Writer{}
+	w.ID(classID, c.IDSizes.ReferenceTypeID)
+	writeFieldValues(w, c.IDSizes, values)
+	_, err := c.Send(CSClassType, CTSetValues, w.Buffer())
+	return err
+}
+
+// ObjectReferenceType is the runtime type of an object.
+func ObjectReferenceType(c *Client, objectID uint64) (refTypeTag byte, typeID uint64, err error) {
+	w := &Writer{}
+	w.ID(objectID, c.IDSizes.ObjectID)
+	data, err := c.Send(CSObjectReference, ORReferenceType, w.Buffer())
+	if err != nil {
+		return 0, 0, err
+	}
+	r := NewReader(data)
+	return r.U1(), r.ID(c.IDSizes.ReferenceTypeID), nil
+}
+
+// ObjectGetValues reads instance fields of an object.
+func ObjectGetValues(c *Client, objectID uint64, fieldIDs []uint64) ([]Value, error) {
+	w := &Writer{}
+	w.ID(objectID, c.IDSizes.ObjectID)
+	writeFieldIDs(w, c.IDSizes, fieldIDs)
+	data, err := c.Send(CSObjectReference, ORGetValues, w.Buffer())
+	if err != nil {
+		return nil, err
+	}
+	return readValues(data, c.IDSizes), nil
+}
+
+// ObjectSetValues assigns instance fields of an object.
+func ObjectSetValues(c *Client, objectID uint64, values []FieldValue) error {
+	w := &Writer{}
+	w.ID(objectID, c.IDSizes.ObjectID)
+	writeFieldValues(w, c.IDSizes, values)
+	_, err := c.Send(CSObjectReference, ORSetValues, w.Buffer())
+	return err
+}
+
+func ArrayLength(c *Client, arrayID uint64) (int32, error) {
+	w := &Writer{}
+	w.ID(arrayID, c.IDSizes.ObjectID)
+	data, err := c.Send(CSArrayReference, ARLength, w.Buffer())
+	if err != nil {
+		return 0, err
+	}
+	return NewReader(data).I4(), nil
+}
+
+// ArrayGetValues reads length elements from index first. The reply is an
+// "arrayregion": one tag for the whole region, then the values, tagged each
+// when they are objects and bare when they are primitives.
+func ArrayGetValues(c *Client, arrayID uint64, first, length int32) ([]Value, error) {
+	w := &Writer{}
+	w.ID(arrayID, c.IDSizes.ObjectID).I4(first).I4(length)
+	data, err := c.Send(CSArrayReference, ARGetValues, w.Buffer())
+	if err != nil {
+		return nil, err
+	}
+	r := NewReader(data)
+	tag := r.U1()
+	n := int(r.U4())
+	values := make([]Value, n)
+	for i := range n {
+		if isObjectTag(tag) {
+			values[i] = ReadValue(r, c.IDSizes)
+		} else {
+			values[i] = readUntagged(r, c.IDSizes, tag)
+		}
+	}
+	return values, nil
+}
+
+// CreateString makes a java.lang.String in the VM and returns its object id.
+func CreateString(c *Client, text string) (uint64, error) {
+	w := &Writer{}
+	w.String(text)
+	data, err := c.Send(CSVirtualMachine, VMCreateString, w.Buffer())
+	if err != nil {
+		return 0, err
+	}
+	return NewReader(data).ID(c.IDSizes.ObjectID), nil
 }
 
 func StringValue(c *Client, stringID uint64) (string, error) {

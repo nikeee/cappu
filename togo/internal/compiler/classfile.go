@@ -118,6 +118,9 @@ type ClassFile struct {
 	// against, whether it holds that instance itself or inherits the field
 	// from the class it extends.
 	DeclaredInner bool
+	// outline is set by DecompileOutline: every body is left out, so that the
+	// text is the declarations only.
+	outline bool
 }
 
 // Siblings reports the bytes of the class with that binary name, and whether

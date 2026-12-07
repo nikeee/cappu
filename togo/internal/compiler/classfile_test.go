@@ -31,6 +31,29 @@ func emitClassBytes(t *testing.T, name, source string) []byte {
 	return nil
 }
 
+func TestClassMethodParameterTypes(t *testing.T) {
+	bytes := emitClassBytes(t, "Sized",
+		"package lib; public class Sized extends java.util.ArrayList implements java.lang.Runnable {"+
+			" public void run() {} void fit() {} void fit(int n, String[] names, java.util.Map.Entry e) {} }")
+	overloads, supertypes, err := ClassMethodParameterTypes(bytes, "fit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(overloads) != 2 || len(overloads[0]) != 0 ||
+		strings.Join(overloads[1], ",") != "int,java.lang.String[],java.util.Map$Entry" {
+		t.Errorf("overloads = %q", overloads)
+	}
+	if strings.Join(supertypes, ",") != "java.util.ArrayList,java.lang.Runnable" {
+		t.Errorf("supertypes = %q", supertypes)
+	}
+	if overloads, _, err := ClassMethodParameterTypes(bytes, "absent"); err != nil || len(overloads) != 0 {
+		t.Errorf("absent method: %q, %v", overloads, err)
+	}
+	if _, _, err := ClassMethodParameterTypes([]byte("not a class"), "fit"); err == nil {
+		t.Error("garbage bytes must be an error")
+	}
+}
+
 func TestReadClassFileHeaderAndMembers(t *testing.T) {
 	bytes := emitClassBytes(t, "Greeter",
 		"package lib; public class Greeter implements java.lang.Runnable { int factor; static long total;"+

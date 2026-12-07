@@ -8,14 +8,18 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/nikeee/cappu/internal/build"
+	"github.com/nikeee/cappu/internal/compiler"
 	"github.com/nikeee/cappu/internal/config"
 	"github.com/nikeee/cappu/internal/install"
 	"github.com/nikeee/cappu/internal/javacdiag"
@@ -159,23 +163,238 @@ func JacocoAgentJar(cfg *config.Config) (string, error) {
 	return downloadTool(cfg, jacocoAgent)
 }
 
+// Selection narrows a test run to classes, methods and tags (nikeee/cappu#86,
+// and BSP's buildTarget/test selection, #53). The zero value runs every test.
+type Selection struct {
+	// Classes are fully qualified class names (--select-class).
+	Classes []string
+	// Methods are "<fully qualified class>#<method>" (--select-method).
+	Methods []string
+	// IncludeTags / ExcludeTags are JUnit tags or tag expressions.
+	IncludeTags []string
+	ExcludeTags []string
+	// FailFast stops the run at the first failure (see PrepareFailFast).
+	FailFast bool
+}
+
+// ResolveClasses maps a class name as typed on the command line to the fully
+// qualified names of the compiled test classes it means: every class whose
+// fully qualified or simple name matches the name, in which `*` is a wildcard.
+// Nested classes (Outer$Inner) only match a name that has a `$` itself: they
+// run with their outer class otherwise. Empty when nothing matches.
+func ResolveClasses(cfg *config.Config, name string) []string {
+	pattern, err := regexp.Compile("^" + strings.ReplaceAll(regexp.QuoteMeta(name), `\*`, ".*") + "$")
+	if err != nil {
+		return nil
+	}
+	dir := TestClassesDir(cfg)
+	var classes []string
+	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".class") {
+			return nil
+		}
+		if strings.Contains(d.Name(), "$") && !strings.Contains(name, "$") {
+			return nil
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return nil
+		}
+		fqn := strings.ReplaceAll(strings.TrimSuffix(rel, ".class"), string(filepath.Separator), ".")
+		if pattern.MatchString(fqn) || pattern.MatchString(fqn[strings.LastIndex(fqn, ".")+1:]) {
+			classes = append(classes, fqn)
+		}
+		return nil
+	})
+	return classes
+}
+
+// readClass reads the compiled class of a fully qualified name from the test
+// classes, else the main classes.
+func readClass(cfg *config.Config, class string) ([]byte, error) {
+	file := filepath.FromSlash(strings.ReplaceAll(class, ".", "/")) + ".class"
+	b, err := os.ReadFile(filepath.Join(TestClassesDir(cfg), file))
+	if err != nil {
+		b, err = os.ReadFile(filepath.Join(MainClassesDir(cfg), file))
+	}
+	return b, err
+}
+
+// MethodSelectors turns "<class>#<method>" into the launcher's method
+// selectors. The launcher takes a bare name for a method without parameters
+// only, so the parameter types are read from the compiled classes: the class
+// itself, its superclasses and its interfaces, one selector per overload. ok
+// is false when that hierarchy provably has no method of the name. Where that
+// cannot be told (a class of it is not in the project's build tree) the
+// method is passed through as written, and so is one that already names its
+// parameter types.
+func MethodSelectors(cfg *config.Config, method string) (selectors []string, ok bool) {
+	class, rest, found := strings.Cut(method, "#")
+	if !found {
+		return []string{method}, true
+	}
+	name, _, explicit := strings.Cut(rest, "(")
+	complete := true // every class of the hierarchy could be read
+	seen := map[string]bool{}
+	for pending := []string{class}; len(pending) > 0; pending = pending[1:] {
+		// the JDK's own types declare no tests
+		if seen[pending[0]] || strings.HasPrefix(pending[0], "java.") || strings.HasPrefix(pending[0], "javax.") {
+			continue
+		}
+		seen[pending[0]] = true
+		b, err := readClass(cfg, pending[0])
+		if err != nil {
+			complete = false
+			continue
+		}
+		overloads, supertypes, err := compiler.ClassMethodParameterTypes(b, name)
+		if err != nil {
+			complete = false
+			continue
+		}
+		for _, params := range overloads {
+			// an override repeats its supertype's signature
+			if selector := class + "#" + name + "(" + strings.Join(params, ",") + ")"; !slices.Contains(selectors, selector) {
+				selectors = append(selectors, selector)
+			}
+		}
+		pending = append(pending, supertypes...)
+	}
+	switch {
+	case len(selectors) == 0 && complete:
+		return nil, false
+	case len(selectors) == 0 || explicit:
+		return []string{method}, true
+	}
+	return selectors, true
+}
+
+// failFastListener is the TestExecutionListener --fail-fast puts on the test
+// classpath: the pinned launcher has no fail-fast switch of its own, so the
+// listener ends the JVM at the first failed test or container. System.exit
+// (not halt) so shutdown hooks such as the JaCoCo agent's dump still run.
+const failFastListener = `import org.junit.platform.engine.TestExecutionResult;
+import org.junit.platform.engine.support.descriptor.MethodSource;
+import org.junit.platform.launcher.TestExecutionListener;
+import org.junit.platform.launcher.TestIdentifier;
+
+public class CappuFailFastListener implements TestExecutionListener {
+  @Override
+  public void executionFinished(TestIdentifier id, TestExecutionResult result) {
+    if (result.getStatus() != TestExecutionResult.Status.FAILED) {
+      return;
+    }
+    String where = id.getSource()
+        .filter(source -> source instanceof MethodSource)
+        .map(source -> ((MethodSource) source).getClassName() + "#")
+        .orElse("") + id.getDisplayName();
+    System.out.flush();
+    System.err.println("cappu: " + where + " failed, stopping (--fail-fast)");
+    result.getThrowable().ifPresent(Throwable::printStackTrace);
+    System.exit(1);
+  }
+}
+`
+
+// failFastDir holds the compiled fail-fast listener and its service entry.
+func failFastDir(cfg *config.Config) string {
+	return cfg.ResolvePath(filepath.Join(testBuildRoot, "fail-fast"))
+}
+
+// PrepareFailFast compiles the fail-fast listener against the launcher jar and
+// registers it as a service, so TestRunArgs can put it on the test classpath
+// for a Selection with FailFast set. The listener ends the JVM before the
+// launcher writes its XML reports, so an earlier run's are removed: a failed
+// run must not sit next to a green report.
+func PrepareFailFast(cfg *config.Config, launcherJar string) error {
+	if cfg.TestOptions.OutputFormat == "junit" {
+		stale, _ := filepath.Glob(filepath.Join(cfg.ResolvePath(cfg.TestOptions.ReportsDir), "TEST-*.xml"))
+		for _, report := range stale {
+			_ = os.Remove(report)
+		}
+	}
+	dir := failFastDir(cfg)
+	services := filepath.Join(dir, "META-INF", "services")
+	if err := os.MkdirAll(services, 0o755); err != nil {
+		return err
+	}
+	source := filepath.Join(dir, "CappuFailFastListener.java")
+	if err := os.WriteFile(source, []byte(failFastListener), 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(services, "org.junit.platform.launcher.TestExecutionListener"),
+		[]byte("CappuFailFastListener\n"), 0o644); err != nil {
+		return err
+	}
+	out, err := exec.Command(build.Javac(cfg), "-cp", launcherJar, "-d", dir, "-encoding", "UTF-8", source).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("compiling the fail-fast listener failed: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
 // TestRunArgs are the java arguments running the launcher over the tests. When
 // agentJar is non-empty (testOptions.coverage on), a -javaagent JVM arg is
-// prepended before -jar so JaCoCo writes jacoco.exec into ReportsDir.
-func TestRunArgs(cfg *config.Config, launcherJar, agentJar string) []string {
+// prepended before -jar so JaCoCo writes jacoco.exec into ReportsDir. Then
+// come testOptions.jvmArgs and jvmArgs, the JVM arguments of this one run.
+// Without selected classes or methods the whole test tree is scanned.
+func TestRunArgs(cfg *config.Config, launcherJar, agentJar string, jvmArgs []string, selection Selection) []string {
 	var args []string
 	if agentJar != "" {
 		execFile := filepath.Join(cfg.ResolvePath(cfg.TestOptions.ReportsDir), "jacoco.exec")
 		args = append(args, "-javaagent:"+agentJar+"=destfile="+execFile)
 	}
+	args = append(args, cfg.TestOptions.JvmArgs...)
+	args = append(args, jvmArgs...)
+	classPath := TestRuntimeClassPath(cfg)
+	if selection.FailFast {
+		classPath = append(classPath, failFastDir(cfg))
+	}
 	args = append(args,
 		"-jar", launcherJar, "execute",
-		"--class-path", strings.Join(TestRuntimeClassPath(cfg), string(os.PathListSeparator)),
+		"--class-path", strings.Join(classPath, string(os.PathListSeparator)),
 	)
 	if cfg.TestOptions.OutputFormat == "junit" {
 		args = append(args, "--reports-dir", cfg.ResolvePath(cfg.TestOptions.ReportsDir))
 	}
-	return append(args, "--scan-class-path")
+	for _, tag := range selection.IncludeTags {
+		args = append(args, "--include-tag", tag)
+	}
+	for _, tag := range selection.ExcludeTags {
+		args = append(args, "--exclude-tag", tag)
+	}
+	for _, class := range selection.Classes {
+		args = append(args, "--select-class", class)
+	}
+	for _, method := range selection.Methods {
+		selectors, ok := MethodSelectors(cfg, method)
+		if !ok {
+			selectors = []string{method} // the launcher reports the missing method
+		}
+		for _, selector := range selectors {
+			args = append(args, "--select-method", selector)
+		}
+	}
+	if len(selection.Classes) == 0 && len(selection.Methods) == 0 {
+		args = append(args, "--scan-class-path")
+	}
+	return args
+}
+
+// Environ is the environment of a child JVM: this process's, then each layer
+// of extra variables in order (cappu.json's env, then a request's), a later
+// assignment of a name winning. nil, which inherits, when no layer adds any.
+func Environ(layers ...map[string]string) []string {
+	var extra []string
+	for _, layer := range layers {
+		for _, name := range slices.Sorted(maps.Keys(layer)) {
+			extra = append(extra, name+"="+layer[name])
+		}
+	}
+	if len(extra) == 0 {
+		return nil
+	}
+	return append(os.Environ(), extra...)
 }
 
 // ResolveJava is the java launcher tests run under: the provisioned JDK's, else

@@ -3,6 +3,7 @@ package testing
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -66,7 +67,7 @@ func TestCompileTestsArgsPassJavacOptions(t *testing.T) {
 
 func TestRunArgsStructure(t *testing.T) {
 	cfg := project(t)
-	args := TestRunArgs(cfg, "/path/launcher.jar", "")
+	args := TestRunArgs(cfg, "/path/launcher.jar", "", nil, Selection{})
 	if args[0] != "-jar" || args[1] != "/path/launcher.jar" || args[2] != "execute" {
 		t.Errorf("prefix = %v", args[:3])
 	}
@@ -91,7 +92,7 @@ func TestRunArgsStructure(t *testing.T) {
 func TestRunArgsJunitReports(t *testing.T) {
 	cfg := project(t)
 	cfg.TestOptions.OutputFormat = "junit"
-	args := TestRunArgs(cfg, "/path/launcher.jar", "")
+	args := TestRunArgs(cfg, "/path/launcher.jar", "", nil, Selection{})
 	i := indexOf(args, "--reports-dir")
 	if i < 0 || args[i+1] != cfg.ResolvePath(config.DefaultTestReportsDir) {
 		t.Errorf("--reports-dir = %v, want %q", args, cfg.ResolvePath(config.DefaultTestReportsDir))
@@ -102,7 +103,7 @@ func TestRunArgsJunitReports(t *testing.T) {
 	}
 
 	cfg.TestOptions.ReportsDir = "./build/reports"
-	custom := TestRunArgs(cfg, "/path/launcher.jar", "")
+	custom := TestRunArgs(cfg, "/path/launcher.jar", "", nil, Selection{})
 	i = indexOf(custom, "--reports-dir")
 	if i < 0 || custom[i+1] != cfg.ResolvePath("./build/reports") {
 		t.Errorf("custom --reports-dir = %v", custom)
@@ -131,7 +132,7 @@ func TestRuntimeClassPathOrder(t *testing.T) {
 
 func TestRunArgsCoverageAgent(t *testing.T) {
 	cfg := project(t)
-	args := TestRunArgs(cfg, "/path/launcher.jar", "/store/jacocoagent.jar")
+	args := TestRunArgs(cfg, "/path/launcher.jar", "/store/jacocoagent.jar", nil, Selection{})
 	execFile := filepath.Join(cfg.ResolvePath(cfg.TestOptions.ReportsDir), "jacoco.exec")
 	want := "-javaagent:/store/jacocoagent.jar=destfile=" + execFile
 	if args[0] != want {
@@ -143,7 +144,7 @@ func TestRunArgsCoverageAgent(t *testing.T) {
 	if args[len(args)-1] != "--scan-class-path" {
 		t.Errorf("last arg = %q", args[len(args)-1])
 	}
-	if plain := TestRunArgs(cfg, "/path/launcher.jar", ""); plain[0] != "-jar" {
+	if plain := TestRunArgs(cfg, "/path/launcher.jar", "", nil, Selection{}); plain[0] != "-jar" {
 		t.Errorf("no agent should start at -jar, got %q", plain[0])
 	}
 }
@@ -155,5 +156,33 @@ func TestJacocoAgentCoordinates(t *testing.T) {
 	path, ok := install.StorePathFor(jacocoAgent)
 	if !ok || !strings.HasSuffix(path, "-runtime.jar") {
 		t.Errorf("store path = %q ok=%v", path, ok)
+	}
+}
+
+// JVM arguments go before -jar: the JaCoCo agent, then testOptions.jvmArgs,
+// then the run's own (so a one-off -D overrides the configured one).
+func TestRunArgsJvmArgs(t *testing.T) {
+	cfg := project(t)
+	cfg.TestOptions.JvmArgs = []string{"-Xmx1g", "-Dk=config"}
+	args := TestRunArgs(cfg, "/l.jar", "/agent.jar", []string{"-Dk=run"}, Selection{})
+	if got := args[1:indexOf(args, "-jar")]; !slices.Equal(got, []string{"-Xmx1g", "-Dk=config", "-Dk=run"}) || !strings.HasPrefix(args[0], "-javaagent:") {
+		t.Errorf("args = %q", args)
+	}
+	if plain := TestRunArgs(project(t), "/l.jar", "", nil, Selection{}); plain[0] != "-jar" {
+		t.Errorf("no JVM args should start at -jar, got %q", plain)
+	}
+}
+
+func TestEnviron(t *testing.T) {
+	if got := Environ(nil, map[string]string{}); got != nil {
+		t.Errorf("nothing to add must inherit (nil), got %d entries", len(got))
+	}
+	t.Setenv("CAPPU_ENVIRON_KEPT", "inherited")
+	got := Environ(map[string]string{"B": "config", "A": "config"}, map[string]string{"B": "request"})
+	n := len(got)
+	// the inherited environment first, then the layers in order: the last
+	// assignment of a name is the one the child sees
+	if !slices.Contains(got, "CAPPU_ENVIRON_KEPT=inherited") || !slices.Equal(got[n-3:], []string{"A=config", "B=config", "B=request"}) {
+		t.Errorf("tail = %q", got[max(n-3, 0):])
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"strconv"
@@ -71,16 +72,28 @@ func DebuggeeClassPath(cfg *config.Config, extra []string) string {
 	return strings.Join(cp, string(os.PathListSeparator))
 }
 
-// DebuggeeVMArgs is the debuggee's JVM args: the project-wide defaults (e.g.
-// -ea from dapOptions.enableAssertions) first, then the launch request's own
-// vmArgs, so a launch request can still override (a trailing -da disables
-// assertions).
+// DebuggeeVMArgs is the debuggee's JVM args: the project-wide defaults (-ea
+// from dapOptions.enableAssertions, then runOptions.jvmArgs) first, then the
+// launch request's own vmArgs, so a launch request can still override (a
+// trailing -da disables assertions).
 func DebuggeeVMArgs(cfg *config.Config, args dap.LaunchArguments) []string {
 	var out []string
 	if cfg.DapOptions.EnableAssertions {
 		out = append(out, "-ea")
 	}
+	out = append(out, cfg.RunOptions.JvmArgs...)
 	return append(out, args.VMArgs...)
+}
+
+// DebuggeeEnv is the debuggee's extra environment: runOptions.env, the launch
+// request's env over it.
+func DebuggeeEnv(cfg *config.Config, args dap.LaunchArguments) map[string]string {
+	env := maps.Clone(cfg.RunOptions.Env)
+	if env == nil {
+		env = map[string]string{}
+	}
+	maps.Copy(env, args.Env)
+	return env
 }
 
 func ResolveMainClass(cfg *config.Config, args dap.LaunchArguments) (string, error) {

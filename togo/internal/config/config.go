@@ -292,6 +292,21 @@ type TestOptions struct {
 	ReportsDir string `json:"reportsDir"`
 	// Coverage attaches the JaCoCo agent and writes jacoco.exec into ReportsDir.
 	Coverage bool `json:"coverage"`
+	// JvmArgs are extra arguments for the JVM the tests run in (-Xmx,
+	// -D..., --add-opens, -javaagent:), before the launcher.
+	JvmArgs []string `json:"jvmArgs"`
+	// Env is extra environment for that JVM, over the inherited one.
+	Env map[string]string `json:"env"`
+}
+
+// RunOptions mirrors the "runOptions" section: how the program's JVM starts
+// in `cappu run`, a `cappu dap` launch and BSP's buildTarget/run.
+type RunOptions struct {
+	// JvmArgs are extra JVM arguments (-Xmx, -D..., --add-opens,
+	// -javaagent:), before the classpath and main class.
+	JvmArgs []string `json:"jvmArgs"`
+	// Env is extra environment for the program, over the inherited one.
+	Env map[string]string `json:"env"`
 }
 
 // AuditIgnore is one "auditOptions.ignore" entry: an advisory `cappu audit`
@@ -318,6 +333,7 @@ type Config struct {
 	DapOptions        DapOptions       `json:"dapOptions"`
 	FormatterOptions  FormatterOptions `json:"formatterOptions"`
 	TestOptions       TestOptions      `json:"testOptions"`
+	RunOptions        RunOptions       `json:"runOptions"`
 	AuditOptions      AuditOptions     `json:"auditOptions"`
 	PackageSources    []PackageSource  `json:"packageSources"`
 	Dependencies      Dependencies     `json:"dependencies"`
@@ -492,6 +508,18 @@ func (c *Config) applyDefaults() {
 	if c.TestOptions.ReportsDir == "" {
 		c.TestOptions.ReportsDir = DefaultTestReportsDir
 	}
+	if c.TestOptions.JvmArgs == nil {
+		c.TestOptions.JvmArgs = []string{}
+	}
+	if c.TestOptions.Env == nil {
+		c.TestOptions.Env = map[string]string{}
+	}
+	if c.RunOptions.JvmArgs == nil {
+		c.RunOptions.JvmArgs = []string{}
+	}
+	if c.RunOptions.Env == nil {
+		c.RunOptions.Env = map[string]string{}
+	}
 	if c.AuditOptions.Ignore == nil {
 		c.AuditOptions.Ignore = []AuditIgnore{}
 	}
@@ -555,6 +583,21 @@ func (c *Config) validate() error {
 	case "text", "junit":
 	default:
 		return fmt.Errorf(`testOptions.outputFormat: must be one of "text", "junit"`)
+	}
+	for _, jvm := range []struct {
+		section string
+		args    []string
+		env     map[string]string
+	}{{"testOptions", c.TestOptions.JvmArgs, c.TestOptions.Env}, {"runOptions", c.RunOptions.JvmArgs, c.RunOptions.Env}} {
+		// java would take an empty argument for the main class
+		if i := slices.Index(jvm.args, ""); i >= 0 {
+			return fmt.Errorf("%s.jvmArgs[%d]: must not be empty", jvm.section, i)
+		}
+		for _, name := range slices.Sorted(maps.Keys(jvm.env)) {
+			if name == "" || strings.Contains(name, "=") {
+				return fmt.Errorf("%s.env: %q is not an environment variable name", jvm.section, name)
+			}
+		}
 	}
 	firstIgnore := map[string]int{}
 	for i, ignore := range c.AuditOptions.Ignore {

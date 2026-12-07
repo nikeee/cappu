@@ -739,6 +739,31 @@ func ClassDeclaresMain(b []byte) bool {
 	return false
 }
 
+// ClassMethodParameterTypes lists the parameter types (source text, nested
+// names keeping their `$`) of every method called name that compiled class
+// bytes declare: one entry per overload (compiler-generated bridges left out),
+// none when the class declares no such method. supertypes (the superclass and
+// the interfaces, dotted) are where an inherited method could still come from.
+func ClassMethodParameterTypes(b []byte, name string) (overloads [][]string, supertypes []string, err error) {
+	info, err := parseClassFile(b)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, m := range info.methods {
+		if m.name == name && m.flags&accSynthetic == 0 {
+			params, _ := methodDescriptorTypes(m.descriptor)
+			overloads = append(overloads, append([]string{}, params...))
+		}
+	}
+	if info.superName != "" {
+		supertypes = append(supertypes, strings.ReplaceAll(info.superName, "/", "."))
+	}
+	for _, i := range info.interfaces {
+		supertypes = append(supertypes, strings.ReplaceAll(i, "/", "."))
+	}
+	return overloads, supertypes, nil
+}
+
 // ClassFileToStub returns the Java stub source for a single parsed class, or
 // ok=false when the class cannot be expressed standalone (nested classes,
 // annotations, module-info) or the bytes are not a parseable class file.

@@ -84,9 +84,13 @@ multi-module reactor, Kotlin or WAR support. `cappu config-schema` prints the sc
 - **Extra javac flags** (`-parameters` for Spring and Jackson, `-Xlint:all`,
   `-Werror`, `-A<key>=<value>` processor options): `compilerOptions.javacOptions`,
   a string array every javac run gets. It never reaches `java`, so
-  `--enable-preview` (which also needs `release`) needs
-  `JDK_JAVA_OPTIONS=--enable-preview` for `run` and `test` and the launch
-  `vmArgs` for `dap`.
+  `--enable-preview` (which also needs `release`) also goes into
+  `runOptions.jvmArgs` (for `run`, `dap` and BSP run) and `testOptions.jvmArgs`
+  (for `test`).
+- **JVM arguments and environment variables** (`-Xmx`, `-D...`, `--add-opens`,
+  `-javaagent:`): `runOptions.jvmArgs` / `runOptions.env` for the program,
+  `testOptions.jvmArgs` / `testOptions.env` for the tests. One-off JVM
+  arguments: `cappu run --jvm-arg=-Xmx2g`, `cappu test --jvm-arg=-Dk=v`.
 - **Extra classpath entries** (a sibling module's jar, a vendored lib): set
   `compilerOptions.classPath`. It replaces the default list; `./.cappu/lib/classes`
   is re-added automatically but `./target/dependency`, `./build/libs`, `./lib`
@@ -132,7 +136,8 @@ there are visible to the language server.
 
 For an IDE that speaks the Build Server Protocol, `cappu bsp --install` writes
 `.bsp/cappu.json`; the IDE then runs `cappu bsp` (stdio) to compile the `main`
-and `test` targets, run the JUnit tests and run the main class.
+and `test` targets, run the JUnit tests (all, or the classes and methods the
+IDE selects) and run the main class.
 
 ## Agent mode
 

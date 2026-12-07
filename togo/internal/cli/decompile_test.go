@@ -30,6 +30,10 @@ func runDecompile(t *testing.T, files ...string) (code int, stdout, stderr strin
 }
 
 func runDecompileMode(t *testing.T, disasm bool, files ...string) (code int, stdout, stderr string) {
+	return runDecompileWith(t, DecompileOptions{Disasm: disasm}, files...)
+}
+
+func runDecompileWith(t *testing.T, options DecompileOptions, files ...string) (code int, stdout, stderr string) {
 	t.Helper()
 	outRead, outWrite, err := os.Pipe()
 	if err != nil {
@@ -48,7 +52,7 @@ func runDecompileMode(t *testing.T, disasm bool, files ...string) (code int, std
 		os.Stdout, os.Stderr = oldOut, oldErr
 	}()
 	os.Stdout, os.Stderr = outWrite, errWrite
-	code = RunDecompile(files, disasm)
+	code = RunDecompile(files, options)
 	os.Stdout, os.Stderr = oldOut, oldErr
 	_ = outWrite.Close()
 	_ = errWrite.Close()

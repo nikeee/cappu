@@ -308,7 +308,8 @@ func resolveTypeName(name string, fromNode *Node, program *Program) *Symbol {
 }
 
 // typeNameLinks memoizes type-entity-name resolution per node (the nodeLinks
-// pattern). A reparse creates fresh nodes, so stale entries die with their keys.
+// pattern). A reparse creates fresh nodes, so stale entries die with their keys
+// (those of a file that was not reparsed do not: see ClearResolutionLinks).
 // A recorded resolvedNothing distinguishes "resolved to nothing" from "not computed".
 var typeNameLinks = map[*Node]resolvedLink{}
 
@@ -390,6 +391,16 @@ func meaningOf(identifier *Node) Meaning {
 
 // identifierLinks memoizes identifier resolution per node.
 var identifierLinks = map[*Node]resolvedLink{}
+
+// ClearResolutionLinks drops every memoized name resolution. A link lives as
+// long as its node, and the nodes of a file that did not change survive a
+// change to another file: without this, such a file keeps resolving to a type
+// that was removed or replaced. Callers that take project files away between
+// queries (the MCP server) call it together with a fresh Checker.
+func ClearResolutionLinks() {
+	clear(typeNameLinks)
+	clear(identifierLinks)
+}
 
 // ResolveIdentifier resolves a name-use identifier to its declaration symbol, or nil.
 func ResolveIdentifier(identifier *Node, program *Program) *Symbol {

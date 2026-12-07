@@ -156,3 +156,28 @@ func TestEventWithNoBodyOmitsBody(t *testing.T) {
 		t.Fatalf("body should be omitted, got %+v", m)
 	}
 }
+
+// An event a handler queues with AfterResponse follows the response to its
+// request: `initialized` before the `initialize` response makes a client act
+// before it knows the capabilities.
+func TestAfterResponseRunsOnceTheResponseIsWritten(t *testing.T) {
+	in, out, conn := pipePair(t)
+	conn.OnRequest("initialize", func(json.RawMessage) (any, error) {
+		conn.AfterResponse(func() { conn.SendEvent("initialized", nil) })
+		return Capabilities{}, nil
+	})
+	for seq := 1; seq <= 3; seq++ {
+		go fmt.Fprint(in, frame(map[string]any{"seq": seq, "type": "request", "command": "initialize"}))
+		first, err := readFrame(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		second, err := readFrame(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if first["type"] != "response" || second["event"] != "initialized" {
+			t.Fatalf("request %d: got %v then %v", seq, first["type"], second["type"])
+		}
+	}
+}

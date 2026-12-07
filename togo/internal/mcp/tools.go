@@ -124,6 +124,22 @@ type Tools struct {
 	// importLayout is the project's import block layout, so organize-imports
 	// produces what `cappu format` would write.
 	importLayout format.ImportOrderOptions
+	// main, when set, is the same surface over the main sources and the main
+	// classpath alone. The check of a main source (its diagnostics and uses of
+	// deprecated API) runs there, so main code does not resolve test-only
+	// symbols (see view). Everything that looks for uses across files
+	// (references, rename, code actions with edits elsewhere) stays on t, or it
+	// would miss the tests.
+	main *Tools
+}
+
+// view is the surface a file is checked on: main for the files it holds, t
+// (which also holds the test sources and the test classpath) for the rest.
+func (t *Tools) view(uri compiler.URI) *Tools {
+	if t.main != nil && t.main.program.GetSourceFile(uri) != nil {
+		return t.main
+	}
+	return t
 }
 
 // NewTools builds the tool surface over a program and checker.
@@ -149,13 +165,14 @@ func (t *Tools) Diagnostics(files []string) []McpDiagnostic {
 	}
 	out := []McpDiagnostic{}
 	for _, uri := range uris {
-		sourceFile := t.program.GetSourceFile(uri)
+		view := t.view(uri)
+		sourceFile := view.program.GetSourceFile(uri)
 		if sourceFile == nil {
 			continue
 		}
 		data := sourceFile.AsSourceFile()
 		lineStarts := data.LineStarts()
-		all := append(append(append([]compiler.Diagnostic{}, data.ParseDiagnostics...), data.BindDiagnostics...), t.checker.GetSemanticDiagnostics(sourceFile)...)
+		all := append(append(append([]compiler.Diagnostic{}, data.ParseDiagnostics...), data.BindDiagnostics...), view.checker.GetSemanticDiagnostics(sourceFile)...)
 		for _, d := range all {
 			out = append(out, formatDiagnostic(string(uri), d, data.Text, lineStarts))
 		}
@@ -190,13 +207,14 @@ func (t *Tools) DeprecatedUses(files []string) []McpDeprecatedUse {
 	}
 	out := []McpDeprecatedUse{}
 	for _, uri := range uris {
-		sourceFile := t.program.GetSourceFile(uri)
+		view := t.view(uri)
+		sourceFile := view.program.GetSourceFile(uri)
 		if sourceFile == nil {
 			continue
 		}
 		data := sourceFile.AsSourceFile()
 		lineStarts := data.LineStarts()
-		for _, u := range t.checker.GetDeprecatedUses(sourceFile) {
+		for _, u := range view.checker.GetDeprecatedUses(sourceFile) {
 			start := compiler.GetLineAndCharacterOfPosition(data.Text, lineStarts, u.Pos)
 			end := compiler.GetLineAndCharacterOfPosition(data.Text, lineStarts, u.End)
 			kindWord := map[string]string{"method": "Method", "type": "Type", "field": "Field"}[u.Kind]

@@ -261,10 +261,31 @@ func distinctFiles(files []string) []string {
 	return out
 }
 
-func RunDecompile(files []string, disasm bool) int {
-	if len(files) == 0 {
-		fmt.Fprint(os.Stderr, "usage: cappu decompile <file.class> ...\n")
+// DecompileOptions are the flags of `cappu decompile`.
+type DecompileOptions struct {
+	// Disasm prints bytecode in `javap -c -p` layout instead of source.
+	Disasm bool
+	// Out is the directory the result is written into, one file per class;
+	// empty for stdout.
+	Out string
+	// Release picks among the versions of a multi-release jar; 0 takes the
+	// newest one the jar holds.
+	Release int
+}
+
+func RunDecompile(args []string, options DecompileOptions) int {
+	if len(args) == 0 {
+		fmt.Fprint(os.Stderr, "usage: cappu decompile [--disasm] [--out <dir>] <file.class | file.jar [class ...]> ...\n")
 		return 2
+	}
+	disasm := options.Disasm
+	output := newDecompileOutput(options)
+	inputs := decompileInputs(args)
+	var files []string
+	for _, input := range inputs {
+		if !input.jar {
+			files = append(files, input.path)
+		}
 	}
 	files = distinctFiles(files)
 	// A class the file of another one declares is not written twice: two
@@ -305,7 +326,23 @@ func RunDecompile(files []string, disasm bool) int {
 		}
 	}
 	failed := false
+	// A file named twice is written once, where it is named first.
+	pending := map[string]bool{}
 	for _, file := range files {
+		pending[file] = true
+	}
+	for _, input := range inputs {
+		if input.jar {
+			if !decompileJar(input, options, output) {
+				failed = true
+			}
+			continue
+		}
+		file := input.path
+		if !pending[file] {
+			continue
+		}
+		pending[file] = false
 		i, known := index[file]
 		if known && w.inside[i] >= 0 {
 			continue
@@ -325,7 +362,10 @@ func RunDecompile(files []string, disasm bool) int {
 				text, err = DecompileToSourceWith(bytes, siblingsFor(file, bytes, w.named))
 			}
 			if err == nil {
-				fmt.Print(text)
+				if err := output.write(bytes, text); err != nil {
+					fmt.Fprintf(os.Stderr, "cappu: %s: %s\n", file, err)
+					failed = true
+				}
 				continue
 			}
 		}

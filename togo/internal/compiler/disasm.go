@@ -1131,7 +1131,7 @@ func Disassemble(b []byte) (string, error) {
 	// A module-info.class carries a Module attribute instead of members; rendering
 	// it as a class would print a plausible-looking empty type (nikeee/cappu#43).
 	if classFile.Flags&accModule != 0 {
-		return "", errors.New("module descriptors are not supported yet")
+		return renderModule(classFile)
 	}
 	return RenderClass(classFile)
 }

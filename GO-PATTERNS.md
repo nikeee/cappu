@@ -171,6 +171,13 @@ error, so a bare type assertion misses it) and `os.Exit` with the right code.
 Config loads lazily via `appState.config()` so the pre-config commands (init,
 cache, self-upgrade, rage) never touch a possibly-broken cappu.json.
 
+A repeatable flag is a `[]string` field, and kong splits each value at commas
+unless the tag says `sep:"none"`. The `cappu test` flags all set it, so one
+occurrence is one value: a value can contain a comma
+(`--method 'FooTest#bar(int,java.lang.String)'`), and an empty one
+(`--class "$UNSET"`) arrives as `[""]` for the handler to reject, where the
+default would drop it and run everything.
+
 Accepted divergences from the Node CLI (we let kong own formatting): `--help`
 layout differs, and kong exits usage errors with its own code (80) rather than
 the Node build's 2. Command behaviour, stdout, and the 0/1/2 codes our own
@@ -303,6 +310,14 @@ Seeded from tsgo; not yet exercised here.
   module scope; safe because keys are pointer-identity and reparses make fresh
   nodes). The checker instead holds its caches on a `Checker` struct (it is
   per-program, created by `NewChecker`).
+- **Neither memo is ever invalidated, and the package-level ones are not
+  goroutine-safe**: the nodes of a file that was NOT reparsed keep their links
+  and cached types after another file changed or was removed. A long-lived
+  host that mutates the program between queries (the MCP server) calls
+  `compiler.ClearResolutionLinks()` and builds a fresh `NewChecker` after every
+  change (`resetChecker` in `internal/mcp/server.go`), and because the link
+  maps are process-wide it serialises every use of the front end behind one
+  lock, even across separate `Program`s.
 - **WeakMap -> map keyed by pointer**: `WeakMap<Node, X>` becomes `map[*Node]X`.
   A "null = resolved to nothing" sentinel becomes a small `{val, computed bool}`
   entry struct so a cached nil is distinct from "not yet computed".
@@ -372,6 +387,43 @@ Seeded from tsgo; not yet exercised here.
   "because the classfile reader is unported" long after `compiler.LoadClassPath`
   existed (issue #40). After porting a subsystem, grep for "unported" and rewire
   the callers that degraded around it.
+- **LSP columns: code points inside, UTF-16 on the wire where it bites.** The
+  server's columns count code points (`compiler/linemap.go`), while clients
+  count UTF-16 code units (the protocol default; no other encoding is
+  negotiated). The two differ only past the Basic Multilingual Plane, but where
+  the server rewrites text that difference corrupts it, so those paths speak
+  UTF-16: incremental `didChange` ranges are read in UTF-16 (`utf16Offset`),
+  and formatting edits are cut at line starts (column 0 in any encoding) with
+  only the end of an unterminated last line given in UTF-16 units - a client
+  counting code points gets a larger value and clamps it to the line end, as
+  LSP's Position allows. Prefer edits at line boundaries when a feature can.
+  Known gap: everything else (request positions, diagnostics, rename and
+  code-action edits) still counts code points, wrong on a line with a
+  character past the BMP.
+- **Partial formatting: let the formatter judge.** Range formatting diffs the
+  whole file against the formatter's output and keeps the hunks on the range,
+  but a hunk is not always independent: the diff shows a moved line (a sorted
+  import, an annotation joined onto its declaration) as a deletion here and an
+  insertion there. So `lspserver/formatting.go` grows the chosen hunks until
+  both the text with only them applied and the text with only the rest
+  applied format to the same output; a split move fails one side (lost code,
+  or a repeat the formatter may silently drop, as it does for imports). A
+  sweep over the formatter fixtures with a range at every line checks it.
+- **A type's name is two symbols.** The binder merges every member named like
+  its type into one member symbol: the constructors, and a method, field, enum
+  constant or record component (with its accessor) of that name. Constructor
+  declarations resolve to it, and so does the type's simple name used as an
+  expression qualifier in its body or a subtype's (`Foo.N`, `Foo.this`,
+  `Foo::new`: the scope lookup meets the member before the type, though
+  constructors are not inherited and the `Foo` in a subtype may be another
+  type), the `Foo` of `import static p.Foo.*`, and labels, case labels and
+  annotation elements of that name in the type's body. Anything that edits
+  every use of a type (`lspserver/rename_files.go`, `resolveForRename`) must
+  sort that member's uses by what they name (constructor, method, variable, a
+  type: resolve that one again as a type, with its qualifier; or nothing) and
+  take the right ones along. The root fix belongs in the resolver (JLS 6.5.2
+  tries variables, then types; only a type may precede `.this`, `.super` and
+  `::new`).
 
 ## Emitter-domain library pieces (without the bytecode emitter)
 
@@ -480,8 +532,18 @@ stay byte-comparable, like the LSP pair.
   awaiting a JDWP reply and the JDWP read goroutine blocks in a lock-taking event
   callback (so the reply is never delivered). The channel decouples them.
 - **`initialized` after the response:** the DAP `initialize` reply must precede
-  the `initialized` event. TS used `setImmediate`; Go uses `go s.conn.SendEvent(...)`
-  so the synchronous response write wins the connection write-lock first.
+  the `initialized` event. TS used `setImmediate`. A `go s.conn.SendEvent(...)`
+  does not guarantee it (the goroutine can win the write), so the handler asks
+  for it with `conn.AfterResponse(...)`, which `dispatch` runs once the response
+  is written.
+- **Resume only after the VM's start event.** With `suspend=y` the JVM suspends
+  itself with its `VMStart` event, some time after the JDWP handshake. A
+  `VirtualMachine.Resume` sent before that is lost and the program never runs
+  (seen as a 30s test timeout under load). The session remembers the request
+  (`resumeAtStart`) and resumes when the event arrives; the JDWP client keeps
+  events that arrive before `OnEvent` is registered. The same goes for a
+  `configurationDone` that arrives before `launch`. `terminated` is sent only
+  by the wait on the process, after the output is drained, never on `VMDeath`.
 - **`StdoutPipe`/`Wait` ordering:** the debuggee's stdout/stderr are pumped to DAP
   `output` events by two goroutines; a `sync.WaitGroup` waits for both to hit EOF
   **before** `cmd.Wait()` (Go forbids `Wait` before pipe reads complete).
@@ -492,6 +554,35 @@ stay byte-comparable, like the LSP pair.
   runs the debuggee with the compiling JDK - otherwise the JVM throws a
   `LinkageError`/`UnsupportedClassVersionError`. The debugger surfaced a latent
   `cappu test` divergence.
+- **A source file is many classes; bind breakpoints per class, by source
+  name.** Nested, anonymous and local classes and secondary top-level types are
+  class files of their own that load later. `bindSource` asks for a
+  `ClassPrepare` with a `SourceNameMatch` modifier (the file's base name; HotSpot
+  has `canUseSourceNameFilters`, the class name patterns are only the fallback)
+  and binds every loaded class whose package and `SourceFile` attribute match.
+  Register the request **before** `AllClasses` so a class loading in between is
+  not lost, and resume **once per composite**: a class matching two
+  `ClassPrepare` requests yields two events in one composite that suspended the
+  VM once.
+- **Line tables cannot say which method a line is in; the parser can.** A
+  method header or blank line has no line table entry, so "move the breakpoint
+  to the next line of the same method" needs the source: `sourcescopes.go`
+  parses the file with `compiler.ParseSourceFile` and compares the innermost
+  method/lambda/class body around each line. `Node.Pos` includes leading trivia;
+  `compiler.SkipTrivia` gives the first token. A line that starts in a method
+  can still hold a nested class's code, so a moved breakpoint also checks the
+  JVM method name against the declaration (`<init>`, `lambda$...`) and, among
+  the methods left (a lambda in a lambda), takes the one whose line table spans
+  the most lines: the enclosing one.
+- **JDWP values: tagged or untagged depends on the command.** `StackFrame`
+  get/set and the `GetValues` replies are tagged; `ObjectReference.SetValues` /
+  `ClassType.SetValues` and primitive array regions are untagged (the width
+  comes from the field or the region's one tag). The VM does **not** type-check
+  an object written with `SetValues`, so the adapter must (a `String` into a
+  `Point` field is accepted and corrupts the heap). `javac -g` records `this`
+  as local slot 0: drop it from the locals when showing
+  `StackFrame.ThisObject`. Never reuse a `variablesReference` number after a
+  stop: a stale one would name (and `setVariable` would write) another object.
 - **JDWP "Listening" line is on stdout, not stderr.** `-agentlib:jdwp=...,server=y`
   prints `Listening for transport dt_socket at address: NNNNN` to **stdout**; both
   `launch.go`s parse it off stdout, then forward the rest of stdout as program
@@ -803,3 +894,58 @@ programmatically (sorted, lowest precedence), and the lockfile pins the order
 in its own `platformOrder` field so a reorder is a stale lock. Do not put the
 order into the roots struct itself: a `json:"-"` field is invisible to the
 schema drift test and to easyjson, which is the point.
+
+## Archives someone else packed (`compiler.OpenJar`)
+
+A jar handed to `cappu decompile` or to the MCP `decompile` tool is untrusted,
+unlike the jars cappu writes itself (`WriteZip`/`ReadZipEntries`). Three rules
+came out of it, all in `internal/compiler/jar.go` and
+`internal/cli/decompile_jar.go`:
+
+- **A path on disk is never built from an entry's path.** A file under `--out`
+  is placed by the name the class file itself carries, and that name is checked
+  part by part (`classFilePath`: nothing empty, no `.`, `;`, `[`, `\`, `:` or
+  control character, then `filepath.IsLocal`). `zip.ErrInsecurePath` from
+  `zip.NewReader` is therefore not an error to stop at.
+- **One reader, a problem list instead of an error.** `Jar.Classes()` returns
+  the classes and a `[]JarProblem` for what could not be read (checksum, not a
+  class file, a second class of one name, an entry inflating beyond
+  `maxJarEntry` - the one limit, and it is reported by name). The caller reports each, goes on,
+  and exits non-zero at the end; nothing is dropped without a line on stderr.
+- **Multi-release is decided once, at open** (`OpenJar(data, release)`): only
+  with `Multi-Release: true` in the manifest, the highest
+  `META-INF/versions/<n>` not above the release, `0` for the newest. The CLI
+  and the MCP tool both go through it, so they read a jar the same way.
+
+## Deleting project files: never through a link
+
+`cappu clean` (`internal/cli/clean.go`) deletes trees inside the project, and
+the build server's `buildTarget/cleanCache` is meant to call the same
+`cli.CleanProject`. `os.RemoveAll(p)` follows a link anywhere in p's *parent*
+path but unlinks a link at p (and every link below it) instead of following it.
+So a target must lie lexically inside the project dir (`filepath.Abs` cleans
+it: remove exactly the string you checked, and make BaseDir absolute first so
+nothing is resolved twice) and every directory in between must be a plain one:
+`Lstat` each and refuse a link. A link at the target itself is refused too: it
+is the user's, not build output. Do not build this on `filepath.EvalSymlinks`:
+since Go 1.23 it no longer resolves a Windows junction and fails on any path
+through one. `Lstat` strips `ModeDir` from a junction (any name-surrogate
+reparse point) and sets `ModeIrregular`, while reparse points that are no
+links (cloud placeholders) keep `ModeDir`; so a link is `ModeSymlink`, or
+`ModeIrregular` without `ModeDir` (`isLink`; a WOF-compressed file looks the
+same, so treat an irregular entry `Readlink` cannot read as a plain one).
+`resolveLinks` follows both one component at a time with one link budget for
+the whole walk, like `EvalSymlinks` (a test compares the two): `..` steps back
+from the resolved path, and a link target is spliced in uncleaned, since
+cleaning `x/../y` as text before `x` is resolved lands somewhere else. A
+configured path, though, is resolved from `cfg.ResolvePath`, which cleans a
+relative one: that is the path cappu hands to javac. Inputs (sources,
+resources, `cappu.json`, the lockfile, classPath, the `.cappu/lib` dirs, local
+packageSources, `.cappu/jdks`) are resolved once and compared by absolute
+name and by `os.SameFile` against the resolved input and its ancestors, which
+also catches a link into the target and a case-insensitive alias (a mount
+point inside a target is not detected). Check every target before deleting
+any, then delete through `os.OpenRoot(project)` so a link swapped in after the
+check cannot lead outside. `TestCleanTargetsCoverCappuPathsInSources` scans the
+non-test sources for `".cappu/..."` and `filepath.Join(".cappu", ...)`
+literals, so a new tree spelled either way is hard to forget.

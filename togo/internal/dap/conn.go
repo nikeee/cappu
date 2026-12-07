@@ -37,6 +37,9 @@ type Conn struct {
 	seqMu    sync.Mutex // guards seq; output-event pumps send events concurrently
 	seq      int
 	handlers map[string]RequestHandler
+	// after is what the handler now running asked to run once its response is
+	// written. Only Run's goroutine touches it.
+	after []func()
 }
 
 func NewConn(r io.Reader, w io.Writer) *Conn {
@@ -97,6 +100,10 @@ func (c *Conn) Run() error {
 	}
 }
 
+// AfterResponse runs f once the response to the request being handled is
+// written, for an event that must follow it. Only a handler may call it.
+func (c *Conn) AfterResponse(f func()) { c.after = append(c.after, f) }
+
 func (c *Conn) dispatch(req Request) {
 	h, ok := c.handlers[req.Command]
 	if !ok {
@@ -104,11 +111,16 @@ func (c *Conn) dispatch(req Request) {
 		return
 	}
 	body, err := h(req.Arguments)
+	after := c.after
+	c.after = nil
 	if err != nil {
 		c.respond(req, false, nil, err.Error())
-		return
+	} else {
+		c.respond(req, true, body, "")
 	}
-	c.respond(req, true, body, "")
+	for _, f := range after {
+		f()
+	}
 }
 
 func (c *Conn) respond(req Request, success bool, body any, message string) {

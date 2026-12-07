@@ -104,9 +104,9 @@ node dap-client.mjs ./debug-app "$PWD/debug-app/src/main/java/example/App.java" 
 ```
 
 ```
-stopped (breakpoint) at example.App.main:8 { args: 'java.lang.String[]@...', sum: '0', i: '1', squared: '1' }
-stopped (breakpoint) at example.App.main:8 { args: 'java.lang.String[]@...', sum: '1', i: '2', squared: '4' }
-stopped (breakpoint) at example.App.main:8 { args: 'java.lang.String[]@...', sum: '5', i: '3', squared: '9' }
+stopped (breakpoint) at example.App.main:8 { args: 'java.lang.String[0]', sum: '0', i: '1', squared: '1' }
+stopped (breakpoint) at example.App.main:8 { args: 'java.lang.String[0]', sum: '1', i: '2', squared: '4' }
+stopped (breakpoint) at example.App.main:8 { args: 'java.lang.String[0]', sum: '5', i: '3', squared: '9' }
 [program] sum=14
 ```
 

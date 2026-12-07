@@ -1,7 +1,20 @@
+@Rt(
+    value = "hi",
+    n = 5,
+    l = 9L,
+    d = 1.5,
+    b = true,
+    c = java.lang.String.class,
+    e = java.lang.annotation.ElementType.METHOD,
+    arr = {"a", "b"},
+    nested = @Cl(x = 7))
+@Cl(x = 3)
 public class AnnAll {
+  @Rt("f")
   int field;
 
-  public int m(int arg0, int arg1) {
+  @Rt("m")
+  public int m(@Rt("p") int arg0, @Cl(x = 1) int arg1) {
     return arg0 + arg1;
   }
 }

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -54,6 +55,7 @@ type CLI struct {
 	SelfUpgrade  selfUpgradeCmd  `cmd:"" name:"self-upgrade" help:"Replace this binary with the latest CD build"`
 	Rage         rageCmd         `cmd:"" help:"Print version/environment info and the issue tracker URL; --open also opens it in your browser"`
 	Cache        cacheCmd        `cmd:"" help:"Manage the global download cache"`
+	Clean        cleanCmd        `cmd:"" help:"Remove the project's build output (dist/ and the build trees under .cappu/)"`
 	Completion   completionCmd   `cmd:"" help:"Print a shell completion script (bash or zsh)"`
 	Lsp          lspCmd          `cmd:"" help:"Start the Java language server (JSON-RPC)"`
 	Mcp          mcpCmd          `cmd:"" help:"Start the MCP server for agents (over stdio)"`
@@ -62,7 +64,7 @@ type CLI struct {
 	Compile      compileCmd      `cmd:"" help:"Compile .java files to .class bytecode"`
 	Check        checkCmd        `cmd:"" help:"Type-check with cappu's own checker (the LSP's diagnostics) without writing class files"`
 	Format       formatCmd       `cmd:"" help:"Format .java files (google-java-format compatible)"`
-	Decompile    decompileCmd    `cmd:"" help:"Reconstruct Java source from compiled .class files (no JDK needed); --disasm prints the bytecode in javap -c -p layout instead"`
+	Decompile    decompileCmd    `cmd:"" help:"Reconstruct Java source from compiled .class files and jars (no JDK needed); --disasm prints the bytecode in javap -c -p layout instead"`
 }
 
 // --- exit-code plumbing ------------------------------------------------------
@@ -298,18 +300,29 @@ func (c *showCmd) Run(a *appState) error {
 	return exit(cli.RunShow(c.Coord, cfg, c.JSON || cli.AgentEnabled(os.Getenv)))
 }
 
-type testCmd struct{}
+type testCmd struct {
+	Class      []string `sep:"none" placeholder:"<name>" help:"Run only this test class: fully qualified, a simple name or a * pattern (repeatable)"`
+	Method     []string `sep:"none" placeholder:"<class>#<method>" help:"Run only this test method, the class as for --class; #method(int,java.lang.String) picks one overload (repeatable)"`
+	IncludeTag []string `sep:"none" name:"include-tag" placeholder:"<tag>" help:"Run only tests matching this JUnit tag or tag expression (repeatable)"`
+	ExcludeTag []string `sep:"none" name:"exclude-tag" placeholder:"<tag>" help:"Skip tests matching this JUnit tag or tag expression (repeatable)"`
+	FailFast   bool     `name:"fail-fast" help:"Stop the run at the first failing test (no summary, no complete JUnit XML report)"`
+	JvmArg     []string `sep:"none" name:"jvm-arg" placeholder:"<arg>" help:"Extra JVM argument for this run, after testOptions.jvmArgs; write --jvm-arg=-Xmx1g (repeatable)"`
+}
 
 func (c *testCmd) Run(a *appState) error {
 	cfg, err := a.config()
 	if err != nil {
 		return err
 	}
-	return exit(cli.RunTest(cfg))
+	return exit(cli.RunTest(cfg, cli.TestFlags{
+		Classes: c.Class, Methods: c.Method, IncludeTags: c.IncludeTag, ExcludeTags: c.ExcludeTag, FailFast: c.FailFast,
+		JvmArgs: c.JvmArg,
+	}))
 }
 
 type runCmd struct {
-	Args []string `arg:"" optional:"" passthrough:"" help:"Arguments passed to the program (after --)"`
+	JvmArg []string `sep:"none" name:"jvm-arg" placeholder:"<arg>" help:"Extra JVM argument for this run, after runOptions.jvmArgs; write --jvm-arg=-Xmx1g, before the program arguments (repeatable)"`
+	Args   []string `arg:"" optional:"" passthrough:"" help:"Arguments passed to the program (after --)"`
 }
 
 func (c *runCmd) Run(a *appState) error {
@@ -323,7 +336,7 @@ func (c *runCmd) Run(a *appState) error {
 	if len(args) > 0 && args[0] == "--" {
 		args = args[1:]
 	}
-	return exit(cli.RunRun(args, cfg))
+	return exit(cli.RunRun(args, c.JvmArg, cfg))
 }
 
 type selfUpgradeCmd struct{}
@@ -360,6 +373,16 @@ func (*cacheCleanCmd) Run(*appState) error { return exit(cli.RunCache([]string{"
 type cacheVerifyCmd struct{}
 
 func (*cacheVerifyCmd) Run(*appState) error { return exit(cli.RunCache([]string{"verify"})) }
+
+type cleanCmd struct{}
+
+func (*cleanCmd) Run(a *appState) error {
+	cfg, err := a.config()
+	if err != nil {
+		return err
+	}
+	return exit(cli.RunClean(cfg))
+}
 
 type lspCmd struct {
 	Port string `short:"p" placeholder:"<port>" help:"Listen on a TCP port instead of stdio"`
@@ -530,13 +553,26 @@ func (c *checkCmd) Run(a *appState) error {
 }
 
 type decompileCmd struct {
-	Files  []string `arg:"" optional:"" help:"The .class files to decompile"`
-	Disasm bool     `help:"Print the bytecode in javap -c -p layout instead of Java source"`
+	Files   []string `arg:"" optional:"" help:"The .class files and jars to decompile; names after a jar select classes of it (com.acme.Foo, com.acme.*)"`
+	Disasm  bool     `help:"Print the bytecode in javap -c -p layout instead of Java source"`
+	Out     string   `placeholder:"<dir>" help:"Write a file per class into this directory (com/acme/Foo.java) instead of printing"`
+	Release int      `placeholder:"<n>" help:"Java release whose classes to take from a multi-release jar (default: compilerOptions.release, else the newest)"`
 }
 
-// Reads class files directly: no project config needed.
-func (c *decompileCmd) Run(_ *appState) error {
-	return exit(cli.RunDecompile(c.Files, c.Disasm))
+// Reads class files directly: no project config needed. Only a jar without
+// --release asks the config, for the release a multi-release jar is read as.
+func (c *decompileCmd) Run(a *appState) error {
+	options := cli.DecompileOptions{Disasm: c.Disasm, Out: c.Out, Release: c.Release}
+	if options.Release == 0 && slices.ContainsFunc(c.Files, cli.IsJarPath) {
+		cfg, err := a.config()
+		if err != nil {
+			return err
+		}
+		if release := cfg.CompilerOptions.Release; release != nil {
+			options.Release = *release
+		}
+	}
+	return exit(cli.RunDecompile(c.Files, options))
 }
 
 type formatCmd struct {

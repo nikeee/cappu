@@ -55,8 +55,27 @@ cappu compile
 # run tests, see examples/junit-app
 cappu test
 
+# run one test class (fully qualified, simple name or * pattern), one method, or JUnit tags
+cappu test --class FooTest
+cappu test --method FooTest#bar
+cappu test --include-tag fast --exclude-tag db
+cappu test --fail-fast # stop at the first failing test (prints no summary)
+
+# run the application; program arguments go after --, JVM arguments for one run in --jvm-arg
+cappu run -- --port 8080
+cappu run --jvm-arg=-Xmx2g -- --port 8080
+cappu test --jvm-arg=-Dspring.profiles.active=ci
+
 # format all files in the project's sources without waiting 20 seconds for gradle's startup
 cappu format
+```
+
+JVM arguments and environment variables that should always apply go into `cappu.json`, separately for the application (`cappu run`, `cappu dap`, BSP run) and for the tests (`cappu test`, BSP test):
+```jsonc
+{
+  "runOptions": { "jvmArgs": ["-Xmx2g", "-Dapp.mode=dev"], "env": { "PORT": "8080" } },
+  "testOptions": { "jvmArgs": ["--add-opens=java.base/java.lang=ALL-UNNAMED"], "env": { "DB_URL": "jdbc:h2:mem:test" } }
+}
 ```
 
 ### Other Stuff
@@ -70,11 +89,25 @@ cappu decompile build/classes/App.class
 # print its bytecode instead, in javap -c -p layout
 cappu decompile --disasm build/classes/App.class
 
+# a whole jar: every top-level class with its nested classes, or only the named ones
+cappu decompile lib.jar
+cappu decompile lib.jar com.acme.Foo 'com.acme.util.*' # '**' also takes the packages below
+cappu decompile lib.jar 'com.acme.Foo$Bar' # a nested class on its own, by its binary name
+
+# ...as a source tree (sources/com/acme/Foo.java, module-info.java)
+cappu decompile --out sources lib.jar
+
+# --disasm works on jars too (one listing per class file). A multi-release jar is read as
+# compilerOptions.release (else as the newest version it holds), or as --release says
+cappu decompile --disasm --release 17 lib.jar com.acme.Foo
+
 cappu search commons-lang3 # look up a maven package
 
 cappu tree # cargo tree, npm ls, but for java
 
 cappu verify # check installed dependencies against their checksum, reinstall if mismatch
+
+cappu clean # delete the build output: dist/ and the build trees under .cappu/ (installed dependencies and JDKs stay)
 
 cappu self-upgrade # upgrade cappu binary to latest version
 
@@ -99,7 +132,7 @@ I know you are using AI. AIs should be fairly good at writing Java due to the am
 ```sh
 cappu mcp
 ```
-This starts an MCP server that exposes all **read-only-LSP capabilities** as well as all **read-only package management features** like license information, auditing/CVEs and package search. It also serves `decompile` (the source of a `.class` file or of a class on the project's classPath - so an agent can read a dependency's code) and `format` (a file as `cappu format --write` would leave it, returned rather than written).
+This starts an MCP server that exposes all **read-only-LSP capabilities** as well as all **read-only package management features** like license information, auditing/CVEs and package search. It also serves `decompile` (the source of a `.class` file, of a class on the project's classPath or of a class in any jar - so an agent can read a dependency's code; it also lists the classes of a jar, gives an outline with the bodies left out, or only one method by `Type#method`) and `format` (a file as `cappu format --write` would leave it, returned rather than written). The package management tools need a `cappu.json`; one created while the server runs (`cappu init`) is picked up without a restart.
 
 ### Usage without your Colleagues noticing
 Your colleagues use an IDE and you obviously don't want to migrate your project to a vibe-coded Java toolchain? Understandable.
@@ -113,9 +146,21 @@ echo "cappu.json" >> .git/info/exclude
 ```sh
 cappu dap
 ```
+In VS Code, the development extension in `vscode-extension/` (open that folder in VS Code and start "Run javalsp extension on examples/debug-app") contributes the `cappu` debugger type and runs `cappu dap` out of `togo/dist/cappu` (`cd togo && make build`). F5 on a Java file under `src/main/java` debugs its `main` (any other file: `compilerOptions.mainClass`); a launch configuration takes the launch request's fields:
+```jsonc
+{
+  "type": "cappu",
+  "request": "launch",
+  "name": "Debug (cappu)",
+  "mainClass": "example.App", // default: compilerOptions.mainClass
+  "args": [], "vmArgs": [], "classPath": [], "env": {},
+  "cwd": "${workspaceFolder}", // cappu dap runs in the project containing it
+  "stopOnEntry": false
+}
+```
 
 ### BSP Server
-[BSP](https://build-server-protocol.github.io) lets an IDE (IntelliJ, Metals, ...) import the project and drive its builds through cappu. The project shows up as two build targets, `main` and `test`; the server compiles them (diagnostics go to the IDE), runs the JUnit tests and runs the application.
+[BSP](https://build-server-protocol.github.io) lets an IDE (IntelliJ, Metals, ...) import the project and drive its builds through cappu. The project shows up as two build targets, `main` and `test`; the server compiles them (diagnostics go to the IDE), runs the JUnit tests (all of them, or the class or method you run from the gutter) and runs the application.
 ```sh
 cappu bsp --install # writes .bsp/cappu.json, which the IDE discovers
 ```
