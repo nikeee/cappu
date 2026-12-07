@@ -44,6 +44,28 @@ export function defaultConfiguration(file, text, folder) {
   return config;
 }
 
+// The launch configuration of the language server's Run and Debug code
+// lenses above a main method: that class, run in the file's project; Run
+// starts it without the debugger.
+export function mainConfiguration(file, mainClass, noDebug) {
+  const name = `${noDebug ? "Run" : "Debug"} ${mainClass.slice(mainClass.lastIndexOf(".") + 1)}`;
+  const config = { type: "cappu", request: "launch", name, mainClass };
+  const project = projectDir(path.dirname(file));
+  if (project) config.cwd = project;
+  if (noDebug) config.noDebug = true;
+  return config;
+}
+
+// The command line of the language server's Run test code lens: cappu test
+// for the class, or for one method of it, in the file's project (else in the
+// workspace folder).
+export function testCommand(file, folder, testClass, method) {
+  const args = method
+    ? ["test", "--method", `${testClass}#${method}`]
+    : ["test", "--class", testClass];
+  return { cwd: projectDir(path.dirname(file)) ?? folder, args };
+}
+
 // The directory to start `cappu dap` in. It loads the cappu.json at or above
 // its working directory, so it starts in the project the debuggee's cwd lies
 // in, else in the workspace folder.

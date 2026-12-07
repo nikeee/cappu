@@ -3,7 +3,13 @@ import path from "node:path";
 import * as vscode from "vscode";
 import { LanguageClient, TransportKind } from "vscode-languageclient/node";
 
-import { adapterCwd, resolveConfiguration, resolveCwd } from "./debugConfiguration.js";
+import {
+  adapterCwd,
+  mainConfiguration,
+  resolveConfiguration,
+  resolveCwd,
+  testCommand,
+} from "./debugConfiguration.js";
 
 let client;
 
@@ -50,6 +56,34 @@ export function activate(context) {
         new vscode.Position(position.line, position.character),
         locations.map(l => new vscode.Location(vscode.Uri.parse(l.uri), toRange(l.range))),
       );
+    }),
+  );
+
+  // The run lenses: Run and Debug launch the main class through the cappu
+  // debugger (Run without debugging), Run test runs `cappu test` for the class
+  // or method in a terminal.
+  const startMain = (uri, mainClass, noDebug) => {
+    const file = vscode.Uri.parse(uri);
+    return vscode.debug.startDebugging(
+      vscode.workspace.getWorkspaceFolder(file),
+      mainConfiguration(file.fsPath, mainClass, noDebug),
+      { noDebug },
+    );
+  };
+  context.subscriptions.push(
+    vscode.commands.registerCommand("cappu.run", (uri, mainClass) =>
+      startMain(uri, mainClass, true),
+    ),
+    vscode.commands.registerCommand("cappu.debug", (uri, mainClass) =>
+      startMain(uri, mainClass, false),
+    ),
+    vscode.commands.registerCommand("cappu.runTest", (uri, testClass, method) => {
+      const file = vscode.Uri.parse(uri);
+      const folder = vscode.workspace.getWorkspaceFolder(file)?.uri.fsPath;
+      const { cwd, args } = testCommand(file.fsPath, folder, testClass, method);
+      vscode.window
+        .createTerminal({ name: "cappu test", cwd, shellPath: cappu, shellArgs: args })
+        .show();
     }),
   );
 

@@ -2,6 +2,8 @@ package lspserver
 
 import (
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -244,6 +246,52 @@ func TestServerCodeLens(t *testing.T) {
 	}
 	if len(lenses) == 0 {
 		t.Error("expected reference/implementation code lenses")
+	}
+}
+
+// Run and Debug above a main method, Run test above a test class and a test
+// method, each with a command the client executes (nikeee/cappu#92); they
+// come before the reference counts.
+func TestServerRunCodeLenses(t *testing.T) {
+	c := startTestServer(t)
+	c.request(t, "initialize", lsp.InitializeParams{})
+	src := "package app;\nclass AppTest {\n  public static void main(String[] args) {}\n  @Test void adds() {}\n}\n"
+	openDoc(t, c, "file:///AppTest.java", src)
+	var lenses []lsp.CodeLens
+	if err := json.Unmarshal(c.request(t, "textDocument/codeLens", lsp.DocumentSymbolParams{
+		TextDocument: lsp.TextDocumentIdentifier{URI: "file:///AppTest.java"},
+	}), &lenses); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	references := -1
+	for i, l := range lenses {
+		if l.Command.Command == "cappu.showReferences" {
+			if references < 0 {
+				references = i
+			}
+			continue
+		}
+		args, err := json.Marshal(l.Command.Arguments)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if references >= 0 {
+			t.Errorf("lens %q after the reference counts", l.Command.Title)
+		}
+		got = append(got, fmt.Sprintf("%d %s: %s %s", l.Range.Start.Line, l.Command.Title, l.Command.Command, args))
+	}
+	want := []string{
+		`1 Run test: cappu.runTest ["file:///AppTest.java","app.AppTest"]`,
+		`2 Run: cappu.run ["file:///AppTest.java","app.AppTest"]`,
+		`2 Debug: cappu.debug ["file:///AppTest.java","app.AppTest"]`,
+		`3 Run test: cappu.runTest ["file:///AppTest.java","app.AppTest","adds"]`,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("run lenses:\n got %q\nwant %q", got, want)
+	}
+	if references < 0 {
+		t.Error("the reference counts are gone")
 	}
 }
 

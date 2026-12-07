@@ -161,6 +161,8 @@ In VS Code, the development extension in `vscode-extension/` (open that folder i
 ```
 A launch builds the program like `cappu compile` does (annotation processors included) and starts it like `cappu run`. "Run Without Debugging" (`noDebug`) starts a plain `java` without the debugger. In a terminal the program's exit code is not reported.
 
+The language server puts code lenses above a `main` method ("Run", "Debug": the extension launches that class this way, "Run" without debugging) and above a test class and a test method ("Run test": `cappu test --class` / `--method` for it, in a terminal).
+
 Steps do not stop in the JDK's classes. `dapOptions.stepFilters` in `cappu.json` replaces that list (default `["java.*", "javax.*", "jdk.*", "sun.*"]`, `[]` to step into everything).
 
 ### BSP Server

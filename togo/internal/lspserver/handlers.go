@@ -598,6 +598,22 @@ func (s *Server) onCodeLens(params json.RawMessage) (any, *lsp.ResponseError) {
 		return []lsp.CodeLens{}, nil
 	}
 	var out []lsp.CodeLens
+	// Run and Debug start the class through the client (a cappu dap launch);
+	// Run test runs `cappu test --class <class>` or `--method <class>#<method>`.
+	for _, entry := range services.GetRunLenses(sourceFile) {
+		r := s.rangeOf(entry.Name)
+		lens := func(title, command string, arguments ...any) lsp.CodeLens {
+			return lsp.CodeLens{Range: r, Command: &lsp.Command{Title: title, Command: command, Arguments: append([]any{p.TextDocument.URI}, arguments...)}}
+		}
+		switch {
+		case !entry.Test:
+			out = append(out, lens("Run", "cappu.run", entry.Class), lens("Debug", "cappu.debug", entry.Class))
+		case entry.Method == "":
+			out = append(out, lens("Run test", "cappu.runTest", entry.Class))
+		default:
+			out = append(out, lens("Run test", "cappu.runTest", entry.Class, entry.Method))
+		}
+	}
 	for _, entry := range services.GetCodeLenses(s.program, s.checker, sourceFile) {
 		r := s.rangeOf(entry.Name)
 		n := len(entry.Sites)

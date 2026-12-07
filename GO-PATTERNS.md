@@ -419,6 +419,13 @@ Seeded from tsgo; not yet exercised here.
   renders snippets (a call with a placeholder per parameter, the templates);
   the server drops them, and the templates with them, for a client without
   `snippetSupport`.
+- **A code lens command is the client's.** The server only names it
+  (`cappu.run`, `cappu.debug`, `cappu.runTest`, `cappu.showReferences`) with
+  plain JSON arguments (the document URI first); the VS Code extension
+  registers and contributes each, turning the arguments into what VS Code
+  wants (a `cappu` launch configuration, a terminal running `cappu test`). A
+  test in `vscode-extension/` reads every `"cappu.*"` string of the non-test
+  `lspserver` sources and fails when one is not contributed or registered.
 - **A type's name is two symbols.** The binder merges every member named like
   its type into one member symbol: the constructors, and a method, field, enum
   constant or record component (with its accessor) of that name. Constructor

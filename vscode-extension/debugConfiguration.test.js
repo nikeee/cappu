@@ -7,8 +7,10 @@ import { test } from "node:test";
 import {
   adapterCwd,
   defaultConfiguration,
+  mainConfiguration,
   resolveConfiguration,
   resolveCwd,
+  testCommand,
 } from "./debugConfiguration.js";
 
 const manifest = JSON.parse(
@@ -217,4 +219,64 @@ test("cappu dap starts in the workspace folder when cwd is in no project", outsi
   assert.equal(adapterCwd(outside, undefined), outside);
   assert.equal(adapterCwd(undefined, "/workspace"), "/workspace");
   assert.equal(adapterCwd(undefined, undefined), undefined);
+});
+
+test("every command of the language server's code lenses is contributed and registered", () => {
+  const dir = path.join(import.meta.dirname, "..", "togo", "internal", "lspserver");
+  const sent = new Set();
+  for (const name of fs.readdirSync(dir)) {
+    if (!name.endsWith(".go") || name.endsWith("_test.go")) continue;
+    const source = fs.readFileSync(path.join(dir, name), "utf8");
+    for (const [, command] of source.matchAll(/"(cappu\.\w+)"/g)) sent.add(command);
+  }
+  const extension = fs.readFileSync(path.join(import.meta.dirname, "extension.js"), "utf8");
+  const contributed = new Set(manifest.contributes.commands.map(c => c.command));
+  assert.ok(sent.has("cappu.runTest"), [...sent].join(", "));
+  for (const command of sent) {
+    assert.ok(contributed.has(command), `${command} is not contributed`);
+    assert.ok(extension.includes(`registerCommand("${command}"`), `${command} is not registered`);
+  }
+});
+
+test("the Run and Debug lenses launch their main class in the file's project", t => {
+  const { root, pkgDir } = tempProject(t);
+  const file = path.join(pkgDir, "App.java");
+  assert.deepEqual(mainConfiguration(file, "example.App", true), {
+    type: "cappu",
+    request: "launch",
+    name: "Run App",
+    mainClass: "example.App",
+    cwd: root,
+    noDebug: true,
+  });
+  assert.deepEqual(mainConfiguration(file, "example.Outer$Inner", false), {
+    type: "cappu",
+    request: "launch",
+    name: "Debug Outer$Inner",
+    mainClass: "example.Outer$Inner",
+    cwd: root,
+  });
+});
+
+test("outside a project the Run lens leaves cwd to the workspace folder", outsideProjects, t => {
+  const file = path.join(tempDir(t), "App.java");
+  assert.equal(mainConfiguration(file, "App", true).cwd, undefined);
+});
+
+test("the Run test lens runs cappu test for its class or method", t => {
+  const { root, pkgDir } = tempProject(t);
+  const file = path.join(root, "src", "test", "java", "example", "AppTest.java");
+  assert.deepEqual(testCommand(file, "/workspace", "example.AppTest"), {
+    cwd: root,
+    args: ["test", "--class", "example.AppTest"],
+  });
+  assert.deepEqual(testCommand(path.join(pkgDir, "X.java"), "/workspace", "example.A$B", "adds"), {
+    cwd: root,
+    args: ["test", "--method", "example.A$B#adds"],
+  });
+});
+
+test("outside a project cappu test runs in the workspace folder", outsideProjects, t => {
+  const file = path.join(tempDir(t), "AppTest.java");
+  assert.equal(testCommand(file, "/workspace", "AppTest").cwd, "/workspace");
 });
