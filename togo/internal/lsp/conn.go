@@ -28,6 +28,7 @@ func (e *ResponseError) Error() string { return e.Message }
 const (
 	ErrInvalidRequest = -32600
 	ErrInvalidParams  = -32602
+	ErrRequestFailed  = -32803 // a valid request the server could not carry out (LSP 3.17)
 )
 
 // RequestHandler handles a request and returns a result or an error.

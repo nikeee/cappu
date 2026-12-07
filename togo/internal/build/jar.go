@@ -77,33 +77,41 @@ func SourceJavaFiles(cfg *config.Config) []string {
 // directory). Port of findFormattableFiles.
 func FormattableFiles(cfg *config.Config) []string {
 	files := SourceJavaFiles(cfg)
-	ignore := cfg.FormatterOptions.Ignore
-	if len(ignore) == 0 {
+	if len(cfg.FormatterOptions.Ignore) == 0 {
 		return files
 	}
-	var matchers []*regexp.Regexp
-	for _, pat := range ignore {
-		matchers = append(matchers, globToRegexp(pat))
-	}
+	ignored := FormatIgnoreMatcher(cfg)
 	var out []string
 	for _, f := range files {
-		rel, err := filepath.Rel(cfg.BaseDir, f)
-		if err != nil {
-			rel = f
-		}
-		rel = filepath.ToSlash(rel)
-		ignored := false
-		for _, m := range matchers {
-			if m.MatchString(rel) {
-				ignored = true
-				break
-			}
-		}
-		if !ignored {
+		if !ignored(f) {
 			out = append(out, f)
 		}
 	}
 	return out
+}
+
+// FormatIgnoreMatcher compiles the formatterOptions.ignore globs once and
+// reports whether a file is excluded from formatting (a glob matches its path
+// relative to the config directory). `cappu format` and the language server's
+// formatting share it.
+func FormatIgnoreMatcher(cfg *config.Config) func(file string) bool {
+	var matchers []*regexp.Regexp
+	for _, pat := range cfg.FormatterOptions.Ignore {
+		matchers = append(matchers, globToRegexp(pat))
+	}
+	return func(file string) bool {
+		rel, err := filepath.Rel(cfg.BaseDir, file)
+		if err != nil {
+			rel = file
+		}
+		rel = filepath.ToSlash(rel)
+		for _, m := range matchers {
+			if m.MatchString(rel) {
+				return true
+			}
+		}
+		return false
+	}
 }
 
 // globToRegexp converts a glob pattern to an anchored regexp: *, **, ?,

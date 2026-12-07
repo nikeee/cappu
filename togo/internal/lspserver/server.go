@@ -12,8 +12,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/nikeee/cappu/internal/compiler"
 	"github.com/nikeee/cappu/internal/config"
@@ -39,6 +42,10 @@ type Server struct {
 
 	initialized      bool // initialize request seen
 	shutdownReceived bool // shutdown request seen (exit code contract)
+
+	dynamicFormatting  bool                 // client registers formatting dynamically (limited to Java documents)
+	clientRenamesFiles bool                 // client applies RenameFile in documentChanges
+	versions           map[compiler.URI]int // open document versions, for versioned edits
 }
 
 // ErrExitWithoutShutdown is returned by Run when the client sends `exit`
@@ -84,6 +91,7 @@ func NewServer(cfg *config.Config) *Server {
 		inlayHints:           services.DefaultInlayHints,
 		packageSourceEntries: config.DefaultSources(),
 		latestCache:          map[string]latestEntry{},
+		versions:             map[compiler.URI]int{},
 	}
 	if cfg != nil {
 		s.packageSourceEntries = cfg.PackageSources
@@ -160,13 +168,15 @@ func (s *Server) register() {
 	}
 	req("initialize", s.onInitialize)
 	c.OnNotification("initialized", func(json.RawMessage) {
-		_ = c.Request("client/registerCapability", map[string]any{
-			"registrations": []map[string]any{{
-				"id":              "watch-java",
-				"method":          "workspace/didChangeWatchedFiles",
-				"registerOptions": map[string]any{"watchers": s.fileWatchers()},
-			}},
-		})
+		registrations := []map[string]any{{
+			"id":              "watch-java",
+			"method":          "workspace/didChangeWatchedFiles",
+			"registerOptions": map[string]any{"watchers": s.fileWatchers()},
+		}}
+		if s.dynamicFormatting {
+			registrations = append(registrations, formattingRegistrations()...)
+		}
+		_ = c.Request("client/registerCapability", map[string]any{"registrations": registrations})
 		s.warnMissingConfiguredPaths()
 	})
 	c.OnNotification("textDocument/didOpen", s.onDidOpen)
@@ -198,6 +208,9 @@ func (s *Server) register() {
 	req("textDocument/prepareCallHierarchy", s.onPrepareCallHierarchy)
 	req("callHierarchy/incomingCalls", s.onCallHierarchyIncoming)
 	req("callHierarchy/outgoingCalls", s.onCallHierarchyOutgoing)
+	req("textDocument/formatting", s.onFormatting)
+	req("textDocument/rangeFormatting", s.onRangeFormatting)
+	req("workspace/willRenameFiles", s.onWillRenameFiles)
 	req("shutdown", func(json.RawMessage) (any, *lsp.ResponseError) {
 		s.shutdownReceived = true
 		return nil, nil
@@ -223,6 +236,10 @@ func (s *Server) onInitialize(params json.RawMessage) (any, *lsp.ResponseError) 
 	}
 	applyInlayHintSettings(&s.inlayHints, initOpts.InlayHints)
 	s.initialized = true
+	textDocument := p.Capabilities.TextDocument
+	s.dynamicFormatting = textDocument.Formatting.DynamicRegistration && textDocument.RangeFormatting.DynamicRegistration
+	edit := p.Capabilities.Workspace.WorkspaceEdit
+	s.clientRenamesFiles = edit.DocumentChanges && slices.Contains(edit.ResourceOperations, "rename")
 
 	var roots []string
 	for _, f := range p.WorkspaceFolders {
@@ -260,6 +277,15 @@ func (s *Server) onInitialize(params json.RawMessage) (any, *lsp.ResponseError) 
 		ImplementationProvider: true,
 		TypeHierarchyProvider:  true,
 		CallHierarchyProvider:  true,
+
+		DocumentFormattingProvider:      !s.dynamicFormatting,
+		DocumentRangeFormattingProvider: !s.dynamicFormatting,
+		Workspace: &lsp.WorkspaceServerCapabilities{FileOperations: &lsp.FileOperationsServerCapabilities{
+			WillRename: &lsp.FileOperationRegistrationOptions{Filters: []lsp.FileOperationFilter{{
+				Scheme:  "file",
+				Pattern: lsp.FileOperationPattern{Glob: "**/*.java", Matches: "file"},
+			}}},
+		}},
 	}}, nil
 }
 
@@ -271,6 +297,7 @@ func (s *Server) onDidOpen(params json.RawMessage) {
 	p := decode[lsp.DidOpenTextDocumentParams](params)
 	uri := compiler.URI(p.TextDocument.URI)
 	s.docs[uri] = p.TextDocument.Text
+	s.versions[uri] = p.TextDocument.Version
 	if isJavaURI(p.TextDocument.URI) {
 		s.program.SetOpenDocument(uri, p.TextDocument.Text, p.TextDocument.Version)
 		s.validate(uri)
@@ -285,6 +312,7 @@ func (s *Server) onDidChange(params json.RawMessage) {
 		text = applyContentChange(text, change)
 	}
 	s.docs[uri] = text
+	s.versions[uri] = p.TextDocument.Version
 	if isJavaURI(p.TextDocument.URI) {
 		s.program.SetOpenDocument(uri, text, p.TextDocument.Version)
 		s.validate(uri)
@@ -295,6 +323,7 @@ func (s *Server) onDidClose(params json.RawMessage) {
 	p := decode[lsp.DidCloseTextDocumentParams](params)
 	uri := compiler.URI(p.TextDocument.URI)
 	delete(s.docs, uri)
+	delete(s.versions, uri)
 	if isJavaURI(p.TextDocument.URI) {
 		s.program.CloseDocument(uri)
 		_ = s.conn.Notify("textDocument/publishDiagnostics", lsp.PublishDiagnosticsParams{URI: p.TextDocument.URI, Diagnostics: []lsp.Diagnostic{}})
@@ -306,12 +335,31 @@ func applyContentChange(text string, change lsp.TextDocumentContentChangeEvent) 
 		return change.Text
 	}
 	lineStarts := compiler.ComputeLineStarts(text)
-	start := compiler.GetPositionOfLineAndCharacter(text, lineStarts, change.Range.Start.Line, change.Range.Start.Character)
-	end := compiler.GetPositionOfLineAndCharacter(text, lineStarts, change.Range.End.Line, change.Range.End.Character)
-	if start < 0 || end > len(text) || start > end {
-		return change.Text // out of range: treat as full replace, defensive
+	start := utf16Offset(text, lineStarts, change.Range.Start)
+	end := utf16Offset(text, lineStarts, change.Range.End)
+	if start > end {
+		return change.Text // reversed range: treat as full replace, defensive
 	}
 	return text[:start] + change.Text + text[end:]
+}
+
+// utf16Offset converts a client position to a byte offset. The client counts
+// the character in UTF-16 code units (the protocol's default; the server
+// negotiates no other), unlike the code points the rest of the server uses
+// (compiler/linemap.go): past the Basic Multilingual Plane the two differ, and
+// reading a change in code points would edit the wrong text. A character past
+// the line end means the line end; a line past the last one, the end of text.
+func utf16Offset(text string, lineStarts []int, pos lsp.Position) int {
+	if pos.Line >= len(lineStarts) {
+		return len(text)
+	}
+	b := lineStarts[max(pos.Line, 0)]
+	for units := 0; units < pos.Character && b < len(text) && text[b] != '\r' && text[b] != '\n'; {
+		r, size := utf8.DecodeRuneInString(text[b:])
+		units += utf16.RuneLen(r)
+		b += size
+	}
+	return b
 }
 
 // fileWatchers is the watch set requested from the client: source .java

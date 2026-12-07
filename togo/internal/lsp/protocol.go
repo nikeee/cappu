@@ -41,6 +41,34 @@ type InitializeParams struct {
 	RootURI               string            `json:"rootUri"`
 	WorkspaceFolders      []WorkspaceFolder `json:"workspaceFolders"`
 	InitializationOptions json.RawMessage   `json:"initializationOptions"`
+
+	Capabilities ClientCapabilities `json:"capabilities"`
+}
+
+// ClientCapabilities holds the few client capabilities the server reads.
+type ClientCapabilities struct {
+	TextDocument TextDocumentClientCapabilities `json:"textDocument"`
+	Workspace    WorkspaceClientCapabilities    `json:"workspace"`
+}
+
+type TextDocumentClientCapabilities struct {
+	Formatting      DynamicRegistrationCapability `json:"formatting"`
+	RangeFormatting DynamicRegistrationCapability `json:"rangeFormatting"`
+}
+
+type DynamicRegistrationCapability struct {
+	DynamicRegistration bool `json:"dynamicRegistration"`
+}
+
+type WorkspaceClientCapabilities struct {
+	WorkspaceEdit WorkspaceEditClientCapabilities `json:"workspaceEdit"`
+}
+
+type WorkspaceEditClientCapabilities struct {
+	DocumentChanges bool `json:"documentChanges"`
+	// ResourceOperations lists the ResourceOperationKinds (create, rename,
+	// delete) the client applies inside documentChanges.
+	ResourceOperations []string `json:"resourceOperations"`
 }
 
 type InitializeResult struct {
@@ -93,6 +121,34 @@ type ServerCapabilities struct {
 	ImplementationProvider    bool                   `json:"implementationProvider"`
 	TypeHierarchyProvider     bool                   `json:"typeHierarchyProvider"`
 	CallHierarchyProvider     bool                   `json:"callHierarchyProvider"`
+
+	DocumentFormattingProvider      bool `json:"documentFormattingProvider"`
+	DocumentRangeFormattingProvider bool `json:"documentRangeFormattingProvider"`
+
+	Workspace *WorkspaceServerCapabilities `json:"workspace,omitempty"`
+}
+
+type WorkspaceServerCapabilities struct {
+	FileOperations *FileOperationsServerCapabilities `json:"fileOperations,omitempty"`
+}
+
+type FileOperationsServerCapabilities struct {
+	WillRename *FileOperationRegistrationOptions `json:"willRename,omitempty"`
+}
+
+type FileOperationRegistrationOptions struct {
+	Filters []FileOperationFilter `json:"filters"`
+}
+
+type FileOperationFilter struct {
+	Scheme  string               `json:"scheme,omitempty"`
+	Pattern FileOperationPattern `json:"pattern"`
+}
+
+type FileOperationPattern struct {
+	Glob string `json:"glob"`
+	// Matches is "file" or "folder"; both when empty.
+	Matches string `json:"matches,omitempty"`
 }
 
 const TextDocumentSyncIncremental = 2
@@ -188,8 +244,35 @@ type TextEdit struct {
 	NewText string `json:"newText"`
 }
 
+// WorkspaceEdit carries either Changes or DocumentChanges (LSP: "The edit
+// should either provide changes or documentChanges").
 type WorkspaceEdit struct {
-	Changes map[string][]TextEdit `json:"changes"`
+	Changes map[string][]TextEdit `json:"changes,omitempty"`
+	// DocumentChanges is a list of TextDocumentEdit and RenameFile, which the
+	// client applies in order.
+	DocumentChanges []any `json:"documentChanges,omitempty"`
+}
+
+type TextDocumentEdit struct {
+	TextDocument OptionalVersionedTextDocumentIdentifier `json:"textDocument"`
+	Edits        []TextEdit                              `json:"edits"`
+}
+
+// OptionalVersionedTextDocumentIdentifier names the document a
+// TextDocumentEdit changes. A nil Version marshals to null, for a file the
+// client has not opened (its content on disk is what the edits apply to).
+type OptionalVersionedTextDocumentIdentifier struct {
+	URI     string `json:"uri"`
+	Version *int   `json:"version"`
+}
+
+// RenameFile is the resource operation renaming a file; Kind is always
+// "rename". Without options a client fails it rather than replace a file at
+// NewURI.
+type RenameFile struct {
+	Kind   string `json:"kind"`
+	OldURI string `json:"oldUri"`
+	NewURI string `json:"newUri"`
 }
 
 type CodeActionParams struct {
@@ -292,4 +375,24 @@ type RenameParams struct {
 	TextDocument TextDocumentIdentifier `json:"textDocument"`
 	Position     Position               `json:"position"`
 	NewName      string                 `json:"newName"`
+}
+
+// DocumentFormattingParams leaves out the client's FormattingOptions: the
+// style comes from cappu.json's formatterOptions.
+type DocumentFormattingParams struct {
+	TextDocument TextDocumentIdentifier `json:"textDocument"`
+}
+
+type DocumentRangeFormattingParams struct {
+	TextDocument TextDocumentIdentifier `json:"textDocument"`
+	Range        Range                  `json:"range"`
+}
+
+type RenameFilesParams struct {
+	Files []FileRename `json:"files"`
+}
+
+type FileRename struct {
+	OldURI string `json:"oldUri"`
+	NewURI string `json:"newUri"`
 }

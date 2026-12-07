@@ -45,7 +45,7 @@ func (s *Server) onPrepareRename(params json.RawMessage) (any, *lsp.ResponseErro
 	if identifier == nil {
 		return nil, nil
 	}
-	symbol := s.checker.ResolveName(identifier)
+	symbol := s.resolveForRename(identifier)
 	if symbol == nil || compiler.IsStubSymbol(symbol) {
 		return nil, nil
 	}
@@ -58,7 +58,7 @@ func (s *Server) onRename(params json.RawMessage) (any, *lsp.ResponseError) {
 	if identifier == nil {
 		return nil, nil
 	}
-	symbol := s.checker.ResolveName(identifier)
+	symbol, keep := s.renameTarget(identifier)
 	if symbol == nil {
 		return nil, nil
 	}
@@ -68,15 +68,14 @@ func (s *Server) onRename(params json.RawMessage) (any, *lsp.ResponseError) {
 	if !compiler.IsValidIdentifier(p.NewName) {
 		return nil, &lsp.ResponseError{Code: lsp.ErrInvalidParams, Message: "'" + p.NewName + "' is not a valid Java identifier."}
 	}
-	changes := map[string][]lsp.TextEdit{}
-	for _, node := range compiler.FindReferences(symbol, s.program, s.checker.ResolveName) {
-		loc := s.locationOf(node)
-		changes[loc.URI] = append(changes[loc.URI], lsp.TextEdit{Range: loc.Range, NewText: p.NewName})
+	if symbol.Flags&compiler.SymbolFlagsType != 0 && !validTypeName(p.NewName) {
+		return nil, &lsp.ResponseError{Code: lsp.ErrInvalidParams, Message: "'" + p.NewName + "' cannot name a type."}
 	}
+	changes := s.renameEdits(symbol, keep, p.NewName)
 	if len(changes) == 0 {
 		return nil, nil
 	}
-	return lsp.WorkspaceEdit{Changes: changes}, nil
+	return s.withFileRename(symbol, p.NewName, changes)
 }
 
 func (s *Server) onDefinition(params json.RawMessage) (any, *lsp.ResponseError) {
