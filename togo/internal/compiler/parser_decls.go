@@ -419,9 +419,10 @@ func (p *Parser) parseRecordComponent() *Node {
 	pos := p.getNodePos()
 	annotations := p.parseAnnotations()
 	typ := p.parseType()
+	varArgsAnnotations := p.parseVarArgsAnnotations()
 	isVarArgs := p.parseOptional(DotDotDotToken)
 	name := p.parseIdentifier()
-	return p.finishNode(p.factory.NewRecordComponent(annotations, typ, isVarArgs, name), pos, -1)
+	return p.finishNode(p.factory.NewRecordComponent(annotations, typ, isVarArgs, varArgsAnnotations, name), pos, -1)
 }
 
 func (p *Parser) parseRecordDeclaration(pos int, modifiers *NodeArray) *Node {

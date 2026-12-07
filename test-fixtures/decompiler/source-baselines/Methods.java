@@ -1,3 +1,5 @@
+import java.lang.String;
+
 public class Methods {
 
   void a() {}
@@ -10,7 +12,7 @@ public class Methods {
     return arg0;
   }
 
-  java.lang.String d(java.lang.String arg0) {
+  String d(String arg0) {
     return arg0;
   }
 

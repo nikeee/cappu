@@ -86,7 +86,7 @@ var fullyDecompiled = []string{
 // constant with a body of its own is an anonymous subclass of the enum.
 var notDecompiled = []string{"EnumAbstract", "EnumMixed", "QualifiedAnon"}
 
-// `ClassLit.prim()` reads `java.lang.Integer.TYPE`, which javac accepts and the
+// `ClassLit.prim()` reads `Integer.TYPE`, which javac accepts and the
 // decompiler gets right, but our JDK stub does not declare - so re-emitting it
 // degrades to aconst_null and checking it reports an unresolved symbol. Both
 // oracles are only as good as the stub, so that class is held to its text
@@ -202,7 +202,7 @@ func instructionStreams(t *testing.T, b []byte, name string) map[string][]string
 	return out
 }
 
-// `java.lang.Class<?> ref();` -> `java.lang.Class ref();`
+// `Class<?> ref();` -> `Class ref();`
 func eraseTypeArguments(member string) string {
 	for {
 		open := strings.IndexByte(member, '<')
@@ -350,8 +350,8 @@ func TestDecompileRendersNonFiniteConstants(t *testing.T) {
 		t.Fatalf("decompile: %v", err)
 	}
 	for _, constant := range []string{
-		"java.lang.Float.NaN", "java.lang.Float.POSITIVE_INFINITY",
-		"java.lang.Double.NEGATIVE_INFINITY", "java.lang.Double.NaN",
+		"Float.NaN", "Float.POSITIVE_INFINITY",
+		"Double.NEGATIVE_INFINITY", "Double.NaN",
 	} {
 		if !strings.Contains(source, constant) {
 			t.Errorf("missing %q in:\n%s", constant, source)
@@ -454,9 +454,9 @@ var reconstructions = []struct {
 	},
 	{
 		name: "Jag",
-		source: "class Jag { static java.lang.String[][] f(int n) " +
-			"{ return new java.lang.String[n][]; } }",
-		want:          []string{"new java.lang.String[arg0][]"},
+		source: "class Jag { static String[][] f(int n) " +
+			"{ return new String[n][]; } }",
+		want:          []string{"new String[arg0][]"},
 		selfContained: true,
 	},
 	{
@@ -600,7 +600,7 @@ var reconstructions = []struct {
 	},
 	{
 		name: "Throwing",
-		source: "class Throwing { static int f(int a, java.lang.RuntimeException e) {" +
+		source: "class Throwing { static int f(int a, RuntimeException e) {" +
 			" if (a < 0) throw e; return a; } }",
 		want:          []string{"if (arg0 < 0) {", "throw arg1;"},
 		selfContained: true,
@@ -710,9 +710,9 @@ var reconstructions = []struct {
 	{
 		name: "Catching",
 		source: "class Catching { static int f(int[] xs, int i) { try { return xs[i]; }" +
-			" catch (java.lang.RuntimeException e) { return -1; } } }",
+			" catch (RuntimeException e) { return -1; } } }",
 		want: []string{"try {", "return arg0[arg1];",
-			"} catch (java.lang.RuntimeException e) {", "return -1;"},
+			"} catch (RuntimeException e) {", "return -1;"},
 		reject:        []string{"not decompiled"},
 		selfContained: true,
 	},
@@ -721,14 +721,14 @@ var reconstructions = []struct {
 		// multi-catch share theirs, the two clauses of a chain do not.
 		name: "MultiCatch",
 		source: "class MultiCatch { static int f(int[] xs, int i) { try { return xs[i] / i; }" +
-			" catch (java.lang.ArithmeticException | java.lang.NullPointerException e) { return 0; } }" +
+			" catch (ArithmeticException | NullPointerException e) { return 0; } }" +
 			" static int g(int[] xs) { int r = 0; try { r = xs[0]; }" +
-			" catch (java.lang.RuntimeException e) { r = 1; } catch (java.lang.Error e2) { r = 2; }" +
+			" catch (RuntimeException e) { r = 1; } catch (Error e2) { r = 2; }" +
 			" return r; } }",
 		want: []string{
-			"} catch (java.lang.ArithmeticException | java.lang.NullPointerException e) {",
-			"} catch (java.lang.RuntimeException e) {",
-			"} catch (java.lang.Error e_2) {",
+			"} catch (ArithmeticException | NullPointerException e) {",
+			"} catch (RuntimeException e) {",
+			"} catch (Error e_2) {",
 		},
 		reject:        []string{"not decompiled"},
 		selfContained: true,
@@ -739,16 +739,16 @@ var reconstructions = []struct {
 		name: "CatchBreak",
 		source: "class CatchBreak { static int f(int[] xs) { int s = 0; int i = 0;" +
 			" while (i < xs.length) { try { s += xs[i]; }" +
-			" catch (java.lang.RuntimeException e) { break; } i++; } return s; } }",
+			" catch (RuntimeException e) { break; } i++; } return s; } }",
 		want:          []string{"while (var2 < arg0.length) {", "try {", "break;", "var2++;"},
 		reject:        []string{"not decompiled"},
 		selfContained: true,
 	},
 	{
 		name: "CatchEmpty",
-		source: "class CatchEmpty { static void f(int a) { try { java.lang.System.out.println(a); }" +
-			" catch (java.lang.RuntimeException e) { } } }",
-		want:   []string{"} catch (java.lang.RuntimeException e) {"},
+		source: "class CatchEmpty { static void f(int a) { try { System.out.println(a); }" +
+			" catch (RuntimeException e) { } } }",
+		want:   []string{"} catch (RuntimeException e) {"},
 		reject: []string{"not decompiled"},
 		// Not checked: an empty `catch` is what the source had, and our own
 		// checker flags it as a swallowed exception.
@@ -759,9 +759,9 @@ var reconstructions = []struct {
 		// one.
 		name: "CatchLoop",
 		source: "class CatchLoop { static int f(int[] xs) { int s = 0; try { s = xs[0]; }" +
-			" catch (java.lang.RuntimeException e) { for (int k = 0; k < 3; k++) { s += k; } }" +
+			" catch (RuntimeException e) { for (int k = 0; k < 3; k++) { s += k; } }" +
 			" return s; } }",
-		want:          []string{"} catch (java.lang.RuntimeException e) {", "while (var3 < 3) {"},
+		want:          []string{"} catch (RuntimeException e) {", "while (var3 < 3) {"},
 		reject:        []string{"not decompiled"},
 		selfContained: true,
 	},
@@ -770,8 +770,8 @@ var reconstructions = []struct {
 		// next variable, and with no debug table only the scope says so.
 		name: "CatchSlot",
 		source: "class CatchSlot { static int f(int a) { int r = 0; try { r = 100 / a; }" +
-			" catch (java.lang.ArithmeticException e) { r = -1; } int q = r * 2; return q; } }",
-		want:          []string{"} catch (java.lang.ArithmeticException e) {", "int var2 = var1 * 2;"},
+			" catch (ArithmeticException e) { r = -1; } int q = r * 2; return q; } }",
+		want:          []string{"} catch (ArithmeticException e) {", "int var2 = var1 * 2;"},
 		reject:        []string{"not decompiled", "e = "},
 		selfContained: true,
 	},
@@ -783,10 +783,10 @@ var reconstructions = []struct {
 		// the catch-all itself - the same code, with the copy left where it is.
 		name: "Finally",
 		source: "class Finally { static int f(int a) { try { return a; }" +
-			" finally { java.lang.System.out.println(a); } } }",
+			" finally { System.out.println(a); } } }",
 		want: []string{
-			"} catch (java.lang.Throwable e) {", "throw e;",
-			"java.lang.System.out.println(arg0);\nreturn var1;",
+			"} catch (Throwable e) {", "throw e;",
+			"System.out.println(arg0);\nreturn var1;",
 		},
 		reject: []string{"UnsupportedOperationException"},
 	},
@@ -1324,7 +1324,7 @@ func TestDecompilePassesAnInnerClassItsEnclosingInstance(t *testing.T) {
 		{"Innerly", "return new Innerly.SN(arg0);"},
 		// A bound method reference is written as a lambda, so the null check
 		// javac put in front of it stays a statement.
-		{"Innerly", "java.util.Objects.requireNonNull(arg0);"},
+		{"Innerly", "Objects.requireNonNull(arg0);"},
 		// A local record is a local class: named for its method, not writable.
 		{"Innerly", "cappu: a local class"},
 		{"Innerly$In", "this.this$0 = arg0;"},
@@ -1475,15 +1475,15 @@ func TestDecompileAllocatesInATernaryArm(t *testing.T) {
 		t.Fatalf("decompile: %v", err)
 	}
 	for _, want := range []string{
-		"java.security.SecureRandom var2 = arg0 != null ? arg0 : new java.security.SecureRandom();",
+		"SecureRandom var2 = arg0 != null ? arg0 : new SecureRandom();",
 		"return arg0 ? arg1 : new int[3];",
 		"return (arg0 ? new int[2] : new int[5]).length;",
-		"return arg0 ? mk() : new java.lang.Object();",
-		"return new java.lang.Object().hashCode() != 0 && calls >= 0;",
+		"return arg0 ? mk() : new Object();",
+		"return new Object().hashCode() != 0 && calls >= 0;",
 		// A `null` arm is of the other arm's type; a return is target-typed.
-		"java.lang.IllegalStateException var1 = arg0 ? null : new java.lang.IllegalStateException(\"x\");",
-		"return var1 == null ? new java.lang.IllegalArgumentException(\"y\") : var1;",
-		"return arg0 ? new java.lang.IllegalStateException(\"z\") : arg1;",
+		"IllegalStateException var1 = arg0 ? null : new IllegalStateException(\"x\");",
+		"return var1 == null ? new IllegalArgumentException(\"y\") : var1;",
+		"return arg0 ? new IllegalStateException(\"z\") : arg1;",
 		// A variable typed from arms that differ needs their least upper bound,
 		// which only a debug table can say.
 		"cappu: a conditional whose arms differ in type",
@@ -1562,17 +1562,17 @@ func TestDecompileKeepsANullStoreInItsVariable(t *testing.T) {
 		t.Fatalf("decompile: %v", err)
 	}
 	for _, want := range []string{
-		"java.lang.String var1 = null;", "var1 = \"x\";",
-		"java.lang.String var1 = \"y\";", "var1 = null;",
+		"String var1 = null;", "var1 = \"x\";",
+		"String var1 = \"y\";", "var1 = null;",
 		"int[] var1 = null;", "var1 = new int[2];",
-		"java.lang.Object var1 = null;", "var1 = arg0 ? \"q\" : java.lang.Integer.valueOf(1);",
-		"java.lang.Object var2 = null;", "boolean var3 = var2 == arg1;",
-		"java.lang.Object var0_2 = null;", "return f(var0_2);",
-		"java.lang.Object var1 = null;\njava.lang.String var2 = f(var1);", "return var2 + f(var1);",
-		"var1 = var6.trim();", "java.lang.Object var1 = \"a\";", "var1 = java.lang.Integer.valueOf(var6);", "int var1 = 0;", "var1 = arg0[var3].charAt(0);",
-		"java.lang.Integer var1_2 = null;", "return var1_2;",
+		"Object var1 = null;", "var1 = arg0 ? \"q\" : Integer.valueOf(1);",
+		"Object var2 = null;", "boolean var3 = var2 == arg1;",
+		"Object var0_2 = null;", "return f(var0_2);",
+		"Object var1 = null;\nString var2 = f(var1);", "return var2 + f(var1);",
+		"var1 = var6.trim();", "Object var1 = \"a\";", "var1 = Integer.valueOf(var6);", "int var1 = 0;", "var1 = arg0[var3].charAt(0);",
+		"Integer var1_2 = null;", "return var1_2;",
 		"cappu: a conditional whose arms differ in type",
-		"java.lang.Object var3 = arg0 ? arg1 : \"s\";",
+		"Object var3 = arg0 ? arg1 : \"s\";",
 	} {
 		if !strings.Contains(source, want) {
 			t.Errorf("expected %q:\n%s", want, source)
@@ -1641,17 +1641,17 @@ func TestDecompileCastsANullArgumentOnlyWhereAnOverloadWouldTakeIt(t *testing.T)
 		t.Fatalf("decompile: %v", err)
 	}
 	for _, want := range []string{
-		"return java.lang.String.valueOf((java.lang.Object) null);",
+		"return String.valueOf((Object) null);",
 		// A raw receiver takes the cast (a checkcast makes one raw too); a
 		// call's receiver has the real parameterized type, where it would not
 		// compile.
-		"return (java.lang.String) arg0.orElse((java.lang.Object) null);",
-		"return new java.lang.ref.WeakReference((java.lang.Object) null).get();",
-		"return java.util.stream.Stream.of((java.lang.Object) null).count();",
-		"return (java.lang.String) ((java.util.Optional) arg0.get(\"k\")).orElse((java.lang.Object) null);",
-		"return use(foo(), java.lang.String.valueOf((java.lang.Object) null));",
-		"return foo() + java.lang.String.valueOf((java.lang.Object) null);",
-		"return new NullArg().bar((java.lang.Object) null);",
+		"return (String) arg0.orElse((Object) null);",
+		"return new WeakReference((Object) null).get();",
+		"return Stream.of((Object) null).count();",
+		"return (String) ((Optional) arg0.get(\"k\")).orElse((Object) null);",
+		"return use(foo(), String.valueOf((Object) null));",
+		"return foo() + String.valueOf((Object) null);",
+		"return new NullArg().bar((Object) null);",
 	} {
 		if !strings.Contains(source, want) {
 			t.Errorf("expected %q:\n%s", want, source)
@@ -1885,7 +1885,7 @@ func TestDecompileCastsACharPassedAsAnInt(t *testing.T) {
 	}
 	for _, want := range []string{
 		"f((int) this.c) + f(this.c) + f((int) arg0) + f(arg0)", "+ (int) this.c + this.c + (int) arg0 + arg0",
-		"java.lang.String.valueOf((int) this.c)", "java.lang.String.valueOf(this.c)",
+		"String.valueOf((int) this.c)", "String.valueOf(this.c)",
 		"char var2 = this.c;", "long var3 = (long) this.c;", "+ (int) var2 + var3 +",
 	} {
 		if !strings.Contains(source, want) {
@@ -2092,19 +2092,19 @@ func TestDecompileWritesAnAnonymousClassWhereItWasWritten(t *testing.T) {
 		t.Fatalf("decompile: %v", err)
 	}
 	for _, want := range []string{
-		"return new Greeter() {\n\npublic java.lang.String greet(java.lang.String arg0) {",
-		"return new java.lang.Runnable() {\nint n;", "new java.lang.Object() {",
+		"return new Greeter() {\n\npublic String greet(String arg0) {",
+		"return new Runnable() {\nint n;", "new Object() {",
 		// A captured value is the variable the `new` was handed, and the
 		// enclosing instance is `Outer.this`; what is left over belongs to the
 		// superclass constructor.
-		"java.lang.System.out.print(\"w\" + arg0);", "java.lang.System.out.print(\"f\" + Anon.this.field);",
+		"System.out.print(\"w\" + arg0);", "System.out.print(\"f\" + Anon.this.field);",
 		"return new Base(arg0) {", "return super.show() + arg1;",
-		"new java.util.function.Function<java.lang.String, java.lang.Integer>() {",
+		"new Function<String, Integer>() {",
 		"int n;", "{\nthis.n = 3;\nthis.cache = arg0 + \"!\";\n}",
 		"{\nthis.self = this;\n}",
 		// The capture keeps the name the `new` was handed; the body's own
 		// parameter, which this phase named, takes another.
-		"public java.lang.String greet(java.lang.String arg0_2) {\nreturn arg0 + arg0_2;",
+		"public String greet(String arg0_2) {\nreturn arg0 + arg0_2;",
 	} {
 		if !strings.Contains(source, want) {
 			t.Errorf("expected %q:\n%s", want, source)
@@ -2372,7 +2372,7 @@ func TestDecompileWritesASerializableLambda(t *testing.T) {
 	if strings.Contains(source, "/* cappu:") {
 		t.Errorf("expected no bail:\n%s", source)
 	}
-	if !strings.Contains(source, "java.util.Comparator & java.io.Serializable) (") {
+	if !strings.Contains(source, "Comparator & Serializable) (") {
 		t.Errorf("expected the intersection cast:\n%s", source)
 	}
 	again := filepath.Join(dir, "again")
@@ -2422,10 +2422,10 @@ public class Erased {
 	}
 	// The type variable is written as what it erases to, the type arguments
 	// this phase can name stay.
-	if !strings.Contains(decompiled, "new java.util.Iterator<java.lang.Object>() {") {
+	if !strings.Contains(decompiled, "new Iterator<Object>() {") {
 		t.Errorf("expected the erased supertype:\n%s", decompiled)
 	}
-	if !strings.Contains(decompiled, "new java.util.function.Function<java.lang.String, java.lang.Integer>() {") {
+	if !strings.Contains(decompiled, "new Function<String, Integer>() {") {
 		t.Errorf("expected the named type arguments to stay:\n%s", decompiled)
 	}
 	again := filepath.Join(dir, "again")
@@ -2576,7 +2576,7 @@ func TestDecompileWritesAnAnonymousClassThatAsserts(t *testing.T) {
 	if strings.Contains(decompiled, "/* cappu:") {
 		t.Errorf("expected no bail:\n%s", decompiled)
 	}
-	for _, want := range []string{`assert arg0.length() > 0 : "e";`, "new java.lang.Runnable() {"} {
+	for _, want := range []string{`assert arg0.length() > 0 : "e";`, "new Runnable() {"} {
 		if !strings.Contains(decompiled, want) {
 			t.Errorf("expected %q:\n%s", want, decompiled)
 		}
@@ -2661,13 +2661,13 @@ func TestDecompileWritesAPatternSwitch(t *testing.T) {
 	for _, want := range []string{
 		// the order the indy answers in is the order source wrote, so the
 		// subtype keeps its own arm in front of the supertype's
-		"case java.lang.Integer p",
-		"case java.lang.Number p",
+		"case Integer p",
+		"case Number p",
 		"case null:",
 		// the label a shared null-and-default block keeps
 		"case null:\ndefault:",
 		// the arms of the expression form, with the binding the label makes
-		`case java.lang.Integer p`,
+		`case Integer p`,
 		// a switch that covers every value has to say so, even where source
 		// wrote nothing in the default
 		"default:",
@@ -2715,7 +2715,7 @@ func TestDecompileWritesAPatternSwitchWithADebugTable(t *testing.T) {
 		t.Fatalf("decompile: %v", err)
 	}
 	if strings.Contains(decompiled, "/* cappu:") ||
-		!strings.Contains(decompiled, "case java.lang.String s") || !strings.Contains(decompiled, "case java.lang.Integer i") {
+		!strings.Contains(decompiled, "case String s") || !strings.Contains(decompiled, "case Integer i") {
 		t.Errorf("expected the arms with the names source gave:\n%s", decompiled)
 	}
 	again := filepath.Join(dir, "again")
@@ -2825,7 +2825,7 @@ func TestDecompileCastsASignaturePolymorphicCall(t *testing.T) {
 	}
 	for _, want := range []string{
 		"return (int) LEN.invokeExact(arg0);",
-		"return (java.lang.String) UP.invokeExact(arg0);",
+		"return (String) UP.invokeExact(arg0);",
 	} {
 		if !strings.Contains(source, want) {
 			t.Errorf("expected %q:\n%s", want, source)
@@ -2833,7 +2833,7 @@ func TestDecompileCastsASignaturePolymorphicCall(t *testing.T) {
 	}
 	// A call whose value is dropped is a statement, and casting a statement is
 	// not Java.
-	if strings.Contains(source, "(java.lang.Object) LEN.invoke(") {
+	if strings.Contains(source, "(Object) LEN.invoke(") {
 		t.Errorf("a dropped value needs no cast:\n%s", source)
 	}
 	again := filepath.Join(dir, "again")
@@ -2929,7 +2929,7 @@ func TestDecompileMergesAnErasedVariableAcrossBranches(t *testing.T) {
 		"boolean var1;", "var1 = true;", "var1 = flag();",
 		"byte var2;", "var2 = 5;", "short var2;", "var2 = -300;",
 		"int var1 = arg0.charAt(0);\nvar1++;", "char var1 = arg0.charAt(0);\nint var1_2 = var1 + 1;", "int var1 = arg0[0];\nvar1 += 200;",
-		"return java.lang.String.valueOf((int) var2) + (int) var2;", "return use(var2) + use((int) var2) + use((int) var3);",
+		"return String.valueOf((int) var2) + (int) var2;", "return use(var2) + use((int) var2) + use((int) var3);",
 	} {
 		if !strings.Contains(source, want) {
 			t.Errorf("expected %q:\n%s", want, source)
@@ -2989,12 +2989,12 @@ func TestDecompileBoundsAVariableTwoArmsAssign(t *testing.T) {
 		t.Fatalf("decompile: %v", err)
 	}
 	for _, want := range []string{
-		"java.lang.Object var2;", "var2 = arg1.get(\"k\");", "var2 = new java.util.ArrayList();",
-		"var2 = new java.lang.StringBuilder(\"s\");", "var2 = new int[2];",
-		"java.lang.String var2;", "var2 = arg1.trim();", "var2 = null;",
+		"Object var2;", "var2 = arg1.get(\"k\");", "var2 = new ArrayList();",
+		"var2 = new StringBuilder(\"s\");", "var2 = new int[2];",
+		"String var2;", "var2 = arg1.trim();", "var2 = null;",
 		// Two arm-local variables keep their slot apart, one joined variable does not.
-		"java.lang.Object var3;", "java.util.List var3_2;", "var3 = arg1.get(\"a\");", "var3_2 = arg2;",
-		"java.lang.Object var2;", "var2 = new java.util.ArrayList();", "use(var2);",
+		"Object var3;", "List var3_2;", "var3 = arg1.get(\"a\");", "var3_2 = arg2;",
+		"Object var2;", "var2 = new ArrayList();", "use(var2);",
 	} {
 		if !strings.Contains(source, want) {
 			t.Errorf("expected %q:\n%s", want, source)
@@ -3079,21 +3079,21 @@ func TestDecompileTypesAMergedVariableByItsFirstUse(t *testing.T) {
 		t.Fatalf("decompile: %v", err)
 	}
 	for _, want := range []string{
-		"java.util.List var1;", "var1 = new java.util.ArrayList();", "var1 = new java.util.LinkedList();", "var1.add(\"x\");",
-		"java.lang.Object var1;", "return var1;",
-		"java.util.Map var1;", "return count(var1);",
-		"java.awt.Point var1;", "return var1.x;",
-		"java.lang.CharSequence var1;",
-		"java.util.Set var1;", "var1.add(\"b\");",
-		"java.lang.Object var2;", "return arg0 ? var2 : arg1;",
-		"java.lang.CharSequence var2;", "var2 = (java.lang.CharSequence) arg1;",
-		"var2 = (java.lang.String) arg1;", "return var2.length();",
+		"List var1;", "var1 = new ArrayList();", "var1 = new LinkedList();", "var1.add(\"x\");",
+		"Object var1;", "return var1;",
+		"Map var1;", "return count(var1);",
+		"Point var1;", "return var1.x;",
+		"CharSequence var1;",
+		"Set var1;", "var1.add(\"b\");",
+		"Object var2;", "return arg0 ? var2 : arg1;",
+		"CharSequence var2;", "var2 = (CharSequence) arg1;",
+		"var2 = (String) arg1;", "return var2.length();",
 		"cappu: a variable whose uses ask for different types",
-		"java.lang.Object var1;", "synchronized (var1) {",
-		"java.lang.Number var2;", "java.lang.Number var3 = var2;",
-		"java.lang.Object var3 = var2;", "return useN(var3);", "return useN(var2);",
-		"java.lang.Number var3 = (java.lang.Number) var2;",
-		"java.io.IOException var1 = null;", "throw var1;",
+		"Object var1;", "synchronized (var1) {",
+		"Number var2;", "Number var3 = var2;",
+		"Object var3 = var2;", "return useN(var3);", "return useN(var2);",
+		"Number var3 = (Number) var2;",
+		"IOException var1 = null;", "throw var1;",
 		// nulled: `append((CharSequence) s)` and `append(s)` ask for two types
 		// no hierarchy here can order; root: two linked variables, the same.
 		"cappu: a variable whose uses ask for different types",
@@ -3213,9 +3213,9 @@ func TestDecompileWritesASwitchExpression(t *testing.T) {
 		t.Fatalf("decompile: %v", err)
 	}
 	for _, want := range []string{
-		"return switch (arg0) { case 0 -> \"zero\"; case 1, 2 -> \"small\"; default -> throw new java.lang.IllegalArgumentException(\"k=\" + arg0); };",
+		"return switch (arg0) { case 0 -> \"zero\"; case 1, 2 -> \"small\"; default -> throw new IllegalArgumentException(\"k=\" + arg0); };",
 		"int var1 = switch (arg0) { case 0 -> 10; case 1 -> 20; default -> arg0 * 2; };",
-		"return switch (arg0) { case 0 -> \"s\"; case 1 -> java.lang.Integer.valueOf(7); default -> null; };",
+		"return switch (arg0) { case 0 -> \"s\"; case 1 -> Integer.valueOf(7); default -> null; };",
 		"return switch (arg0) { case 0 -> 1L; default -> 5L; };",
 		// The statement form stays one: its cases fall through and store.
 		"case 1:", "var1 += 10;",
@@ -3224,13 +3224,13 @@ func TestDecompileWritesASwitchExpression(t *testing.T) {
 		// It binds like a cast: parenthesized under a member access, bare as an operand.
 		"return (switch (arg0) { case 0 -> \"a\"; default -> \"bb\"; }).length();",
 		"return -(switch (arg0) { case 0 -> 1; default -> 2; }) + 5;",
-		"var1.f = switch (arg0) { case 0 -> \"x\"; default -> throw new java.lang.IllegalStateException(); };",
+		"var1.f = switch (arg0) { case 0 -> \"x\"; default -> throw new IllegalStateException(); };",
 		".concat(switch (arg0) { case 0 -> \"a\"; default -> \"b\"; });",
-		"var2.f = switch (arg0) { case 0 -> \"x\"; case 1 -> \"y\"; default -> throw new java.lang.IllegalStateException(); };",
-		"return switch (arg0) { case 1 -> switch (arg1) { case 1 -> \"11\"; default -> throw new java.lang.IllegalStateException(); }; case 2 -> \"2\"; default -> \"d\"; };",
+		"var2.f = switch (arg0) { case 0 -> \"x\"; case 1 -> \"y\"; default -> throw new IllegalStateException(); };",
+		"return switch (arg0) { case 1 -> switch (arg1) { case 1 -> \"11\"; default -> throw new IllegalStateException(); }; case 2 -> \"2\"; default -> \"d\"; };",
 		"return switch (arg1) { case 1 -> switch (arg0) { case \"x\" -> \"1x\"; default -> \"1?\"; }; default -> \"d\"; };",
 		"return arg0 ? switch (arg1) { case 0 -> \"z\"; default -> \"nz\"; } : \"f\";",
-		"return arg0 * 3 + switch (arg0) { case 1 -> { java.lang.System.out.print(\"one \"); yield arg0 + 1; } default -> 0; };",
+		"return arg0 * 3 + switch (arg0) { case 1 -> { System.out.print(\"one \"); yield arg0 + 1; } default -> 0; };",
 	} {
 		if !strings.Contains(source, want) {
 			t.Errorf("expected %q:\n%s", want, source)
@@ -3285,10 +3285,10 @@ func TestDecompileErasesATypeVariableOfAnAnonymousSupertype(t *testing.T) {
 		t.Fatalf("decompile: %v", err)
 	}
 	for _, want := range []string{
-		"new java.util.function.Function<java.lang.Object, java.lang.String>() {",
-		"new java.util.function.Function<java.lang.Number, java.lang.Integer>() {",
-		"new java.util.AbstractList<java.lang.Object>() {",
-		"new java.util.function.Function<java.lang.CharSequence, java.lang.Integer>() {",
+		"new Function<Object, String>() {",
+		"new Function<Number, Integer>() {",
+		"new AbstractList<Object>() {",
+		"new Function<CharSequence, Integer>() {",
 	} {
 		if !strings.Contains(decompiled, want) {
 			t.Errorf("expected %q:\n%s", want, decompiled)
@@ -3360,14 +3360,14 @@ func TestDecompileDeclaresACapturedLocalAtItsStore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decompile: %v", err)
 	}
-	for _, want := range []string{"int var3 = var2 * 2;", "java.lang.String var1 = \"a\" + arg0;"} {
+	for _, want := range []string{"int var3 = var2 * 2;", "String var1 = \"a\" + arg0;"} {
 		if !strings.Contains(source, want) {
 			t.Errorf("expected %q:\n%s", want, source)
 		}
 	}
 	// after reads x past the try, so its declaration cannot move into it,
 	// and hoisted it is no variable a lambda can capture.
-	if strings.Contains(source, "int var1 = java.lang.Integer.parseInt(arg0);") ||
+	if strings.Contains(source, "int var1 = Integer.parseInt(arg0);") ||
 		!strings.Contains(source, "cappu: a captured variable that is not final") {
 		t.Errorf("expected the declaration of after's local to stay put:\n%s", source)
 	}
@@ -3419,7 +3419,7 @@ func TestDecompileWritesASwitchOverAString(t *testing.T) {
 	for _, want := range []string{
 		"switch (arg0) {", "case \"two\":", "case \"deux\":", "case \"Aa\":",
 		"return switch (arg0) { case \"a\", \"b\" -> \"ab\"; case \"Aa\" -> \"Aa\"; case \"BB\" -> \"BB\"; default -> \"?\"; };",
-		"var1.f = switch (arg0) { case \"k\" -> \"K\"; default -> throw new java.lang.IllegalStateException(arg0); };",
+		"var1.f = switch (arg0) { case \"k\" -> \"K\"; default -> throw new IllegalStateException(arg0); };",
 	} {
 		if !strings.Contains(source, want) {
 			t.Errorf("expected %q:\n%s", want, source)
@@ -3559,9 +3559,9 @@ func TestDecompileWritesConditionalArmsOfMoreThanOneBlock(t *testing.T) {
 			t.Fatalf("decompile: %v", err)
 		}
 		for _, want := range []string{
-			"? null : new java.lang.StringBuilder(",
+			"? null : new StringBuilder(",
 			"this.buf[this.pos++] & 255 : -1;",
-			"instanceof java.lang.String ",
+			"instanceof String ",
 		} {
 			if !strings.Contains(source, want) {
 				t.Errorf("expected %q:\n%s", want, source)
@@ -3602,8 +3602,8 @@ func TestDecompileWritesALocalInAnArmOfASwitchExpression(t *testing.T) {
 		t.Fatalf("decompile: %v", err)
 	}
 	for _, want := range []string{
-		"case java.lang.Integer i -> { int j = i.intValue() + 1; yield \"i\" + j; }",
-		"case 1 -> { java.lang.String s = \"ab\" + k; int n = s.length(); n++; yield n * 2; }",
+		"case Integer i -> { int j = i.intValue() + 1; yield \"i\" + j; }",
+		"case 1 -> { String s = \"ab\" + k; int n = s.length(); n++; yield n * 2; }",
 		"case 2 -> { long w = (long) k; yield (int) (w << 3); }",
 		// The second is another variable; its name stays taken by the first,
 		// so a variable hoisted past the switch cannot be declared over it.
@@ -3926,7 +3926,7 @@ func TestDecompileReconstructsControlFlowFixture(t *testing.T) {
 		"while (var2 < arg0) {", // the `for`, whose update is at the bottom
 		"while (arg0 > 0) {",
 		"} while (var1 < arg0);",
-		"java.lang.System.out.println(sum(5));",
+		"System.out.println(sum(5));",
 	} {
 		if !strings.Contains(source, want) {
 			t.Errorf("missing %q in:\n%s", want, source)
@@ -3941,8 +3941,8 @@ func TestDecompileReconstructsControlFlowFixture(t *testing.T) {
 // values - a String and an array, which no open type covers - and the read after
 // them wants one variable: the store says so, rather than split it in two and
 // leave the read on one arm's.
-const ambiguousSlotSource = "class Amb { static java.lang.Object f(boolean c, java.lang.String s, int[] a) {" +
-	" java.lang.Object o; if (c) { o = s; } else { o = a; } return o; } }"
+const ambiguousSlotSource = "class Amb { static Object f(boolean c, String s, int[] a) {" +
+	" Object o; if (c) { o = s; } else { o = a; } return o; } }"
 
 func TestDecompileSaysWhenASlotComesFromEitherBranch(t *testing.T) {
 	source, err := Decompile(emitClassBytesNoDebug(t, "Amb", ambiguousSlotSource))
@@ -3961,7 +3961,7 @@ func TestDecompileReadsOneVariableWhenTheDebugTableScopesItPerBranch(t *testing.
 	if err != nil {
 		t.Fatalf("decompile: %v", err)
 	}
-	for _, want := range []string{"java.lang.Object o;", "o = s;", "o = a;", "return o;"} {
+	for _, want := range []string{"Object o;", "o = s;", "o = a;", "return o;"} {
 		if !strings.Contains(source, want) {
 			t.Errorf("missing %q in:\n%s", want, source)
 		}
@@ -3983,11 +3983,11 @@ const branchySource = `public class Branchy {
   static boolean either(int a, int b) { return a > 0 || b > 0; }
   static int max3(int a, int b, int c) { int m = a > b ? a : b; return m > c ? m : c; }
   static int sign(long v) { return v < 0L ? -1 : (v > 0L ? 1 : 0); }
-  static int check(int a, java.lang.RuntimeException e) { if (a < 0) throw e; return a; }
+  static int check(int a, RuntimeException e) { if (a < 0) throw e; return a; }
   static int both(boolean c) { int x; if (c) { x = 1; } else { x = 2; } return x; }
   static boolean nested(int a, int b, int c) { return (a > 0 && b > 0) || c > 0; }
   static double pick(boolean c, int a, double b) { return c ? a : b; }
-  static boolean isNull(java.lang.Object o) { return o == null; }
+  static boolean isNull(Object o) { return o == null; }
   static int index(boolean c, int[] a) { a[c ? 0 : 1] = 7; return a[0]; }
   static boolean staleCondition(int a) { boolean b = true; if (b) { return a > 0; } return b; }
   static int numeric(int a) { int x = a > 0 ? 1 : 0; return x + 1; }
@@ -4029,7 +4029,7 @@ const loopySource = `public class Loopy {
   static int both(int a, int b) { int t = 0; while (a > 0 && b > 0) { t = t + 1; a = a - 1; b = b - 2; } return t; }
   static int either(int a, int b) { int t = 0; while (a > 0 || b > 0) { t = t + 1; a = a - 1; b = b - 1; } return t; }
   static int ifInside(int n) { int t = 0; for (int i = 0; i < n; i++) { if (i % 2 == 0) { t = t + i; } else { t = t - i; } } return t; }
-  static int untilNull(java.lang.Object o, int n) { int i = 0; while (o == null && i < n) { i = i + 1; } return i; }
+  static int untilNull(Object o, int n) { int i = 0; while (o == null && i < n) { i = i + 1; } return i; }
   static long longLoop(long n) { long s = 0L; while (s < n) { s = s + 3L; } return s; }
   static int arms(int a, int b) { int t = a; int i = 0; do { i = i + 1; if (i <= a) { t = t * i; if (a >= b) { continue; } } t = t * t; } while (i < b); return t; }
   static int tail(int a, int b) { int u = b; int i = 0; do { i = i + 1; if (i > a) { u = u * u; } else { u = u - a; } u = u * (u + 1); } while (i < a); return u; }
@@ -4039,27 +4039,27 @@ const loopySource = `public class Loopy {
 // same bytecode: clause order, which arm is the body, and where the statement
 // ends are all invisible to a text baseline.
 const catchySource = `public class Catchy {
-  static int one(int a) { try { return 10 / a; } catch (java.lang.ArithmeticException e) { return -1; } }
-  static int two(int[] xs, int i) { int r = 0; try { r = xs[i]; } catch (java.lang.ArrayIndexOutOfBoundsException e) { r = -1; } catch (java.lang.NullPointerException e2) { r = -2; } return r; }
-  static int multi(int[] xs, int i) { try { return xs[i] / i; } catch (java.lang.ArithmeticException | java.lang.ArrayIndexOutOfBoundsException e) { return e.hashCode(); } }
-  static int loopy(int[] xs) { int s = 0; for (int i = 0; i < 10; i++) { try { s = s + xs[i]; } catch (java.lang.RuntimeException e) { break; } } return s; }
-  static int continues(int[] xs) { int s = 0; int i = 0; while (i < xs.length) { try { s = s + 10 / xs[i]; } catch (java.lang.ArithmeticException e) { i = i + 1; continue; } i = i + 1; } return s; }
-  static int nested(int[] xs) { try { try { return xs[0]; } catch (java.lang.NullPointerException e) { return 1; } } catch (java.lang.RuntimeException e) { return 2; } }
-  static void unused(int a) { try { java.lang.System.out.println(a); } catch (java.lang.RuntimeException e) { } }
-  static int rethrow(int[] xs) { try { return xs[0]; } catch (java.lang.RuntimeException e) { throw e; } }
-  static int afterCatch(int[] xs) { int r = 0; try { return xs[0]; } catch (java.lang.RuntimeException e) { r = 5; } return r + 1; }
-  static int twice(int[] xs) { int r = 0; try { r = xs[0]; } catch (java.lang.RuntimeException e) { r = 1; } try { r = r + xs[1]; } catch (java.lang.RuntimeException e2) { r = 2; } return r; }
-  static int inIf(boolean c, int[] xs) { if (c) { try { return xs[0]; } catch (java.lang.RuntimeException e) { return -1; } } return 0; }
-  static int throwsInside(int a) { try { if (a < 0) { throw new java.lang.IllegalStateException(); } return a; } catch (java.lang.IllegalStateException e) { return -1; } }
-  static int alwaysThrows(int a) { try { throw new java.lang.IllegalStateException(); } catch (java.lang.IllegalStateException e) { return a; } }
-  static int doWhile(int a) { int d = 0; do { try { check(a); } catch (java.lang.IllegalStateException e) { return -1; } d = d + 1; } while (d < 3); return d; }
-  static int handlerBranch(int a) { try { check(a); return 1; } catch (java.lang.IllegalStateException e) { return a > 0 ? 5 : 6; } }
-  static int slotAfter(int a) { int r = 0; try { r = 100 / a; } catch (java.lang.ArithmeticException e) { r = -1; } int q = r * 2; return q; }
-  static int fallsBack(int n) { int s = 0; for (int i = 0; i < n; i++) { try { check(i); s = s + i; } catch (java.lang.IllegalStateException e) { s = s + 100; } } return s; }
-  static int earlyReturn(int n) { try { if (n == 1) { return 1; } check(n); } catch (java.lang.IllegalStateException e) { return 8; } return 9; }
-  static int breakInTry(int n) { int s = 0; for (int i = 0; i < n; i++) { try { if (i == 2) { break; } s = s + i; } catch (java.lang.IllegalStateException e) { s = -1; } } return s; }
-  static int endExit(boolean c, int n) { try { if (c) { check(n); } else { return 0; } } catch (java.lang.IllegalStateException e) { return 2; } return 3; }
-  static void check(int n) { if (n < 0) { throw new java.lang.IllegalStateException(); } }
+  static int one(int a) { try { return 10 / a; } catch (ArithmeticException e) { return -1; } }
+  static int two(int[] xs, int i) { int r = 0; try { r = xs[i]; } catch (ArrayIndexOutOfBoundsException e) { r = -1; } catch (NullPointerException e2) { r = -2; } return r; }
+  static int multi(int[] xs, int i) { try { return xs[i] / i; } catch (ArithmeticException | ArrayIndexOutOfBoundsException e) { return e.hashCode(); } }
+  static int loopy(int[] xs) { int s = 0; for (int i = 0; i < 10; i++) { try { s = s + xs[i]; } catch (RuntimeException e) { break; } } return s; }
+  static int continues(int[] xs) { int s = 0; int i = 0; while (i < xs.length) { try { s = s + 10 / xs[i]; } catch (ArithmeticException e) { i = i + 1; continue; } i = i + 1; } return s; }
+  static int nested(int[] xs) { try { try { return xs[0]; } catch (NullPointerException e) { return 1; } } catch (RuntimeException e) { return 2; } }
+  static void unused(int a) { try { System.out.println(a); } catch (RuntimeException e) { } }
+  static int rethrow(int[] xs) { try { return xs[0]; } catch (RuntimeException e) { throw e; } }
+  static int afterCatch(int[] xs) { int r = 0; try { return xs[0]; } catch (RuntimeException e) { r = 5; } return r + 1; }
+  static int twice(int[] xs) { int r = 0; try { r = xs[0]; } catch (RuntimeException e) { r = 1; } try { r = r + xs[1]; } catch (RuntimeException e2) { r = 2; } return r; }
+  static int inIf(boolean c, int[] xs) { if (c) { try { return xs[0]; } catch (RuntimeException e) { return -1; } } return 0; }
+  static int throwsInside(int a) { try { if (a < 0) { throw new IllegalStateException(); } return a; } catch (IllegalStateException e) { return -1; } }
+  static int alwaysThrows(int a) { try { throw new IllegalStateException(); } catch (IllegalStateException e) { return a; } }
+  static int doWhile(int a) { int d = 0; do { try { check(a); } catch (IllegalStateException e) { return -1; } d = d + 1; } while (d < 3); return d; }
+  static int handlerBranch(int a) { try { check(a); return 1; } catch (IllegalStateException e) { return a > 0 ? 5 : 6; } }
+  static int slotAfter(int a) { int r = 0; try { r = 100 / a; } catch (ArithmeticException e) { r = -1; } int q = r * 2; return q; }
+  static int fallsBack(int n) { int s = 0; for (int i = 0; i < n; i++) { try { check(i); s = s + i; } catch (IllegalStateException e) { s = s + 100; } } return s; }
+  static int earlyReturn(int n) { try { if (n == 1) { return 1; } check(n); } catch (IllegalStateException e) { return 8; } return 9; }
+  static int breakInTry(int n) { int s = 0; for (int i = 0; i < n; i++) { try { if (i == 2) { break; } s = s + i; } catch (IllegalStateException e) { s = -1; } } return s; }
+  static int endExit(boolean c, int n) { try { if (c) { check(n); } else { return 0; } } catch (IllegalStateException e) { return 2; } return 3; }
+  static void check(int n) { if (n < 0) { throw new IllegalStateException(); } }
 }`
 
 func TestDecompileRecompilesJavacTryCatchToTheSameBytecode(t *testing.T) {
@@ -4196,7 +4196,7 @@ const callsySource = `public class Callsy {
   static boolean eq(Object a, Object b) { return a.equals(b); }
   static int len(String s) { if (s == null) { return 0; } return s.length(); }
   int superHash() { return super.hashCode(); }
-  static long widen(int v) { return java.lang.Math.abs((long) v); }
+  static long widen(int v) { return Math.abs((long) v); }
   static int both(int a, String s) { if (a > 0 && s.length() > 3) { return 1; } return 0; }
   static int either(String s, int a) { if (s == null || a > 0) { return 1; } return 0; }
   static int untilLen(String s) { int t = 0; while (t < s.length()) { t = t + 2; } return t; }
@@ -4414,8 +4414,8 @@ func TestDecompileReconstructsJavacLambdas(t *testing.T) {
 	}
 	// A reference where source wrote one, a lambda where the body is inlined,
 	// and nothing left of the synthetic method javac generated.
-	if !strings.Contains(source, "java.lang.Object::new") || !strings.Contains(source, "Lammy::helper") ||
-		!strings.Contains(source, "() -> java.lang.System.out.print(arg0)") ||
+	if !strings.Contains(source, "Object::new") || !strings.Contains(source, "Lammy::helper") ||
+		!strings.Contains(source, "() -> System.out.print(arg0)") ||
 		strings.Contains(source, "lambda$") {
 		t.Fatalf("the lambdas did not come back:\n%s", source)
 	}
@@ -4538,7 +4538,7 @@ func TestDecompileKeepsTheLambdaAndMonitorGuards(t *testing.T) {
 	for _, want := range []string{
 		// the Serializable lambda: a plain lambda, which javac compiles back
 		// into the altMetafactory call it came from
-		"return () -> java.lang.System.out.print(\"s\");",
+		"return () -> System.out.print(\"s\");",
 		"cappu: a lambda that captures more than a variable",
 		"() -> {",
 		"synchronized (L) {",
@@ -4633,7 +4633,7 @@ func TestDecompileKeepsARecordMemberThatOnlyLooksGenerated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decompile: %v", err)
 	}
-	if !strings.Contains(wide, "record Kept$Wide(long a, java.lang.String b, double c)") ||
+	if !strings.Contains(wide, "record Kept$Wide(long a, String b, double c)") ||
 		strings.Contains(wide, "public long a()") {
 		t.Errorf("the wide record did not come back as a header:\n%s", wide)
 	}
@@ -4731,7 +4731,7 @@ func TestDecompileReconstructsARecord(t *testing.T) {
 	if strings.Contains(source, "/* cappu:") {
 		t.Fatalf("a method bailed:\n%s", source)
 	}
-	if !strings.Contains(source, "public record Recordy(int x, java.lang.String name, long[] data) {") {
+	if !strings.Contains(source, "public record Recordy(int x, String name, long[] data) {") {
 		t.Fatalf("the header did not come back:\n%s", source)
 	}
 	// The three `ObjectMethods` members and the accessors are the header, and a
@@ -4741,7 +4741,7 @@ func TestDecompileReconstructsARecord(t *testing.T) {
 	}
 	// The canonical constructor did more than store, so it stays - named after
 	// the components, which Java checks.
-	if !strings.Contains(source, "public Recordy(int x, java.lang.String name, long[] data) {") {
+	if !strings.Contains(source, "public Recordy(int x, String name, long[] data) {") {
 		t.Errorf("the canonical constructor is missing or unnamed:\n%s", source)
 	}
 	again := filepath.Join(dir, "again")
@@ -4985,7 +4985,7 @@ func TestDecompileReadsATryWithResourcesAsACatchAll(t *testing.T) {
 	if strings.Contains(source, "/* cappu:") {
 		t.Errorf("expected no bail:\n%s", source)
 	}
-	if !strings.Contains(source, "catch (java.lang.Throwable") || !strings.Contains(source, ".addSuppressed(") {
+	if !strings.Contains(source, "catch (Throwable") || !strings.Contains(source, ".addSuppressed(") {
 		t.Errorf("expected the catch-all written back:\n%s", source)
 	}
 	again := filepath.Join(dir, "again")
@@ -5050,7 +5050,7 @@ func TestDecompileReconstructsATypePattern(t *testing.T) {
 		t.Errorf("expected no bail:\n%s", source)
 	}
 	// The pattern declares the variable, so nothing else may.
-	for _, want := range []string{"instanceof Patterns ", "instanceof java.lang.String "} {
+	for _, want := range []string{"instanceof Patterns ", "instanceof String "} {
 		if !strings.Contains(source, want) {
 			t.Errorf("expected %q:\n%s", want, source)
 		}
@@ -5123,7 +5123,7 @@ func TestDecompileReconstructsAFinallyWithSeveralWaysOut(t *testing.T) {
 	for _, want := range []string{
 		"if (arg0 < 0) {\nvar1 = -1;\nreturn var1;", "} finally {\nlog.append(\"g\");",
 		"if (var5 < 0) {\nbreak;", "if (var5 != 0) {\nvar1 = var1 + var5;\n}\n} finally {", "} finally {\nvar2++;", "} finally {\nlock.unlock();",
-		"try {\ntry {\nvar1 = 10 / arg0;\n} catch (java.lang.ArithmeticException e) {\nvar1 = -1;\n}\n} finally {\nn = n + 2;",
+		"try {\ntry {\nvar1 = 10 / arg0;\n} catch (ArithmeticException e) {\nvar1 = -1;\n}\n} finally {\nn = n + 2;",
 		"try {\ntry {\nvar1 = 10 / arg0;\n} finally {\nn = n + 3;\n}\n} finally {\nn = n + 4;",
 		"throw e;\n}\nreturn var1;\n} finally {\nn = n + 7;",
 		"while (true) {\ntry {\narg0++;", "break;\n}\n} finally {\nlog.append(\"W\");\n}\n}\nreturn arg0;",

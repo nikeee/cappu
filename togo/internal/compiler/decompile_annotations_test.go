@@ -72,7 +72,7 @@ func annotationAttributes(t *testing.T, classFile string) []string {
 // top-level class of the result, the way the CLI reads a directory: a nested
 // class is written inside the one that declares it. It reports where the
 // classes are and the text of each decompiled file.
-func decompileProgram(t *testing.T, sources map[string]string) (classes string, decompiled map[string]string) {
+func decompileProgram(t *testing.T, sources map[string]string, flags ...string) (classes string, decompiled map[string]string) {
 	t.Helper()
 	dir := t.TempDir()
 	src := filepath.Join(dir, "src")
@@ -82,7 +82,7 @@ func decompileProgram(t *testing.T, sources map[string]string) (classes string, 
 			t.Fatal(err)
 		}
 	}
-	args := []string{"--release", "21", "-d", classes}
+	args := append([]string{"--release", "21", "-d", classes}, flags...)
 	for name, source := range sources {
 		at := filepath.Join(src, name)
 		if err := os.WriteFile(at, []byte(source), 0o644); err != nil {
@@ -334,6 +334,8 @@ public class Use extends @U(1) Base implements @U(2) Runnable, java.io.@U(3) @V 
 
   @Tag("m") @Tag(value = "m2", n = 2) void repeated() {}
 
+  void levels(String @U(21) [] @U(22) ... more) {}
+
   @Both String method(@Both String p, @Tag("q") @Unseen int q, long wide, java.lang.@U(11) String... rest)
       throws java.io.@U(13) IOException, RuntimeException {
     return null;
@@ -456,7 +458,7 @@ public class Old {
 }
 `})
 	text := decompiled["Old"]
-	if got := strings.Count(text, "@java.lang.Deprecated"); got != 5 {
+	if got := strings.Count(text, "@Deprecated"); got != 5 {
 		t.Errorf("%d @Deprecated, want one on each of the five deprecated declarations:\n%s", got, text)
 	}
 	again := recompile(t, decompiled)
@@ -502,7 +504,7 @@ public class Left<@U(1) T extends @U(2) Object> implements java.util.function.Su
 }
 `})
 	text := decompiled["Left"]
-	for _, left := range []string{"@U(1)", "@U(2)", "@U(3)", "@U(4)", "@U(6)", "@U(7)", "@U(8)", "@U(11)", "@U(12)"} {
+	for _, left := range []string{"@U(1)", "@U(2)", "@U(3)", "@U(4)", "@U(6)", "@U(7)", "@U(8)", "@U(12)"} {
 		found := false
 		for _, line := range strings.Split(text, "\n") {
 			if strings.Contains(line, "cappu: a type annotation not written back") && strings.Contains(line, left+" ") {
@@ -513,7 +515,7 @@ public class Left<@U(1) T extends @U(2) Object> implements java.util.function.Su
 			t.Errorf("%s is not said to be left out:\n%s", left, text)
 		}
 	}
-	for _, written := range []string{"java.util.@U(5) List wildcard;", "parameter(java.lang.@U(9) Object ", "rest(java.lang.@U(10) String... "} {
+	for _, written := range []string{"java.util.@U(5) List wildcard;", "parameter(java.lang.@U(9) Object ", "rest(java.lang.@U(10) String @U(11) ... arg0)"} {
 		if !strings.Contains(text, written) {
 			t.Errorf("%q is missing:\n%s", written, text)
 		}

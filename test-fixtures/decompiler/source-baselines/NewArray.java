@@ -1,11 +1,13 @@
+import java.lang.String;
+
 class NewArray {
 
   int[] prim(int arg0) {
     return new int[arg0];
   }
 
-  java.lang.String[] ref(int arg0) {
-    return new java.lang.String[arg0];
+  String[] ref(int arg0) {
+    return new String[arg0];
   }
 
   boolean[] bools(int arg0) {

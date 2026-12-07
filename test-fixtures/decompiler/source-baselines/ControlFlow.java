@@ -1,3 +1,6 @@
+import java.lang.String;
+import java.lang.System;
+
 public class ControlFlow {
 
   static int sum(int arg0) {
@@ -38,11 +41,11 @@ public class ControlFlow {
     return arg0 >= arg1 && arg0 <= arg2;
   }
 
-  public static void main(java.lang.String[] arg0) {
-    java.lang.System.out.println(sum(5));
-    java.lang.System.out.println(absish(-7));
-    java.lang.System.out.println(countdown(3));
-    java.lang.System.out.println(firstSet(4));
-    java.lang.System.out.println(inRange(5, 1, 10));
+  public static void main(String[] arg0) {
+    System.out.println(sum(5));
+    System.out.println(absish(-7));
+    System.out.println(countdown(3));
+    System.out.println(firstSet(4));
+    System.out.println(inRange(5, 1, 10));
   }
 }

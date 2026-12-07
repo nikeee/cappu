@@ -73,20 +73,23 @@ func (n *Node) AsInitializerBlock() *InitializerBlockData { return n.data.(*Init
 
 // ParameterData is a formal parameter (or receiver parameter).
 type ParameterData struct {
-	Modifiers          *NodeArray
-	Type               *Node
-	IsVarArgs          bool
+	Modifiers *NodeArray
+	Type      *Node
+	IsVarArgs bool
+	// VarArgsAnnotations stand in front of the `...`: `String @A ... rest`
+	// (JLS 8.4.1). They are on the array the parameter declares.
+	VarArgsAnnotations *NodeArray
 	Name               *Node // absent for a receiver parameter
 	ArrayRankAfterName int
 	IsReceiver         bool
 }
 
 func (d *ParameterData) forEachChild(v Visitor) bool {
-	return visitNodes(v, d.Modifiers) || visit(v, d.Type) || visit(v, d.Name)
+	return visitNodes(v, d.Modifiers) || visit(v, d.Type) || visitNodes(v, d.VarArgsAnnotations) || visit(v, d.Name)
 }
 
-func (f *NodeFactory) NewParameter(modifiers *NodeArray, typ *Node, isVarArgs bool, name *Node, arrayRank int, isReceiver bool) *Node {
-	return f.newNode(Parameter, &ParameterData{Modifiers: modifiers, Type: typ, IsVarArgs: isVarArgs, Name: name, ArrayRankAfterName: arrayRank, IsReceiver: isReceiver})
+func (f *NodeFactory) NewParameter(modifiers *NodeArray, typ *Node, isVarArgs bool, varArgsAnnotations *NodeArray, name *Node, arrayRank int, isReceiver bool) *Node {
+	return f.newNode(Parameter, &ParameterData{Modifiers: modifiers, Type: typ, IsVarArgs: isVarArgs, VarArgsAnnotations: varArgsAnnotations, Name: name, ArrayRankAfterName: arrayRank, IsReceiver: isReceiver})
 }
 
 func (n *Node) AsParameter() *ParameterData { return n.data.(*ParameterData) }
