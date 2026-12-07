@@ -181,3 +181,99 @@ func TestAfterResponseRunsOnceTheResponseIsWritten(t *testing.T) {
 		}
 	}
 }
+
+// A reverse request (runInTerminal) goes to the client as a request with its
+// own seq; the client's response, matched by request_seq, is what SendRequest
+// returns. A handler that has to wait for it answers its own request later.
+func TestSendRequestAndRespondLater(t *testing.T) {
+	in, out, conn := pipePair(t)
+	conn.OnRequest("launch", func(json.RawMessage) (any, error) {
+		respond := conn.RespondLater()
+		go func() {
+			body, err := conn.SendRequest("runInTerminal", map[string]any{"cwd": "/w"})
+			if err != nil {
+				respond(nil, err)
+				return
+			}
+			var got struct {
+				ProcessID int `json:"processId"`
+			}
+			_ = json.Unmarshal(body, &got)
+			respond(map[string]any{"pid": got.ProcessID}, nil)
+		}()
+		return "dropped", nil
+	})
+	go fmt.Fprint(in, frame(map[string]any{"seq": 1, "type": "request", "command": "launch"}))
+	reverse, err := readFrame(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reverse["type"] != "request" || reverse["command"] != "runInTerminal" ||
+		reverse["arguments"].(map[string]any)["cwd"] != "/w" {
+		t.Fatalf("reverse request: %v", reverse)
+	}
+	go fmt.Fprint(in, frame(map[string]any{
+		"seq": 2, "type": "response", "request_seq": reverse["seq"], "success": true,
+		"command": "runInTerminal", "body": map[string]any{"processId": 42},
+	}))
+	resp, err := readFrame(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp["type"] != "response" || resp["command"] != "launch" || resp["request_seq"].(float64) != 1 ||
+		resp["success"] != true || resp["body"].(map[string]any)["pid"].(float64) != 42 {
+		t.Fatalf("launch response: %v", resp)
+	}
+}
+
+// A client that refuses a reverse request fails it with its message.
+func TestSendRequestRefused(t *testing.T) {
+	in, out, conn := pipePair(t)
+	result := make(chan error, 1)
+	go func() {
+		_, err := conn.SendRequest("runInTerminal", nil)
+		result <- err
+	}()
+	reverse, err := readFrame(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go fmt.Fprint(in, frame(map[string]any{
+		"seq": 1, "type": "response", "request_seq": reverse["seq"], "success": false,
+		"command": "runInTerminal", "message": "no terminal",
+	}))
+	select {
+	case err := <-result:
+		if err == nil || err.Error() != "no terminal" {
+			t.Fatalf("err = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("SendRequest did not return")
+	}
+}
+
+// A reverse request the client never answers ends with the stream, instead of
+// leaving its sender waiting forever.
+func TestSendRequestFailsWhenTheStreamCloses(t *testing.T) {
+	in, out, conn := pipePair(t)
+	result := make(chan error, 1)
+	go func() {
+		_, err := conn.SendRequest("runInTerminal", nil)
+		result <- err
+	}()
+	if _, err := readFrame(out); err != nil {
+		t.Fatal(err)
+	}
+	_ = in.(io.Closer).Close()
+	select {
+	case err := <-result:
+		if err == nil {
+			t.Fatal("no error")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("SendRequest did not return")
+	}
+	if _, err := conn.SendRequest("runInTerminal", nil); err == nil {
+		t.Fatal("a request after the stream closed must fail")
+	}
+}

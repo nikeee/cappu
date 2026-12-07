@@ -547,6 +547,29 @@ stay byte-comparable, like the LSP pair.
 - **`StdoutPipe`/`Wait` ordering:** the debuggee's stdout/stderr are pumped to DAP
   `output` events by two goroutines; a `sync.WaitGroup` waits for both to hit EOF
   **before** `cmd.Wait()` (Go forbids `Wait` before pipe reads complete).
+- **A reverse request cannot be awaited on the read goroutine.** `runInTerminal`
+  goes from the adapter to the client, and the client's response is read by
+  `Conn.Run`, the goroutine every handler runs on: a handler that waits for it
+  waits forever. `conn.SendRequest` blocks and is for other goroutines; the
+  `launch` handler takes its own response with `conn.RespondLater()`, returns,
+  and a goroutine sends the reverse request, waits, and answers the launch.
+  That goroutine must not hold the session mutex while it waits, or the next
+  request (`setBreakpoints`) blocks the read goroutine on the mutex and the
+  response is never read. Requests therefore do arrive during such a launch:
+  breakpoints are kept for the attach, a `configurationDone` is remembered, a
+  `disconnect` closes the listener and sets a flag the launch checks.
+- **A program in the client's terminal: the adapter listens, the JVM
+  connects.** Its stdout is the terminal's, so the "Listening ... at address"
+  line cannot be read. The adapter opens a loopback listener and passes its
+  port in `-agentlib:jdwp=transport=dt_socket,server=n,address=127.0.0.1:<port>`;
+  `jdwp.Attach` on the accepted connection handshakes as usual (the debugger
+  writes `JDWP-Handshake` first either way). The process is not our child, so
+  that connection is also the only way to see it end (`Client.Done`) and to end
+  it (`VirtualMachine.Exit`): a run without debugging in a terminal gets the
+  agent too, with `suspend=n` and no event requests. There is no exit code.
+- **`dapserver` imports `cli`** (`SelectMainClass` / `DetectMainClasses`, like
+  `bspserver`), so `cli` must not import `dapserver`: `cappu dap` is wired in
+  `cmd/cappu`, and `cli/clean.go` spells the debug build's path out.
 - **`ResolveJava` parity fix.** The Go `testing.ResolveJava` only matched the
   javac sibling when javac contained a slash; the TS `resolveJava` realpaths a
   bare `javac` via PATH first. Reconciled (PATH lookup + `EvalSymlinks` + sibling

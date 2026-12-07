@@ -73,7 +73,7 @@ func TestCompileForDebugPassesJavacOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if diags := CompileForDebug(cfg); len(diags) != 0 {
+	if diags := CompileForDebug(cfg, true); len(diags) != 0 {
 		t.Fatalf("diagnostics: %+v", diags)
 	}
 	bs, _ := os.ReadFile(filepath.Join(DebugClassesDir(cfg), "M.class"))

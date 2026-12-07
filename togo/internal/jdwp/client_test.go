@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"testing"
+	"time"
 )
 
 func replyPacket(id uint32, errorCode uint16, data []byte) []byte {
@@ -100,6 +101,24 @@ func TestHandshakeAndIDSizes(t *testing.T) {
 	c := fakeJVM(t, func(net.Conn, uint32, byte, byte, []byte) {})
 	if c.IDSizes != (IDSizes{8, 8, 8, 8, 8}) {
 		t.Fatalf("idSizes %+v", c.IDSizes)
+	}
+}
+
+// Done reports the end of the connection: the VM is gone.
+func TestDoneClosesWithTheConnection(t *testing.T) {
+	c := fakeJVM(t, func(conn net.Conn, _ uint32, _, _ byte, _ []byte) { _ = conn.Close() })
+	select {
+	case <-c.Done():
+		t.Fatal("done before the connection ended")
+	default:
+	}
+	if _, err := c.Send(CSVirtualMachine, VMVersion, nil); err == nil {
+		t.Fatal("a command on a closed connection must fail")
+	}
+	select {
+	case <-c.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("Done was not closed")
 	}
 }
 

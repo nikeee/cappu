@@ -1,12 +1,13 @@
 ---
 name: debug
-description: "Use when you need to debug a running Java program in a cappu project with breakpoints, stepping and local variable inspection by driving cappu dap over the Debug Adapter Protocol, or when configuring debug launches (mainClass, args, vmArgs, env, cwd, stopOnEntry, assertions). Not for compile errors or failing tests without a debugger - see build-test."
+description: "Use when you need to debug a running Java program in a cappu project with breakpoints, stepping and local variable inspection by driving cappu dap over the Debug Adapter Protocol, or when configuring debug launches (mainClass, args, vmArgs, env, cwd, stopOnEntry, noDebug, console, assertions). Not for compile errors or failing tests without a debugger - see build-test."
 ---
 
 # Debug a cappu project over DAP
 
 `cappu dap` is a Debug Adapter Protocol server: it compiles the project with
-debug info, launches the main class under JDWP itself, and bridges breakpoints,
+debug info (the same javac run as `cappu compile`, annotation processors
+included), launches the main class under JDWP itself, and bridges breakpoints,
 stepping, stack frames and variables. Launch only, no attach. Advertised
 capabilities are `configurationDone`, `terminate` and `setVariable`: no
 conditional breakpoints, no `evaluate` or watch expressions, no hit counts.
@@ -33,7 +34,7 @@ the trace are usually enough.
    | # | Request | Notes |
    |---|---|---|
    | 1 | `initialize` `{ adapterID: "cappu" }` | then wait for the `initialized` event |
-   | 2 | `launch` `{ mainClass?, args?, vmArgs?, classPath?, env?, cwd?, stopOnEntry? }` | compiles and starts the JVM suspended |
+   | 2 | `launch` `{ mainClass?, args?, vmArgs?, classPath?, env?, cwd?, stopOnEntry?, noDebug?, console? }` | compiles and starts the JVM suspended |
    | 3 | `setBreakpoints` `{ source: { path: "/abs/App.java" }, breakpoints: [{ line: 8 }] }` | absolute path; one request per file, it replaces that file's breakpoints. Each answer has `verified` and the `line` it bound to; lines in nested, anonymous and local classes and lambdas work, and one whose class is not loaded yet is `verified: false` until a `breakpoint` event (`reason: "changed"`) reports it |
    | 4 | `configurationDone` | the program runs |
    | 5 | wait for `stopped` | `body.reason` is `breakpoint`, `entry` or `step`; `body.threadId` |
@@ -78,13 +79,39 @@ the trace are usually enough.
 
 | Field | Default | Meaning |
 |---|---|---|
-| `mainClass` | `compilerOptions.mainClass` (no other fallback: the launch fails without one) | class to launch |
+| `mainClass` | `compilerOptions.mainClass`, else the one class that declares `main` (like `cappu run`; the launch fails when there is none or several, and names them) | class to launch |
 | `args` | `[]` | program arguments |
 | `vmArgs` | `[]` | JVM flags, e.g. `["-Xmx256m", "-Dkey=value"]`, placed after `runOptions.jvmArgs` from `cappu.json`; a `-da` here overrides `enableAssertions` |
 | `classPath` | none | extra classpath entries on top of the project's |
 | `env` | inherited | extra environment for the debuggee, over `runOptions.env` from `cappu.json` |
 | `cwd` | project root | working directory of the debuggee |
 | `stopOnEntry` | `false` | stop on the first line of `main` before any user code |
+| `noDebug` | `false` | run without debugging: a plain `java`, no JDWP agent, compiled without `-g`. `stopOnEntry` is ignored, `setBreakpoints` answers `verified: false` and binds nothing, `threads` is empty; `output`, `exited`, `terminated`, `disconnect` and `terminate` work as usual |
+| `console` | `"internalConsole"` | `"integratedTerminal"` or `"externalTerminal"` run the program in a terminal of the client, see "Program input" |
+
+## Program input (stdin)
+
+DAP has no stdin channel. With the default console the program's stdout and
+stderr arrive as `output` events and its stdin is empty: a read gets end of
+input.
+
+A program that reads input needs `console: "integratedTerminal"` (or
+`"externalTerminal"`) and a client that sent `supportsRunInTerminalRequest:
+true` in `initialize`; without that capability the launch silently uses the
+default console. The adapter then sends the client a `runInTerminal` request
+`{ kind: "integrated" | "external", title, cwd, args, env }` before it answers
+`launch`: the client starts `args` (the `java` command line) in `cwd` with
+`env` added to its environment and answers the request. Differences to the
+default console:
+
+- The program's output and input stay in the terminal: no `output` events.
+- No `exited` event: the program is not the adapter's child, so its exit code
+  is unknown. `terminated` still follows its end.
+- The JVM connects to the adapter (`-agentlib:jdwp=...,server=n`), also with
+  `noDebug` (unsuspended then): that connection is how the adapter sees the
+  program end and how `disconnect` and `terminate` end it.
+- `launch` fails when the client refuses the request, or when the program has
+  not connected within 60 seconds.
 
 Project-wide assertions: `{ "dapOptions": { "enableAssertions": true } }` in
 `cappu.json`.
@@ -103,6 +130,8 @@ Project-wide assertions: `{ "dapOptions": { "enableAssertions": true } }` in
   implicit constructor), a one-line class.
 - **`launch` fails**: compile error (fix with `cappu check` or `cappu compile`)
   or no unambiguous main class.
+- **The program waits forever or reads nothing**: it reads stdin, which the
+  default console does not have. See "Program input".
 - **Values look wrong**: a breakpoint stops before the line executes; `sum` at a
   `sum += x` line is the value before the add.
 

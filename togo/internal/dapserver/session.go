@@ -17,12 +17,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/nikeee/cappu/internal/config"
 	"github.com/nikeee/cappu/internal/dap"
@@ -75,6 +77,17 @@ type Session struct {
 
 	client *jdwp.Client
 	cmd    *exec.Cmd
+
+	// runInTerminal: the client can start the program in a terminal. A program
+	// started there is not in cmd. terminal is the listener it connects to
+	// while the launch waits for it; control is its JDWP connection when it
+	// runs without debugging (client stays nil then, so nothing is bound or
+	// inspected); disconnected tells a launch still waiting that the client
+	// has ended the session.
+	runInTerminal bool
+	terminal      net.Listener
+	control       *jdwp.Client
+	disconnected  bool
 
 	threadDap  map[uint64]int
 	threadJdwp map[int]uint64
@@ -164,12 +177,21 @@ func NewSession(conn *dap.Conn, cfg *config.Config) *Session {
 	return s
 }
 
-func (s *Session) onInitialize(json.RawMessage) (any, error) {
+func (s *Session) onInitialize(raw json.RawMessage) (any, error) {
+	var args dap.InitializeArguments
+	_ = json.Unmarshal(raw, &args)
+	s.mu.Lock()
+	s.runInTerminal = args.SupportsRunInTerminalRequest
+	s.mu.Unlock()
 	// The initialized event must follow the initialize response: a client that
 	// sees it first configures the session before it knows the capabilities.
 	s.conn.AfterResponse(func() { s.conn.SendEvent("initialized", nil) })
 	return dap.Capabilities{SupportsConfigurationDoneRequest: true, SupportsTerminateRequest: true, SupportsSetVariable: true}, nil
 }
+
+// terminalKinds maps the launch request's console to the kind of terminal the
+// client is asked for. Every other console is the adapter's own pipes.
+var terminalKinds = map[string]string{"integratedTerminal": "integrated", "externalTerminal": "external"}
 
 func (s *Session) onLaunch(raw json.RawMessage) (any, error) {
 	var args dap.LaunchArguments
@@ -177,7 +199,7 @@ func (s *Session) onLaunch(raw json.RawMessage) (any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	for _, d := range CompileForDebug(s.cfg) {
+	for _, d := range CompileForDebug(s.cfg, !args.NoDebug) {
 		if d.Severity == "error" {
 			return nil, fmt.Errorf("debug build failed: %s", d.Message)
 		}
@@ -188,18 +210,29 @@ func (s *Session) onLaunch(raw json.RawMessage) (any, error) {
 	}
 	classPath := DebuggeeClassPath(s.cfg, args.ClassPath)
 	java := jtest.ResolveJava(s.cfg)
-	launched, err := LaunchUnderJdwp(java, classPath, mainClass, LaunchOptions{
+	opts := LaunchOptions{
 		VMArgs:      DebuggeeVMArgs(s.cfg, args),
 		ProgramArgs: args.Args,
 		Env:         DebuggeeEnv(s.cfg, args),
 		Cwd:         args.Cwd,
-	})
+	}
+	// A run without debugging stops nowhere, on entry neither.
+	s.stopOnEntry = args.StopOnEntry && !args.NoDebug
+	s.mainSignature = "L" + strings.ReplaceAll(mainClass, ".", "/") + ";"
+
+	if kind := terminalKinds[args.Console]; kind != "" && s.runInTerminal {
+		return s.launchInTerminal(kind, args.NoDebug, java, classPath, mainClass, opts)
+	}
+	var launched *Launched
+	if args.NoDebug {
+		launched, err = LaunchPlain(java, classPath, mainClass, opts)
+	} else {
+		launched, err = LaunchUnderJdwp(java, classPath, mainClass, opts)
+	}
 	if err != nil {
 		return nil, err
 	}
 	s.cmd = launched.Cmd
-	s.stopOnEntry = args.StopOnEntry
-	s.mainSignature = "L" + strings.ReplaceAll(mainClass, ".", "/") + ";"
 
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -211,6 +244,9 @@ func (s *Session) onLaunch(raw json.RawMessage) (any, error) {
 		s.conn.SendEvent("exited", dap.ExitedEventBody{ExitCode: launched.Cmd.ProcessState.ExitCode()})
 		s.conn.SendEvent("terminated", nil)
 	}()
+	if args.NoDebug {
+		return struct{}{}, nil
+	}
 
 	client, err := jdwp.Connect("127.0.0.1", launched.Port)
 	if err != nil {
@@ -219,6 +255,98 @@ func (s *Session) onLaunch(raw json.RawMessage) (any, error) {
 		_ = launched.Cmd.Process.Kill()
 		return nil, err
 	}
+	s.attach(client, mainClass)
+	return struct{}{}, nil
+}
+
+// terminalConnectTimeout is how long a program started in a terminal has to
+// connect to the adapter.
+var terminalConnectTimeout = 60 * time.Second
+
+// launchInTerminal has the client start the program in one of its terminals
+// (runInTerminal), which gives it a stdin and a TTY. The program is then not
+// our child: its output stays in the terminal, and the adapter's only handle
+// on it is the JDWP connection the JVM opens to the listener here. Its end is
+// the end of the program (no exit code comes with it), and disconnect ends
+// the program through it. That is why a run without debugging gets the agent
+// too, unsuspended and with no events requested. The launch is answered
+// later, once the program is connected: the client's response to the reverse
+// request is read by the goroutine this handler runs on. Caller holds s.mu.
+func (s *Session) launchInTerminal(kind string, noDebug bool, java, classPath, mainClass string, opts LaunchOptions) (any, error) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	cwd := opts.Cwd
+	if cwd == "" {
+		cwd, _ = os.Getwd() // what a piped launch runs in
+	}
+	agent := terminalAgentArg(listener.Addr().(*net.TCPAddr).Port, !noDebug)
+	request := dap.RunInTerminalArguments{
+		Kind:  kind,
+		Title: mainClass,
+		Cwd:   cwd,
+		Args:  append([]string{java}, javaArgs(agent, classPath, mainClass, opts)...),
+		Env:   opts.Env,
+	}
+	s.terminal = listener
+	respond := s.conn.RespondLater()
+	go func() {
+		if err := s.attachTerminal(listener, request, noDebug, mainClass); err != nil {
+			respond(nil, err)
+			return
+		}
+		respond(struct{}{}, nil)
+	}()
+	return nil, nil
+}
+
+// attachTerminal sends the runInTerminal request and waits for the program to
+// connect. It runs without s.mu, so the client's requests are served while it
+// waits; a disconnect closes the listener and ends the wait.
+func (s *Session) attachTerminal(listener net.Listener, request dap.RunInTerminalArguments, noDebug bool, mainClass string) error {
+	defer func() { _ = listener.Close() }()
+	if _, err := s.conn.SendRequest("runInTerminal", request); err != nil {
+		return fmt.Errorf("the client could not start the program in a terminal: %w", err)
+	}
+	_ = listener.(*net.TCPListener).SetDeadline(time.Now().Add(terminalConnectTimeout))
+	conn, err := listener.Accept()
+	if err != nil {
+		return fmt.Errorf("the program started in the terminal did not connect to the debugger: %w", err)
+	}
+	// Anything on this machine can connect to the port: it has to speak JDWP
+	// in time too.
+	_ = conn.SetDeadline(time.Now().Add(terminalConnectTimeout))
+	client, err := jdwp.Attach(conn)
+	if err != nil {
+		_ = conn.Close()
+		return err
+	}
+	_ = conn.SetDeadline(time.Time{})
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.terminal = nil
+	if s.disconnected {
+		_ = jdwp.VMExitCmd(client, 0)
+		client.Close()
+		return errors.New("disconnected while the program was starting")
+	}
+	go func() {
+		<-client.Done()
+		s.conn.SendEvent("terminated", nil)
+	}()
+	if noDebug {
+		s.control = client
+		return nil
+	}
+	s.attach(client, mainClass)
+	return nil
+}
+
+// attach takes over the connection to a VM that is suspended at its start.
+// Caller holds s.mu.
+func (s *Session) attach(client *jdwp.Client, mainClass string) {
 	client.OnEvent(s.enqueueEvent)
 	s.client = client
 	go s.processEvents()
@@ -240,7 +368,6 @@ func (s *Session) onLaunch(raw json.RawMessage) (any, error) {
 	if s.configurationDone {
 		s.resumeConfigured()
 	}
-	return struct{}{}, nil
 }
 
 // resumeConfigured lets the debuggee run once the client is done configuring.
@@ -733,9 +860,17 @@ func (s *Session) onPause(raw json.RawMessage) (any, error) {
 func (s *Session) onDisconnect(json.RawMessage) (any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.client != nil {
-		_ = jdwp.VMExitCmd(s.client, 0)
-		s.client.Close()
+	s.disconnected = true
+	if s.terminal != nil {
+		// A program still starting in a terminal finds nothing to connect to
+		// and exits.
+		_ = s.terminal.Close()
+	}
+	for _, client := range []*jdwp.Client{s.client, s.control} {
+		if client != nil {
+			_ = jdwp.VMExitCmd(client, 0)
+			client.Close()
+		}
 	}
 	if s.cmd != nil && s.cmd.Process != nil {
 		_ = s.cmd.Process.Kill()
