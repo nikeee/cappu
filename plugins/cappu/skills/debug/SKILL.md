@@ -158,12 +158,19 @@ request fails). The answer is `result`, `type` and, for an object or array, a
   wrapping and unboxing.
 - **Method calls** run in the program, on the frame's thread, with every other
   thread suspended: `list.size()`, `order.total()`, `name.equals("x")`,
-  `Math.max(a, b)`, `helper(x)`. Their side effects are real. An overload is
-  picked by the runtime types of the arguments; primitives are boxed and
-  unboxed. A thrown exception is the request's error (`java.lang.IllegalStateException: boom`).
+  `Math.max(a, b)`, `helper(x)`. Their side effects are real. An unqualified
+  call goes to the innermost class around the frame that has a method of that
+  name (an inner class calls its enclosing instance's methods). Overloads are
+  chosen like javac does, but by the runtime types of the arguments: first
+  without boxing, then with it; of the ones that fit, the one whose parameters
+  are exactly those types, else the most specific; when several remain, the
+  call fails as ambiguous. A field that the declared type lacks is looked up
+  in the runtime type, so `list.get(0).name` reads the element's field
+  although `get` is erased to return `Object`. A thrown exception is the request's error (`java.lang.IllegalStateException: boom`).
   A call that does not return within 5 seconds fails (it may need a lock a
   suspended thread holds); the thread keeps running it, so until the next
   `continue` its frames cannot be read and further calls on it are refused.
+  While a call runs, every other request waits for it, up to those 5 seconds.
   Calls need a thread that stopped at a breakpoint, step or exception, not one
   stopped by `pause`. A breakpoint inside a called method does not stop.
 - **`context: "hover"`** never calls a method (no side effects): a call, and a

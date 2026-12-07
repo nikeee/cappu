@@ -418,3 +418,128 @@ func TestDebugEvaluateTimeoutLive(t *testing.T) {
 		t.Fatalf("program output = %q", d.output())
 	}
 }
+
+const evaluateOverloadSource = `package app;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public class M {
+  static class P {
+    String name = "ann";
+  }
+
+  static class Box<T> {
+    T value;
+    Box(T v) { value = v; }
+    T get() { return value; }
+  }
+
+  static class Bounded<T extends P> {
+    T value;
+    Bounded(T v) { value = v; }
+  }
+
+  static class Q extends P {
+    int extra = 5;
+  }
+
+  static String show(Object o) { return "object"; }
+  static String show(String s) { return "string"; }
+  static String num(long l) { return "long"; }
+  static String num(int i) { return "int"; }
+  static String wide(double d) { return "double"; }
+  static String wide(long l) { return "long"; }
+  static String text(Object o) { return "object"; }
+  static String text(CharSequence c) { return "chars"; }
+  static String pair(int a, long b) { return "int,long"; }
+  static String pair(long a, int b) { return "long,int"; }
+
+  int outerField = 7;
+  int outerMethod() { return 70; }
+  static int outerStatic() { return 700; }
+  int instanceOnly() { return 1; }
+
+  class Inner {
+    int innerMethod() { return 1; }
+    int go() {
+      return outerField + innerMethod(); // INNER
+    }
+  }
+
+  static class Nested {
+    static int run() {
+      return 3; // NESTED
+    }
+  }
+
+  public static void main(String[] a) {
+    List<P> list = new ArrayList<>(List.of(new P()));
+    Box<P> box = new Box<>(new P());
+    Bounded<Q> bounded = new Bounded<>(new Q());
+    System.out.println(new M().new Inner().go() + Nested.run());
+    System.out.println(list.size() + box.get().name + bounded.value.extra); // BREAK
+  }
+}
+`
+
+// What javac does with generics and overloads, the evaluator does too: a
+// field of a value whose declared type is an erased type variable, the
+// overload that fits the arguments best, and an unqualified call of a method
+// of an enclosing class.
+func TestDebugEvaluateOverloadsAndGenericsLive(t *testing.T) {
+	d, path := startProject(t, evaluateOverloadSource)
+	if d.request(t, "launch", map[string]any{})["success"] != true {
+		t.Fatal("launch failed")
+	}
+	d.setBreakpoints(t, path,
+		markerLine(t, evaluateOverloadSource, "INNER"), markerLine(t, evaluateOverloadSource, "NESTED"),
+		markerLine(t, evaluateOverloadSource, "BREAK"))
+	d.request(t, "configurationDone", nil)
+
+	// An inner class: methods of its own and of the enclosing instance, like
+	// the enclosing instance's fields.
+	threadID, top := d.stoppedTop(t)
+	d.evalResults(t, top, [][2]string{
+		{"outerField", "7"},
+		{"outerMethod()", "70"},
+		{"outerStatic()", "700"},
+		{"innerMethod()", "1"},
+		{"outerField + outerMethod()", "77"},
+	})
+	d.request(t, "continue", map[string]any{"threadId": threadID})
+
+	// A static nested class: the enclosing class's static methods.
+	threadID, top = d.stoppedTop(t)
+	d.evalResults(t, top, [][2]string{{"outerStatic()", "700"}, {"run()", "3"}})
+	d.evalErrors(t, top, "repl", [][2]string{{"outerMethod()", "app.M.outerMethod() is not static"}})
+	d.request(t, "continue", map[string]any{"threadId": threadID})
+
+	threadID, top = d.stoppedTop(t)
+	d.evalResults(t, top, [][2]string{
+		// Erased: get() returns an Object and value is one, but they hold a P.
+		{"list.get(0).name", `"ann"`},
+		{"box.value.name", `"ann"`},
+		{"box.get().name", `"ann"`},
+		{"box.get().name.length()", "3"},
+		{"bounded.value.extra", "5"},
+		{"bounded.value.name", `"ann"`},
+		// Overloads, whatever order they are declared in.
+		{`show("x")`, `"string"`},
+		{"show(null)", `"string"`},
+		{"show(list)", `"object"`},
+		{"num(1)", `"int"`},
+		{"num(1L)", `"long"`},
+		{"wide(1)", `"long"`},
+		{"wide(1.5)", `"double"`},
+		{`text("s")`, `"chars"`},
+		{"text(box)", `"object"`},
+		{"pair(1, 2L)", `"int,long"`},
+	})
+	d.evalErrors(t, top, "repl", [][2]string{
+		{"pair(1, 2)", "ambiguous"},
+		{"instanceOnly()", "app.M.instanceOnly() is not static"},
+		{"list.get(0).nope", "app.M$P has no field nope"},
+	})
+	d.runToEnd(t, threadID)
+}

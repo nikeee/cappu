@@ -7,7 +7,7 @@ package dapserver
 // the frame's source file can name; values are read with the JDWP calls of the
 // variables view; methods run in the debuggee (invoke.go). Types are the
 // runtime types of the values, not the static types javac would see: an
-// overload is picked by the arguments' runtime types.
+// overload is picked as javac picks one, but by the arguments' runtime types.
 //
 // Not evaluated: assignments and ++/--, `new`, lambdas, method references,
 // switch expressions, class literals, text blocks, varargs calls and array
@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -691,14 +692,7 @@ func (e *evaluator) variable(name string) (o operand, ok bool, err error) {
 		if o, ok := e.field(object, classID, "val$"+name); ok {
 			return o, true, nil
 		}
-		outer := uint64(0)
-		for _, f := range s.declaredFields(classID) {
-			if strings.HasPrefix(f.Name, "this$") {
-				if v, ok := s.declaredFieldValue(object, classID, f.Name); ok {
-					outer = v.ObjectID
-				}
-			}
-		}
+		outer := s.enclosingInstance(object, classID).ObjectID
 		if outer == 0 {
 			break
 		}
@@ -719,6 +713,21 @@ func (e *evaluator) variable(name string) (o operand, ok bool, err error) {
 		}
 	}
 	return operand{}, false, nil
+}
+
+// enclosingInstance is the instance of the class around an inner, local or
+// anonymous class that an object of it keeps in its this$ field; ObjectID 0
+// when there is none.
+func (s *Session) enclosingInstance(objectID, classID uint64) jdwp.Value {
+	var outer jdwp.Value
+	for _, f := range s.declaredFields(classID) {
+		if strings.HasPrefix(f.Name, "this$") {
+			if v, ok := s.declaredFieldValue(objectID, classID, f.Name); ok {
+				outer = v
+			}
+		}
+	}
+	return outer
 }
 
 // outerSignature is the signature of the class a nested class is declared in,
@@ -761,7 +770,9 @@ func (e *evaluator) field(objectID, classID uint64, name string) (operand, bool)
 
 // member is `value.name`: the length of an array or a field of an object. A
 // field is looked up from the value's declared type when it is known, like
-// javac does (a subclass can hide it), else from its runtime type.
+// javac does (a subclass can hide it), else from its runtime type. A declared
+// type that lacks the field can be an erased type variable (the Object that
+// List.get returns): the runtime type is asked then too.
 func (e *evaluator) member(left operand, name string) (operand, error) {
 	s := e.s
 	switch {
@@ -789,7 +800,12 @@ func (e *evaluator) member(left operand, name string) (operand, error) {
 	if o, ok := e.field(left.v.ObjectID, start, name); ok {
 		return o, nil
 	}
-	return operand{}, fmt.Errorf("%s has no field %s", SignatureToType(s.classSignature(start)), name)
+	if start != typeID {
+		if o, ok := e.field(left.v.ObjectID, typeID, name); ok {
+			return o, nil
+		}
+	}
+	return operand{}, fmt.Errorf("%s has no field %s", SignatureToType(s.classSignature(typeID)), name)
 }
 
 // staticMember is `Type.name`: a static field or a nested type.
@@ -1019,16 +1035,10 @@ func (e *evaluator) call(d *compiler.CallExpressionData) (operand, error) {
 	var name string
 	switch d.Expression.Kind {
 	case compiler.Identifier:
-		// A method of the frame's class, called on `this` when it is no static one.
 		name = d.Expression.AsIdentifier().Text
-		e.frame = e.s.freshFrame(e.frame)
-		this, err := jdwp.StackFrameThisObject(e.s.client, e.frame.threadID, e.frame.frameID)
-		if err != nil {
+		var err error
+		if receiver, err = e.methodReceiver(name); err != nil {
 			return operand{}, err
-		}
-		receiver = operand{v: this, sig: e.s.classSignature(e.frame.location.ClassID)}
-		if this.ObjectID == 0 {
-			receiver = operand{isType: true, typeID: e.frame.location.ClassID, typeTag: e.frame.location.TypeTag}
 		}
 	case compiler.PropertyAccessExpression:
 		access := d.Expression.AsPropertyAccessExpression()
@@ -1056,6 +1066,60 @@ func (e *evaluator) call(d *compiler.CallExpressionData) (operand, error) {
 	return e.invokeNamed(receiver, name, args)
 }
 
+// methodReceiver is what an unqualified call of the named method is called
+// on. Like javac, it takes the innermost class around the frame that has a
+// method of that name, as names resolve to fields: `this`, an enclosing
+// instance of an inner, local or anonymous class, or the class itself for a
+// static frame or a class nested in it statically.
+func (e *evaluator) methodReceiver(name string) (operand, error) {
+	s := e.s
+	e.frame = s.freshFrame(e.frame)
+	this, err := jdwp.StackFrameThisObject(s.client, e.frame.threadID, e.frame.frameID)
+	if err != nil {
+		return operand{}, err
+	}
+	classID := e.frame.location.ClassID
+	own := operand{v: this, sig: s.classSignature(classID)}
+	if this.ObjectID == 0 {
+		own = operand{isType: true, typeID: classID, typeTag: e.frame.location.TypeTag}
+	}
+	if s.hasMethod(classID, name) {
+		return own, nil
+	}
+	for object, depth := this.ObjectID, 0; object != 0 && depth < 8; depth++ {
+		outer := s.enclosingInstance(object, classID)
+		if outer.ObjectID == 0 {
+			break
+		}
+		if _, classID, err = jdwp.ObjectReferenceType(s.client, outer.ObjectID); err != nil {
+			return operand{}, err
+		}
+		if s.hasMethod(classID, name) {
+			return operand{v: outer, sig: s.classSignature(classID)}, nil
+		}
+		object = outer.ObjectID
+	}
+	for sig := outerSignature(s.classSignature(e.frame.location.ClassID)); sig != ""; sig = outerSignature(sig) {
+		if t, ok := e.typeBySignature(sig); ok && s.hasMethod(t.typeID, name) {
+			return t, nil
+		}
+	}
+	return own, nil
+}
+
+// hasMethod reports whether a class declares or inherits a method with that
+// name.
+func (s *Session) hasMethod(classID uint64, name string) bool {
+	for _, t := range s.typeChain(classID, false) {
+		for _, m := range s.classMethods(t.typeID) {
+			if m.Name == name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // parameterSignatures splits the parameters of a method signature like
 // "(ILjava/lang/String;[J)V" and returns them with the return type.
 func parameterSignatures(signature string) (params []string, result string) {
@@ -1078,7 +1142,8 @@ func parameterSignatures(signature string) (params []string, result string) {
 
 // invokeNamed calls the method with that name on the receiver (an object, or
 // a type for a static method) whose parameters take the arguments. Overloads
-// are tried in two rounds, like javac does: first without boxing.
+// are looked for in two rounds, like javac does: first without boxing. Of the
+// ones a round finds, the most specific is called (mostSpecific).
 func (e *evaluator) invokeNamed(receiver operand, name string, args []operand) (operand, error) {
 	s := e.s
 	if e.noInvoke {
@@ -1097,51 +1162,150 @@ func (e *evaluator) invokeNamed(receiver operand, name string, args []operand) (
 			return operand{}, err
 		}
 	}
-	found := false
+	owner := SignatureToType(s.classSignature(classID))
+	found, instance := false, false
 	for _, boxing := range []bool{false, true} {
+		var applicable []overload
+		seen := map[string]bool{} // an override comes first in the type chain
 		for _, t := range s.typeChain(classID, iface) {
 			for _, m := range s.classMethods(t.typeID) {
 				params, result := parameterSignatures(m.Signature)
-				if m.Name != name || len(params) != len(args) {
+				if m.Name != name || len(params) != len(args) || seen[m.Signature] {
 					continue
 				}
+				seen[m.Signature] = true
 				found = true
-				static := m.ModBits&jdwp.ModBitStatic != 0
-				if receiver.isType && !static {
+				if receiver.isType && m.ModBits&jdwp.ModBitStatic == 0 {
+					instance = true
 					continue
 				}
-				values, ok := e.arguments(args, params, boxing)
-				if !ok {
-					continue
+				if _, ok := e.arguments(args, params, boxing, false); ok {
+					applicable = append(applicable, overload{owner: t, method: m, params: params, result: result})
 				}
-				thread := e.frame.threadID
-				value, err := s.invoke(thread, func() (<-chan jdwp.Reply, error) {
-					if static {
-						tag := jdwp.TypeTagClass
-						if t.iface {
-							tag = jdwp.TypeTagInterface
-						}
-						return jdwp.StaticInvokeMethod(s.client, tag, t.typeID, thread, m.MethodID, values)
-					}
-					return jdwp.ObjectInvokeMethod(s.client, receiver.v.ObjectID, thread, t.typeID, m.MethodID, values)
-				})
-				return operand{v: value, sig: result}, err
 			}
 		}
+		if len(applicable) == 0 {
+			continue
+		}
+		o, err := e.mostSpecific(owner, applicable, args)
+		if err != nil {
+			return operand{}, err
+		}
+		values, ok := e.arguments(args, o.params, boxing, true)
+		if !ok {
+			return operand{}, fmt.Errorf("the arguments of %s.%s cannot be converted", owner, name)
+		}
+		thread := e.frame.threadID
+		value, err := s.invoke(thread, func() (<-chan jdwp.Reply, error) {
+			if o.method.ModBits&jdwp.ModBitStatic != 0 {
+				tag := jdwp.TypeTagClass
+				if o.owner.iface {
+					tag = jdwp.TypeTagInterface
+				}
+				return jdwp.StaticInvokeMethod(s.client, tag, o.owner.typeID, thread, o.method.MethodID, values)
+			}
+			return jdwp.ObjectInvokeMethod(s.client, receiver.v.ObjectID, thread, o.owner.typeID, o.method.MethodID, values)
+		})
+		return operand{v: value, sig: o.result}, err
 	}
-	owner := SignatureToType(s.classSignature(classID))
-	if found {
+	switch {
+	case instance:
+		return operand{}, fmt.Errorf("%s.%s() is not static: it needs an object to be called on", owner, name)
+	case found:
 		return operand{}, fmt.Errorf("no %s.%s that takes these arguments (varargs are not supported)", owner, name)
 	}
 	return operand{}, fmt.Errorf("%s has no method %s with %d parameter(s)", owner, name, len(args))
 }
 
+// overload is a method that takes the arguments of a call.
+type overload struct {
+	owner  chainType
+	method jdwp.MethodInfo
+	params []string
+	result string
+}
+
+// mostSpecific picks the overload a call means among the ones that take its
+// arguments, as javac does with the types the arguments have at runtime: the
+// one whose parameters are those types, else the one whose parameter types
+// are subtypes of every other one's. When that leaves several, the call is
+// ambiguous: an error, not a guess.
+func (e *evaluator) mostSpecific(owner string, applicable []overload, args []operand) (overload, error) {
+	if len(applicable) == 1 {
+		return applicable[0], nil
+	}
+	types := make([]string, len(args))
+	for i, arg := range args {
+		types[i] = e.runtimeSignature(arg)
+	}
+	for _, o := range applicable {
+		if slices.Equal(o.params, types) {
+			return o, nil
+		}
+	}
+	var best []overload
+	for _, o := range applicable {
+		if !slices.ContainsFunc(applicable, func(other overload) bool { return !e.moreSpecific(o, other) }) {
+			best = append(best, o)
+		}
+	}
+	if len(best) == 1 {
+		return best[0], nil
+	}
+	var names []string
+	for _, o := range applicable {
+		params := make([]string, len(o.params))
+		for i, p := range o.params {
+			params[i] = SignatureToType(p)
+		}
+		names = append(names, fmt.Sprintf("%s.%s(%s)", owner, o.method.Name, strings.Join(params, ", ")))
+	}
+	return overload{}, fmt.Errorf("the call is ambiguous: %s all take these arguments", strings.Join(names, ", "))
+}
+
+// moreSpecific reports whether every parameter type of a is one of b's.
+func (e *evaluator) moreSpecific(a, b overload) bool {
+	for i := range a.params {
+		if !e.subtype(a.params[i], b.params[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// subtype reports whether a value of the type with signature a can be stored
+// in a variable of type b without boxing: a primitive by widening, a
+// reference by its class. A class the program has not loaded counts as no
+// subtype.
+func (e *evaluator) subtype(a, b string) bool {
+	reference := func(sig string) bool { return sig[0] == 'L' || sig[0] == '[' }
+	switch {
+	case a == b:
+		return true
+	case !reference(a) || !reference(b):
+		// Widening: to a higher rank, and never to char.
+		return !reference(a) && !reference(b) && numericRank[a[0]] != 0 &&
+			numericRank[a[0]] < numericRank[b[0]] && b[0] != jdwp.TagChar
+	case b == "Ljava/lang/Object;":
+		return true
+	case a[0] == '[' && b[0] == '[':
+		// An array of references is one of a supertype of its elements.
+		return reference(a[1:]) && reference(b[1:]) && e.subtype(a[1:], b[1:])
+	case a[0] == '[':
+		return b == "Ljava/lang/Cloneable;" || b == "Ljava/io/Serializable;"
+	case b[0] == '[':
+		return false
+	}
+	t, ok := e.typeBySignature(a)
+	return ok && e.s.instanceOf(t.typeID, b)
+}
+
 // arguments converts the arguments to the parameters' types; ok is false when
-// one does not fit.
-func (e *evaluator) arguments(args []operand, params []string, boxing bool) ([]jdwp.Value, bool) {
+// one does not fit. Without convert it only checks that they fit.
+func (e *evaluator) arguments(args []operand, params []string, boxing, convert bool) ([]jdwp.Value, bool) {
 	values := make([]jdwp.Value, len(args))
 	for i, arg := range args {
-		v, ok := e.argument(arg, params[i], boxing)
+		v, ok := e.argument(arg, params[i], boxing, convert)
 		if !ok {
 			return nil, false
 		}
@@ -1159,8 +1323,9 @@ var boxClasses = map[byte]string{
 
 // argument converts one argument to a parameter's type. The VM does not check
 // the type of an object it is handed, so the check here is all there is: a
-// wrong object would corrupt the heap.
-func (e *evaluator) argument(arg operand, param string, boxing bool) (jdwp.Value, bool) {
+// wrong object would corrupt the heap. Boxing calls valueOf in the program,
+// which a check without convert leaves out.
+func (e *evaluator) argument(arg operand, param string, boxing, convert bool) (jdwp.Value, bool) {
 	s := e.s
 	if len(param) == 1 { // a primitive
 		if boxing {
@@ -1187,6 +1352,9 @@ func (e *evaluator) argument(arg operand, param string, boxing bool) (jdwp.Value
 		box, ok := e.typeBySignature(boxClasses[arg.v.Tag])
 		if !ok || !s.instanceOf(box.typeID, param) {
 			return jdwp.Value{}, false
+		}
+		if !convert {
+			return jdwp.Value{}, true
 		}
 		boxed, err := e.invokeNamed(box, "valueOf", []operand{arg})
 		return boxed.v, err == nil
