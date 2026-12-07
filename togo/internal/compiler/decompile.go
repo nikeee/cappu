@@ -2129,7 +2129,7 @@ func monitorRegions(exceptions []ExceptionEntry, blocks map[int]*block, instruct
 				rest = append(rest, entry)
 				continue
 			}
-			return nil, nil, nil, bail("a finally with more than one way out")
+			return nil, nil, nil, bail("a finally whose copies do not line up with its range")
 		}
 		sort.Ints(copies)
 		// The statement goes on after the copy that jumps over the handler; a
@@ -5910,7 +5910,7 @@ func (d *bodyDecompiler) run(instructions []Instruction, exceptions []ExceptionE
 		return err
 	}
 	if len(d.stack) > 0 {
-		return bail("values left on the stack")
+		return bail("a value left on the stack at the end of the method")
 	}
 	// Only now is it known how often a captured variable is written: Java takes
 	// an effectively final one, and hoisting can leave a loop variable assigned
@@ -5935,7 +5935,7 @@ func (d *bodyDecompiler) run(instructions []Instruction, exceptions []ExceptionE
 	}
 	for start := range reachableBlocks(d.blocks, roots...) {
 		if !d.visited[start] {
-			return bail("unstructured control flow")
+			return bail("reachable code that was not written")
 		}
 	}
 	return nil
@@ -6003,8 +6003,12 @@ func (d *bodyDecompiler) structureFrom(entry, stop int, opening bool) error {
 				if inner.Loop.Body[at] && at != inner.ContinueTarget {
 					return bail("a jump into the middle of a loop")
 				}
+				if inner.Loop.Body[at] {
+					return bail("the continue target of a loop entered a second time")
+				}
+				return bail("a block outside the loop being written entered a second time")
 			}
-			return bail("unstructured control flow")
+			return bail("a block entered a second time")
 		}
 		d.visited[at] = true
 		body := b.Instructions[d.skip[at]:]
@@ -6088,7 +6092,7 @@ func (d *bodyDecompiler) synchronizedStatement(b *block, kept []Instruction) (in
 		return 0, err
 	}
 	if len(d.stack) > 0 {
-		return 0, bail("values left on the stack")
+		return 0, bail("a value on the stack when a synchronized block begins")
 	}
 	// The body leaves through the jump over the handler; with no jump there,
 	// every path out of it returns or throws.
@@ -6122,7 +6126,7 @@ func (d *bodyDecompiler) synchronizedStatement(b *block, kept []Instruction) (in
 		return 0, err
 	}
 	if len(d.stack) > 0 {
-		return 0, bail("values left on the stack")
+		return 0, bail("a value left on the stack by a synchronized block")
 	}
 	d.emit("synchronized (" + monitor.Text + ") {")
 	*d.current = append(*d.current, stmt{Nested: &statements})
@@ -6219,7 +6223,7 @@ func (d *bodyDecompiler) finallyAt(at int) (int, bool, error) {
 // the way out is dropped, because source wrote it once.
 func (d *bodyDecompiler) finallyStatement(region *finallyRegion) (int, error) {
 	if len(d.stack) > 0 {
-		return 0, bail("values left on the stack")
+		return 0, bail("a value on the stack when a try with a finally begins")
 	}
 	// What is left of a copy block is the jump over the handler, or the `return`
 	// javac protected the value of - and a jump to nowhere is not a statement.
@@ -6293,7 +6297,7 @@ func (d *bodyDecompiler) finallyStatement(region *finallyRegion) (int, error) {
 		return 0, err
 	}
 	if len(d.stack) > 0 {
-		return 0, bail("values left on the stack")
+		return 0, bail("a value left on the stack by the body of a try with a finally")
 	}
 	cleanup, err := d.capture(func() error {
 		if region.RethrowPc == 0 {
@@ -6312,7 +6316,7 @@ func (d *bodyDecompiler) finallyStatement(region *finallyRegion) (int, error) {
 		return 0, err
 	}
 	if len(d.stack) > 0 {
-		return 0, bail("values left on the stack")
+		return 0, bail("a value left on the stack by a finally")
 	}
 	d.emit("try {")
 	*d.current = append(*d.current, stmt{Nested: &body})
@@ -6356,7 +6360,7 @@ func (d *bodyDecompiler) regionAt(at int) *tryRegion {
 // after it begins.
 func (d *bodyDecompiler) tryStatement(region *tryRegion) (int, error) {
 	if len(d.stack) > 0 {
-		return 0, bail("values left on the stack")
+		return 0, bail("a value on the stack when a try begins")
 	}
 	bodyStop, err := d.tryFollow(region)
 	if err != nil {
@@ -6408,7 +6412,7 @@ func (d *bodyDecompiler) tryStatement(region *tryRegion) (int, error) {
 		returned = true
 	}
 	if len(d.stack) > 0 {
-		return 0, bail("values left on the stack")
+		return 0, bail("a value left on the stack by the body of a try")
 	}
 	type written struct {
 		head       string
@@ -6430,7 +6434,7 @@ func (d *bodyDecompiler) tryStatement(region *tryRegion) (int, error) {
 		// variable it held before, which javac reuses it for afterwards.
 		restore()
 		if len(d.stack) > 0 {
-			return 0, bail("values left on the stack")
+			return 0, bail("a value left on the stack by a catch")
 		}
 		clauses = append(clauses, written{
 			head:       "} catch (" + strings.Join(c.Types, " | ") + " " + name + ") {",
@@ -6519,8 +6523,11 @@ func (d *bodyDecompiler) tryFollow(region *tryRegion) (int, error) {
 	if len(leaving) == 1 {
 		return leaving[0], nil
 	}
-	if len(leaving) > 1 || len(exits) > 1 {
-		return 0, bail("unstructured control flow")
+	if len(leaving) > 1 {
+		return 0, bail("a try whose body goes on in different places")
+	}
+	if len(exits) > 1 {
+		return 0, bail("a try with several returns or throws outside its range")
 	}
 	for exit := range exits {
 		return exit, nil
@@ -6539,7 +6546,7 @@ func (d *bodyDecompiler) tryFollow(region *tryRegion) (int, error) {
 		}
 	}
 	if len(follows) > 1 {
-		return 0, bail("unstructured control flow")
+		return 0, bail("a try whose handlers go on in different places")
 	}
 	for follow := range follows {
 		return follow, nil
@@ -6648,7 +6655,7 @@ func (d *bodyDecompiler) loopJump(at int) (string, bool, error) {
 			continue
 		}
 		if at == outer.ContinueTarget && !outer.Continues {
-			return "", false, bail("a jump into the tail of a do-while")
+			return "", false, bail("a jump into the tail of an outer do-while")
 		}
 		if outer.Label == "" {
 			d.labels++
@@ -6709,7 +6716,7 @@ func trimTail(statements []stmt, text string) []stmt {
 // it begins.
 func (d *bodyDecompiler) loop(l *loop) (int, error) {
 	if len(d.stack) > 0 {
-		return 0, bail("values left on the stack")
+		return 0, bail("a value on the stack when a loop begins")
 	}
 	header := d.blocks[l.Header]
 	var latch *block
@@ -7148,7 +7155,7 @@ func (d *bodyDecompiler) whileLoop(l *loop, header *block) (int, error) {
 		d.visited[start] = true
 	}
 	if jump.Target != l.Follow && jump.Fallthrough != l.Follow {
-		return 0, bail("an unstructured loop")
+		return 0, bail("a while whose test does not lead out of the loop")
 	}
 	// The branch that leaves the loop is the negation of what source wrote.
 	condition, body := jump.Condition, jump.Target
@@ -7264,7 +7271,7 @@ func (d *bodyDecompiler) doWhileLoop(l *loop, latch *block) (int, error) {
 			return err
 		}
 		if d.visited[latch.Start] {
-			return bail("unstructured control flow")
+			return bail("a do-while whose test was already written with its body")
 		}
 		d.visited[latch.Start] = true
 		// The latch holds the last of the body and then the test, which is what
@@ -7282,7 +7289,7 @@ func (d *bodyDecompiler) doWhileLoop(l *loop, latch *block) (int, error) {
 			d.visited[start] = true
 		}
 		if jump.Target != l.Header || jump.Fallthrough != l.Follow {
-			return bail("an unstructured loop")
+			return bail("a do-while whose test does not jump back to its start and fall out of the loop")
 		}
 		condition = jump.Condition
 		return nil
@@ -7818,7 +7825,7 @@ func (d *bodyDecompiler) switchStatement(b *block, stop int) (int, error) {
 		}
 	}
 	if pending {
-		return 0, bail("values left on the stack")
+		return 0, bail("a value under the selector of a switch that is no switch expression")
 	}
 
 	// An exhaustive switch over a sealed type has no default in source: javac
@@ -7887,7 +7894,7 @@ func (d *bodyDecompiler) switchStatement(b *block, stop int) (int, error) {
 			}
 			clauses = append(clauses, stmt{Nested: &statements})
 			if len(d.stack) > 0 {
-				return bail("values left on the stack")
+				return bail("a value left on the stack by an arm of a switch")
 			}
 		}
 		return nil
