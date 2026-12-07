@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -40,6 +41,10 @@ func parseHitCondition(text string) (hitTest, error) {
 		return hitTest{}, invalid
 	}
 	n, err := strconv.Atoi(m[2])
+	if (err == nil && n > math.MaxInt32) || errors.Is(err, strconv.ErrRange) {
+		// The VM counts in a JDWP int.
+		return hitTest{}, fmt.Errorf("hit condition %q: a count is at most %d", text, math.MaxInt32)
+	}
 	if err != nil || n == 0 {
 		return hitTest{}, invalid
 	}
@@ -187,44 +192,66 @@ type logSegment struct {
 }
 
 // logSegments splits a log message at its {expressions}. Braces nest, so an
-// expression can hold an array initializer or a lambda's block; a brace that
-// is never closed, and empty braces, are text.
+// expression can hold an array initializer or a lambda's block, and a brace
+// in one of its string or char literals does not count. A brace that is never
+// closed, and empty braces, are text; so is a brace after a backslash.
 func logSegments(message string) []logSegment {
 	var out []logSegment
-	text := func(t string) {
-		if t != "" {
-			out = append(out, logSegment{text: t})
+	var text strings.Builder
+	for i := 0; i < len(message); i++ {
+		switch c := message[i]; {
+		case c == '\\' && i+1 < len(message) && (message[i+1] == '{' || message[i+1] == '}'):
+			i++
+			text.WriteByte(message[i])
+			continue
+		case c != '{':
+			text.WriteByte(c)
+			continue
+		}
+		switch end := closingBrace(message, i); {
+		case end < 0:
+			text.WriteString(message[i:])
+			i = len(message)
+		case strings.TrimSpace(message[i+1:end]) == "":
+			text.WriteString(message[i : end+1])
+			i = end
+		default:
+			if text.Len() > 0 {
+				out = append(out, logSegment{text: text.String()})
+				text.Reset()
+			}
+			out = append(out, logSegment{text: message[i+1 : end], expression: true})
+			i = end
 		}
 	}
-	for {
-		open := strings.Index(message, "{")
-		if open < 0 {
-			break
-		}
-		end, depth := -1, 0
-		for i := open; i < len(message) && end < 0; i++ {
-			switch message[i] {
-			case '{':
-				depth++
-			case '}':
-				if depth--; depth == 0 {
-					end = i
+	if text.Len() > 0 {
+		out = append(out, logSegment{text: text.String()})
+	}
+	return out
+}
+
+// closingBrace is the index of the brace that closes the one at open, -1 when
+// none does. Braces in string and char literals do not count.
+func closingBrace(message string, open int) int {
+	depth := 0
+	for i := open; i < len(message); i++ {
+		switch message[i] {
+		case '"', '\'':
+			quote := message[i]
+			for i++; i < len(message) && message[i] != quote; i++ {
+				if message[i] == '\\' {
+					i++
 				}
 			}
+		case '{':
+			depth++
+		case '}':
+			if depth--; depth == 0 {
+				return i
+			}
 		}
-		if end < 0 {
-			break
-		}
-		if inner := message[open+1 : end]; strings.TrimSpace(inner) == "" {
-			text(message[:end+1])
-		} else {
-			text(message[:open])
-			out = append(out, logSegment{text: inner, expression: true})
-		}
-		message = message[end+1:]
 	}
-	text(message)
-	return out
+	return -1
 }
 
 // interpolate is a logpoint's message with each {expression} replaced by its
@@ -269,7 +296,7 @@ func (s *Session) evaluateText(frame frameHandle, expression string) (string, er
 
 // exceptionFilters are the exception breakpoints a client can switch on.
 var exceptionFilters = []dap.ExceptionBreakpointsFilter{
-	{Filter: "caught", Label: "Caught Exceptions", Description: "Stop when an exception is thrown that the program catches. Exceptions the JDK catches itself are passed over."},
+	{Filter: "caught", Label: "Caught Exceptions", Description: "Stop when an exception is thrown that the program catches. Exceptions the JDK throws and catches itself are passed over."},
 	{Filter: "uncaught", Label: "Uncaught Exceptions", Description: "Stop when an exception is thrown that nothing catches.", Default: true},
 }
 
@@ -328,12 +355,14 @@ func matchesClassPattern(pattern, name string) bool {
 	return pattern == name
 }
 
-// caughtInFilteredClass reports whether a class of dapOptions.stepFilters (the
-// JDK's by default) catches the exception: the JDK throws and catches
+// inFilteredClass reports whether a location is in a class of
+// dapOptions.stepFilters (the JDK's by default). An exception that such a
+// class throws and one catches is passed over: the JDK throws and catches
 // exceptions among its own classes all the time (class loading, parsing), and
-// a stop at each would bury the ones the program catches.
-func (s *Session) caughtInFilteredClass(catch jdwp.Location) bool {
-	name := SignatureToType(s.classSignature(catch.ClassID))
+// a stop at each would bury the ones of the program, which is also one that
+// the program throws and the JDK catches (a task's, kept by an executor).
+func (s *Session) inFilteredClass(loc jdwp.Location) bool {
+	name := SignatureToType(s.classSignature(loc.ClassID))
 	for _, pattern := range s.cfg.DapOptions.StepFilters {
 		if matchesClassPattern(pattern, name) {
 			return true

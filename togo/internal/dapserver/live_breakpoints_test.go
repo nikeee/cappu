@@ -24,6 +24,15 @@ func TestParseHitCondition(t *testing.T) {
 			t.Errorf("%q: %+v, %v, want %+v", text, got, err, want)
 		}
 	}
+	if got, err := parseHitCondition("2147483647"); err != nil || got != (hitTest{"==", 2147483647}) {
+		t.Errorf("the largest count: %+v, %v", got, err)
+	}
+	// A JDWP count is an int: a larger one would wrap to a small count.
+	for _, text := range []string{"2147483648", "4294967297", "> 99999999999999999999"} {
+		if _, err := parseHitCondition(text); err == nil || !strings.Contains(err.Error(), "2147483647") {
+			t.Errorf("%q: %v, want an error that names the largest count", text, err)
+		}
+	}
 	for _, text := range []string{"abc", "5 5", "!= 5", "% 0", "0", "-1", "5.5", "i > 5"} {
 		if _, err := parseHitCondition(text); err == nil {
 			t.Errorf("%q: no error", text)
@@ -59,10 +68,19 @@ func TestLogSegments(t *testing.T) {
 		"{a}{b} end":           {{"a", true}, {"b", true}, {" end", false}},
 		"{ a + b }":            {{" a + b ", true}},
 		"n={new int[]{1}[0]}!": {{"n=", false}, {"new int[]{1}[0]", true}, {"!", false}},
-		"empty {} and { }":     {{"empty {}", false}, {" and { }", false}},
+		"empty {} and { }":     {{"empty {} and { }", false}},
 		"open {i":              {{"open {i", false}},
 		"{i} open {":           {{"i", true}, {" open {", false}},
 		"close } {i}":          {{"close } ", false}, {"i", true}},
+		// Braces in string and char literals are no braces of the message.
+		`a={s.equals("}")}`:   {{"a=", false}, {`s.equals("}")`, true}},
+		`b={f("{", '}')} end`: {{"b=", false}, {`f("{", '}')`, true}, {" end", false}},
+		`{"\"}" + '\''}`:      {{`"\"}" + '\''`, true}},
+		`{"never closed}`:     {{`{"never closed}`, false}},
+		// A backslash makes a brace text.
+		`c=\{i\} {i}`: {{"c={i} ", false}, {"i", true}},
+		`\{{i}\}`:     {{"{", false}, {"i", true}, {"}", false}},
+		`a\b \n`:      {{`a\b \n`, false}},
 	} {
 		if got := logSegments(message); !reflect.DeepEqual(got, want) {
 			t.Errorf("%q: %+v, want %+v", message, got, want)
@@ -418,6 +436,59 @@ func TestDebugCaughtExceptionLive(t *testing.T) {
 	d.evalResults(t, frames[0], [][2]string{{"ok()", "1"}})
 	d.request(t, "setExceptionBreakpoints", map[string]any{"filters": []string{}})
 	d.runToEnd(t, threadID)
+}
+
+const executorSource = `package app;
+
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+public class M {
+  public static void main(String[] a) throws Exception {
+    ExecutorService ex = Executors.newSingleThreadExecutor();
+    Future<?> f = ex.submit(() -> {
+      throw new IllegalStateException("in task"); // THROW
+    });
+    try {
+      f.get();
+    } catch (Exception e) {
+      System.out.println("got " + e.getCause().getMessage());
+    }
+    ex.shutdown();
+  }
+}
+`
+
+// The "caught" filter passes over what the JDK throws and catches itself, not
+// an exception of the program that the JDK catches: a task's exception, which
+// the executor keeps for Future.get.
+func TestDebugCaughtByTheJDKLive(t *testing.T) {
+	d, _ := startProject(t, executorSource)
+	if d.request(t, "launch", map[string]any{})["success"] != true {
+		t.Fatal("launch failed")
+	}
+	d.request(t, "setExceptionBreakpoints", map[string]any{"filters": []string{"caught"}})
+	d.request(t, "configurationDone", nil)
+
+	threadID, body, info := d.exceptionStop(t)
+	if body["description"] != "Paused on java.lang.IllegalStateException" || body["text"] != "in task" || info["breakMode"] != "always" {
+		t.Fatalf("stopped %v, exceptionInfo %v", body, info)
+	}
+	frames, _ := d.frames(t, threadID, nil)
+	if int(frames[0]["line"].(float64)) != markerLine(t, executorSource, "THROW") {
+		t.Fatalf("top frame %v", frames[0])
+	}
+	// Future.get throws the ExecutionException in the JDK; main catches it.
+	d.request(t, "continue", map[string]any{"threadId": threadID})
+	threadID, body, _ = d.exceptionStop(t)
+	if body["description"] != "Paused on java.util.concurrent.ExecutionException" {
+		t.Fatalf("stopped %v", body)
+	}
+	d.runToEnd(t, threadID)
+	if !strings.Contains(d.output(), "got in task") {
+		t.Fatalf("program output = %q", d.output())
+	}
 }
 
 const unverifiedSource = `package app;

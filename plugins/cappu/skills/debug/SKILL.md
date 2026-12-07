@@ -98,7 +98,8 @@ Fields of a breakpoint in `setBreakpoints`, next to `line`:
 - **`hitCondition`**: `"5"` or `"== 5"` stops at the fifth hit only, `"> 5"`,
   `">= 5"`, `"< 5"`, `"<= 5"` compare the hit number, `"% 5"` stops at every
   fifth hit. With a `condition`, only the hits where it holds are counted.
-  The counters start again with every `setBreakpoints` for the file. A plain
+  The counters start again with every `setBreakpoints` for the file. A count
+  is at most 2147483647. A plain
   count without a condition is counted by the JVM per code location: on a line
   with code in several methods (a lambda and the method around it) each
   counts on its own.
@@ -106,7 +107,9 @@ Fields of a breakpoint in `setBreakpoints`, next to `line`:
   `hitCondition` let it through, the message arrives as an `output` event
   (`category: "console"`) with every `{expression}` replaced by its value:
   strings without quotes, objects by their `toString()`, arrays as `int[3]`.
-  An expression that fails stays as `{expr: reason}`; `{}` is text.
+  An expression that fails stays as `{expr: reason}`; `{}` is text. A brace
+  in a string or char literal of an expression does not end it
+  (`{s.equals("}")}`); `\{` and `\}` are literal braces.
 - A `condition` that is no Java expression or a `hitCondition` of another form
   is not set: the breakpoint is answered `verified: false` with the reason in
   `message`.
@@ -132,9 +135,11 @@ the program with its stack trace on stderr.
   `description` (the message), `breakMode` (`"unhandled"` for an uncaught one,
   `"always"` for a caught one) and `details { typeName, fullTypeName, message,
   stackTrace }`. It fails for a thread that is not stopped at an exception.
-- With `"caught"`, exceptions that a class of `dapOptions.stepFilters` catches
-  (the JDK by default) are passed over: the JDK throws and catches its own all
-  the time. With `stepFilters: []` every one of them stops.
+- With `"caught"`, exceptions that classes of `dapOptions.stepFilters` (the
+  JDK by default) both throw and catch are passed over: the JDK throws and
+  catches its own all the time. One the program throws stops even when the
+  JDK catches it (a task's exception, kept by an executor for `Future.get`).
+  With `stepFilters: []` every one of them stops.
 - "Uncaught" is the JVM's judgement at the throw: an exception that passes
   through native frames on its way to a handler (a method called by
   reflection) is reported as uncaught.

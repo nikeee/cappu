@@ -161,7 +161,7 @@ In VS Code, the development extension in `vscode-extension/` (open that folder i
 ```
 A launch builds the program like `cappu compile` does (annotation processors included) and starts it like `cappu run`. "Run Without Debugging" (`noDebug`) starts a plain `java` without the debugger. In a terminal the program's exit code is not reported.
 
-Breakpoints take a condition (a Java expression), a hit count (`5`, `> 5`, `% 5`) and a log message (`i={i}`: a logpoint, it prints and goes on). The "Uncaught Exceptions" and "Caught Exceptions" breakpoints stop where an exception is thrown; an unverified breakpoint says why on hover.
+Breakpoints take a condition (a Java expression), a hit count (`5`, `> 5`, `% 5`) and a log message (`i={i}`: a logpoint, it prints and goes on; `\{` is a literal brace). The "Uncaught Exceptions" and "Caught Exceptions" breakpoints stop where an exception is thrown; an unverified breakpoint says why on hover.
 
 Watch expressions, hovers and the debug console evaluate Java expressions in the selected stack frame: names and field paths (`order.customer.name`, `arr[3]`, `arr.length`, `Config.DEFAULT`), operators, and method calls (`list.size()`, `order.total()`), which run in the program with the other threads suspended and are given up on after 5 seconds. A hover never calls a method. Assignments, `new` and lambdas are not evaluated.
 

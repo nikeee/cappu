@@ -1272,7 +1272,7 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 			// Passed over too: an exception of filters the client changed since
 			// the VM reported it (the event waited for a stop to end).
 			stale := !s.hasExceptionRequest || ev.RequestID != s.exceptionRequestID
-			if stale || (!uncaught && s.caughtInFilteredClass(ev.CatchLocation)) {
+			if stale || (!uncaught && s.inFilteredClass(ev.CatchLocation) && s.inFilteredClass(ev.Location)) {
 				passed = true
 				continue
 			}
