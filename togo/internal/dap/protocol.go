@@ -10,6 +10,17 @@ type Capabilities struct {
 	SupportsSetVariable              bool `json:"supportsSetVariable,omitempty"`
 }
 
+// InitializeArguments is what the adapter reads of the client's capabilities.
+type InitializeArguments struct {
+	SupportsRunInTerminalRequest bool `json:"supportsRunInTerminalRequest,omitempty"`
+	// ColumnsStartAt1 is true when absent.
+	ColumnsStartAt1 *bool `json:"columnsStartAt1,omitempty"`
+}
+
+// LaunchArguments is the launch request. Console is where the program runs:
+// "internalConsole" (the default: its output arrives as output events and it
+// has no stdin), or "integratedTerminal" / "externalTerminal" (a terminal of
+// the client, see RunInTerminalArguments).
 type LaunchArguments struct {
 	MainClass   string            `json:"mainClass,omitempty"`
 	Args        []string          `json:"args,omitempty"`
@@ -19,6 +30,17 @@ type LaunchArguments struct {
 	Cwd         string            `json:"cwd,omitempty"`
 	StopOnEntry bool              `json:"stopOnEntry,omitempty"`
 	NoDebug     bool              `json:"noDebug,omitempty"`
+	Console     string            `json:"console,omitempty"`
+}
+
+// RunInTerminalArguments is the reverse request that has the client start the
+// program in one of its terminals. Kind is "integrated" or "external".
+type RunInTerminalArguments struct {
+	Kind  string            `json:"kind,omitempty"`
+	Title string            `json:"title,omitempty"`
+	Cwd   string            `json:"cwd"`
+	Args  []string          `json:"args"`
+	Env   map[string]string `json:"env,omitempty"`
 }
 
 type Source struct {

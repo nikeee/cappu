@@ -547,6 +547,53 @@ stay byte-comparable, like the LSP pair.
 - **`StdoutPipe`/`Wait` ordering:** the debuggee's stdout/stderr are pumped to DAP
   `output` events by two goroutines; a `sync.WaitGroup` waits for both to hit EOF
   **before** `cmd.Wait()` (Go forbids `Wait` before pipe reads complete).
+- **A reverse request cannot be awaited on the read goroutine.** `runInTerminal`
+  goes from the adapter to the client, and the client's response is read by
+  `Conn.Run`, the goroutine every handler runs on: a handler that waits for it
+  waits forever. `conn.SendRequest` blocks and is for other goroutines; the
+  `launch` handler takes its own response with `conn.RespondLater()`, returns,
+  and a goroutine sends the reverse request, waits, and answers the launch.
+  That goroutine must not hold the session mutex while it waits, or the next
+  request (`setBreakpoints`) blocks the read goroutine on the mutex and the
+  response is never read. Requests therefore do arrive during such a launch:
+  breakpoints are kept for the attach, a `configurationDone` is remembered, a
+  `disconnect` closes the listener and sets a flag the launch checks.
+- **A program in the client's terminal: the adapter listens, the JVM
+  connects.** Its stdout is the terminal's, so the "Listening ... at address"
+  line cannot be read. The adapter opens a loopback listener and passes its
+  port in `-agentlib:jdwp=transport=dt_socket,server=n,address=127.0.0.1:<port>`;
+  `jdwp.Attach` on the accepted connection handshakes as usual (the debugger
+  writes `JDWP-Handshake` first either way). The process is not our child, so
+  that connection is also the only way to see it end (`Client.Done`) and to end
+  it (`VirtualMachine.Exit`): a run without debugging in a terminal gets the
+  agent too, with `suspend=n` and no event requests. There is no exit code.
+- **Step filters: `ClassExclude` on the step request, and a second step for
+  what JDWP cannot filter.** `dapOptions.stepFilters` become `ClassExclude`
+  modifiers of the `SingleStep` request, so the VM itself runs through the JDK.
+  The exclusion is per location, not per call: code a filtered class calls is
+  stopped in unless it is filtered too (drop `jdk.*` and a `stepIn` on
+  `Integer.parseInt` ends in `jdk.internal.util.Preconditions`). JDWP has no
+  filter for synthetic methods, so a step that ends in one (a bridge method)
+  is requested again with the same depth and the VM resumed, without a
+  `stopped` event. `lambda$...` methods are synthetic too and are the user's
+  code: they are exempt. A step that ends at a location without a line (a step
+  leaving a lambda's body returns into the hidden `Outer$$Lambda` class the JVM
+  spun, or into a `-g:none` dependency that called the lambda) is requested
+  again as a step **out**: without line numbers JDWP ends a line step after
+  every bytecode instruction, so "the same depth again" costs a round trip per
+  instruction of whatever loop that frame runs. A step ends after a return at
+  the instruction following the call, which is the next line when the call
+  was the line's last instruction, so the step out needs no step after it.
+- **`-g` loses to `-g:none`, `-g:source,lines,vars` does not.** javac treats
+  `-g` and `-g:<kinds>` as two options, and `-g:none` or `-g:lines` among
+  `javacOptions` beats a plain `-g` in either order. The debug build passes
+  the spelled-out form, which wins in either order.
+- **`ThreadReference.Frames` rejects a range past the stack** (INVALID_INDEX, INVALID_LENGTH),
+  so `stackTrace` paging asks `FrameCount` first and clamps `startFrame` /
+  `levels` to it; the count is also `totalFrames`.
+- **`dapserver` imports `cli`** (`SelectMainClass` / `DetectMainClasses`, like
+  `bspserver`), so `cli` must not import `dapserver`: `cappu dap` is wired in
+  `cmd/cappu`, and `cli/clean.go` spells the debug build's path out.
 - **`ResolveJava` parity fix.** The Go `testing.ResolveJava` only matched the
   javac sibling when javac contained a slash; the TS `resolveJava` realpaths a
   bare `javac` via PATH first. Reconciled (PATH lookup + `EvalSymlinks` + sibling

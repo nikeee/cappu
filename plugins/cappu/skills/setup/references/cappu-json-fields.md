@@ -119,6 +119,7 @@ The MCP tool `organize_imports` follows the same settings, so it agrees with `ca
 | Field | Type | Default | Notes |
 |---|---|---|---|
 | `enableAssertions` | boolean | `false` | passes `-ea` to every debug launch, before `runOptions.jvmArgs`; a launch request's `vmArgs` (`-da`) still override |
+| `stepFilters` | string[] | `["java.*", "javax.*", "jdk.*", "sun.*"]` | classes a debugger step (`stepIn`, `next`, `stepOut`) does not stop in: a class name, or one with a leading or trailing `*`. A list replaces the default, `[]` filters nothing. An empty entry, a bare `*` and a `*` anywhere else (`a.*.b`, `java.**`, `*.x.*`) are config errors |
 
 ## auditOptions
 

@@ -1,12 +1,13 @@
 ---
 name: debug
-description: "Use when you need to debug a running Java program in a cappu project with breakpoints, stepping and local variable inspection by driving cappu dap over the Debug Adapter Protocol, or when configuring debug launches (mainClass, args, vmArgs, env, cwd, stopOnEntry, assertions). Not for compile errors or failing tests without a debugger - see build-test."
+description: "Use when you need to debug a running Java program in a cappu project with breakpoints, stepping and local variable inspection by driving cappu dap over the Debug Adapter Protocol, or when configuring debug launches (mainClass, args, vmArgs, env, cwd, stopOnEntry, noDebug, console, assertions, step filters). Not for compile errors or failing tests without a debugger - see build-test."
 ---
 
 # Debug a cappu project over DAP
 
 `cappu dap` is a Debug Adapter Protocol server: it compiles the project with
-debug info, launches the main class under JDWP itself, and bridges breakpoints,
+debug info (the same javac run as `cappu compile`, annotation processors
+included; a `-g:none` in `javacOptions` does not apply to it), launches the main class under JDWP itself, and bridges breakpoints,
 stepping, stack frames and variables. Launch only, no attach. Advertised
 capabilities are `configurationDone`, `terminate` and `setVariable`: no
 conditional breakpoints, no `evaluate` or watch expressions, no hit counts.
@@ -33,12 +34,12 @@ the trace are usually enough.
    | # | Request | Notes |
    |---|---|---|
    | 1 | `initialize` `{ adapterID: "cappu" }` | then wait for the `initialized` event |
-   | 2 | `launch` `{ mainClass?, args?, vmArgs?, classPath?, env?, cwd?, stopOnEntry? }` | compiles and starts the JVM suspended |
+   | 2 | `launch` `{ mainClass?, args?, vmArgs?, classPath?, env?, cwd?, stopOnEntry?, noDebug?, console? }` | compiles and starts the JVM suspended |
    | 3 | `setBreakpoints` `{ source: { path: "/abs/App.java" }, breakpoints: [{ line: 8 }] }` | absolute path; one request per file, it replaces that file's breakpoints. Each answer has `verified` and the `line` it bound to; lines in nested, anonymous and local classes and lambdas work, and one whose class is not loaded yet is `verified: false` until a `breakpoint` event (`reason: "changed"`) reports it |
    | 4 | `configurationDone` | the program runs |
    | 5 | wait for `stopped` | `body.reason` is `breakpoint`, `entry` or `step`; `body.threadId` |
-   | 6 | `threads`, `stackTrace { threadId }`, `scopes { frameId }`, `variables { variablesReference }` | frame `name` is `pkg.Class.method`, `line` is 1-based; variables are `name`/`value`/`type` strings, see "Inspecting values" |
-   | 7 | `next { threadId }` or `continue { threadId }` | `next` yields another `stopped` with reason `step` |
+   | 6 | `threads`, `stackTrace { threadId, startFrame?, levels? }`, `scopes { frameId }`, `variables { variablesReference }` | frame `name` is `pkg.Class.method`, `line` is 1-based, `column` is the first column (1, or 0 after `initialize { columnsStartAt1: false }`); `levels` frames from `startFrame` are returned (all without `levels`), `totalFrames` is the depth of the whole stack; variables are `name`/`value`/`type` strings, see "Inspecting values" |
+   | 7 | `next { threadId }`, `stepIn`, `stepOut` or `continue { threadId }` | a step yields another `stopped` with reason `step`, see "Stepping" |
    | 8 | wait for `terminated`, then `disconnect`, then close stdin | program stdout arrives as `output` events during the run |
 
 4. **Stop cleanly.** The JVM exits when the program ends; after `disconnect`
@@ -74,20 +75,66 @@ the trace are usually enough.
   `final` fields and array elements cannot be set, and nothing is evaluated: no
   `new`, no calls, no other variable's name.
 
+## Stepping
+
+`next`, `stepIn` and `stepOut` move by source line and stop only where there
+is source to show:
+
+- Not in the JDK: `stepIn` on `list.add(x)` goes to the next line instead of
+  into `java.util.ArrayList`. The classes are `dapOptions.stepFilters` in
+  `cappu.json`, default `["java.*", "javax.*", "jdk.*", "sun.*"]`; each entry
+  is a class name or one with a leading or trailing `*` (anything else, a bare
+  `*` included, is a config error). A list replaces the default: keep the JDK entries when adding your own, `[]` steps into
+  everything. The filter is per class, not per call: project code that a
+  filtered class calls (a lambda passed to `forEach`) is still stopped in.
+- Not in synthetic methods (the bridge method of a generic override): the
+  step runs on through them. A lambda's own body is stopped in.
+- Not in code without line numbers (a dependency compiled with `-g:none`, the
+  class the JVM generates for a lambda). A step that returns into such a frame,
+  from a callback it called, leaves it in one go and stops in its caller: the
+  callback's further calls from that frame are not stepped into, set a
+  breakpoint for those.
+
 ## Launch request fields
 
 | Field | Default | Meaning |
 |---|---|---|
-| `mainClass` | `compilerOptions.mainClass` (no other fallback: the launch fails without one) | class to launch |
+| `mainClass` | `compilerOptions.mainClass`, else the one class that declares `main` (like `cappu run`; the launch fails when there is none or several, and names them) | class to launch |
 | `args` | `[]` | program arguments |
 | `vmArgs` | `[]` | JVM flags, e.g. `["-Xmx256m", "-Dkey=value"]`, placed after `runOptions.jvmArgs` from `cappu.json`; a `-da` here overrides `enableAssertions` |
 | `classPath` | none | extra classpath entries on top of the project's |
 | `env` | inherited | extra environment for the debuggee, over `runOptions.env` from `cappu.json` |
 | `cwd` | project root | working directory of the debuggee |
 | `stopOnEntry` | `false` | stop on the first line of `main` before any user code |
+| `noDebug` | `false` | run without debugging: a plain `java`, no JDWP agent, compiled without `-g`. `stopOnEntry` is ignored, `setBreakpoints` answers `verified: false` and binds nothing, `threads` is empty; `output`, `exited`, `terminated`, `disconnect` and `terminate` work as usual |
+| `console` | `"internalConsole"` | `"integratedTerminal"` or `"externalTerminal"` run the program in a terminal of the client, see "Program input" |
+
+## Program input (stdin)
+
+DAP has no stdin channel. With the default console the program's stdout and
+stderr arrive as `output` events and its stdin is empty: a read gets end of
+input.
+
+A program that reads input needs `console: "integratedTerminal"` (or
+`"externalTerminal"`) and a client that sent `supportsRunInTerminalRequest:
+true` in `initialize`; without that capability the launch silently uses the
+default console. The adapter then sends the client a `runInTerminal` request
+`{ kind: "integrated" | "external", title, cwd, args, env }` before it answers
+`launch`: the client starts `args` (the `java` command line) in `cwd` with
+`env` added to its environment and answers the request. Differences to the
+default console:
+
+- The program's output and input stay in the terminal: no `output` events.
+- No `exited` event: the program is not the adapter's child, so its exit code
+  is unknown. `terminated` still follows its end.
+- The JVM connects to the adapter (`-agentlib:jdwp=...,server=n`), also with
+  `noDebug` (unsuspended then): that connection is how the adapter sees the
+  program end and how `disconnect` and `terminate` end it.
+- `launch` fails when the client refuses the request, or when the program has
+  not connected within 60 seconds.
 
 Project-wide assertions: `{ "dapOptions": { "enableAssertions": true } }` in
-`cappu.json`.
+`cappu.json`. `dapOptions.stepFilters` is described under "Stepping".
 
 ## Troubleshooting
 
@@ -103,6 +150,8 @@ Project-wide assertions: `{ "dapOptions": { "enableAssertions": true } }` in
   implicit constructor), a one-line class.
 - **`launch` fails**: compile error (fix with `cappu check` or `cappu compile`)
   or no unambiguous main class.
+- **The program waits forever or reads nothing**: it reads stdin, which the
+  default console does not have. See "Program input".
 - **Values look wrong**: a breakpoint stops before the line executes; `sum` at a
   `sum += x` line is the value before the add.
 

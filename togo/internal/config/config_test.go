@@ -167,6 +167,45 @@ func TestNullnessDefaults(t *testing.T) {
 	}
 }
 
+// dapOptions.stepFilters defaults to the JDK's packages; a list in the file,
+// the empty one included, replaces the default.
+func TestDapStepFiltersDefault(t *testing.T) {
+	for _, tc := range []struct {
+		json string
+		want []string
+	}{
+		{`{}`, []string{"java.*", "javax.*", "jdk.*", "sun.*"}},
+		{`{ "dapOptions": { "enableAssertions": true } }`, []string{"java.*", "javax.*", "jdk.*", "sun.*"}},
+		{`{ "dapOptions": { "stepFilters": [] } }`, []string{}},
+		{`{ "dapOptions": { "stepFilters": ["com.acme.*"] } }`, []string{"com.acme.*"}},
+	} {
+		cfg, err := Load(writeConfig(t, tc.json), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.DapOptions.StepFilters; got == nil || !slices.Equal(got, tc.want) {
+			t.Errorf("%s: stepFilters = %#v, want %#v", tc.json, got, tc.want)
+		}
+	}
+}
+
+// A step filter is a class name, or one with a leading or trailing "*": JDWP
+// takes any other pattern for a class name that matches nothing, and a bare
+// "*" would keep a step from ever stopping.
+func TestDapStepFiltersValidation(t *testing.T) {
+	for _, pattern := range []string{"", "*", "a.*.b", "java.**", "*.internal.*"} {
+		_, err := Load(writeConfig(t, `{ "dapOptions": { "stepFilters": ["java.*", "`+pattern+`"] } }`), "")
+		if err == nil || !strings.Contains(err.Error(), "dapOptions.stepFilters[1]") {
+			t.Errorf("%q: err = %v", pattern, err)
+		}
+	}
+	for _, pattern := range []string{"com.acme.Main", "com.acme.*", "*.Generated", "app.M$Impl", "*Proxy"} {
+		if _, err := Load(writeConfig(t, `{ "dapOptions": { "stepFilters": ["`+pattern+`"] } }`), ""); err != nil {
+			t.Errorf("%q: %v", pattern, err)
+		}
+	}
+}
+
 func TestInlayHintsDefaults(t *testing.T) {
 	// Absent means undefined (nil pointer): the server uses its own defaults.
 	absent, _ := Load(writeConfig(t, `{}`), "")

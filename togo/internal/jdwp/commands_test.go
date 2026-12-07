@@ -44,6 +44,40 @@ func TestAllClasses(t *testing.T) {
 	}
 }
 
+func TestThreadFrameCount(t *testing.T) {
+	c := replyTo(t, 11, 7, func(r *Reader) {
+		if id := r.ID(8); id != 0x7 {
+			t.Errorf("thread id %x", id)
+		}
+	}, func(w *Writer) { w.I4(42) })
+	if got, err := ThreadFrameCount(c, 0x7); err != nil || got != 42 {
+		t.Fatalf("got %d err %v", got, err)
+	}
+}
+
+// A step request carries its class filters as ClassExclude modifiers (kind 6,
+// a class name pattern) after the Step modifier.
+func TestEventRequestSetStepWithClassExclude(t *testing.T) {
+	c := replyTo(t, 15, 1, func(r *Reader) {
+		if kind, policy, n := r.U1(), r.U1(), r.I4(); kind != EKSingleStep || policy != SuspendAll || n != 2 {
+			t.Errorf("kind %d policy %d modifiers %d", kind, policy, n)
+		}
+		if mod, thread, size, depth := r.U1(), r.ID(8), r.I4(), r.I4(); mod != 10 || thread != 0x7 || size != StepSizeLine || depth != StepDepthIn {
+			t.Errorf("step modifier %d thread %x size %d depth %d", mod, thread, size, depth)
+		}
+		if mod, pattern := r.U1(), r.String(); mod != 6 || pattern != "java.*" {
+			t.Errorf("modifier %d pattern %q", mod, pattern)
+		}
+	}, func(w *Writer) { w.I4(9) })
+	id, err := EventRequestSet(c, EKSingleStep, SuspendAll, []Modifier{
+		{Kind: ModStep, ThreadID: 0x7, StepSize: StepSizeLine, StepDepth: StepDepthIn},
+		{Kind: ModClassExclude, Pattern: "java.*"},
+	})
+	if err != nil || id != 9 {
+		t.Fatalf("got %d err %v", id, err)
+	}
+}
+
 func TestReferenceTypeSourceFile(t *testing.T) {
 	c := replyTo(t, 2, 7, func(r *Reader) {
 		if id := r.ID(8); id != 0x10 {

@@ -36,9 +36,13 @@ type Client struct {
 	early    [][]byte
 	closed   bool
 	closeErr error
+	done     chan struct{}
 
 	IDSizes IDSizes
 }
+
+// Done is closed when the connection ends: the VM exited, or Close was called.
+func (c *Client) Done() <-chan struct{} { return c.done }
 
 // Connect dials a JVM debug port, handshakes, and negotiates ID sizes.
 func Connect(host string, port int) (*Client, error) {
@@ -51,7 +55,7 @@ func Connect(host string, port int) (*Client, error) {
 
 // Attach drives the handshake + ID-size negotiation over an open connection.
 func Attach(conn net.Conn) (*Client, error) {
-	c := &Client{conn: conn, nextID: 1, pending: map[uint32]chan reply{}, IDSizes: DefaultIDSizes}
+	c := &Client{conn: conn, nextID: 1, pending: map[uint32]chan reply{}, done: make(chan struct{}), IDSizes: DefaultIDSizes}
 	if _, err := conn.Write([]byte(Handshake)); err != nil {
 		return nil, err
 	}
@@ -184,6 +188,7 @@ func (c *Client) fail(err error) {
 	}
 	c.closed = true
 	c.closeErr = err
+	close(c.done)
 	pending := c.pending
 	c.pending = map[uint32]chan reply{}
 	c.mu.Unlock()

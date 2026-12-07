@@ -72,7 +72,14 @@ type LspOptions struct {
 type DapOptions struct {
 	// EnableAssertions passes -ea to every debuggee launched by `cappu dap`.
 	EnableAssertions bool `json:"enableAssertions"`
+	// StepFilters are the classes a step does not stop in: JDWP class
+	// patterns, a class name or one with a leading or trailing "*". Absent, it
+	// is DefaultStepFilters; an empty list filters nothing.
+	StepFilters []string `json:"stepFilters"`
 }
+
+// DefaultStepFilters keeps a step out of the JDK's own classes.
+func DefaultStepFilters() []string { return []string{"java.*", "javax.*", "jdk.*", "sun.*"} }
 
 // Dependency is one entry of a dependencies map. In cappu.json it is the plain
 // `"group:artifact": "version"` string, or an object when more than a version
@@ -514,6 +521,9 @@ func (c *Config) applyDefaults() {
 	if c.TestOptions.Env == nil {
 		c.TestOptions.Env = map[string]string{}
 	}
+	if c.DapOptions.StepFilters == nil {
+		c.DapOptions.StepFilters = DefaultStepFilters()
+	}
 	if c.RunOptions.JvmArgs == nil {
 		c.RunOptions.JvmArgs = []string{}
 	}
@@ -583,6 +593,15 @@ func (c *Config) validate() error {
 	case "text", "junit":
 	default:
 		return fmt.Errorf(`testOptions.outputFormat: must be one of "text", "junit"`)
+	}
+	for i, pattern := range c.DapOptions.StepFilters {
+		// JDWP takes a "*" anywhere else for a part of the class name, so such a
+		// pattern would filter nothing; a bare "*" would filter every class, and
+		// a step would never stop.
+		name := strings.TrimSuffix(strings.TrimPrefix(pattern, "*"), "*")
+		if name == "" || strings.Contains(name, "*") || len(pattern)-len(name) > 1 {
+			return fmt.Errorf(`dapOptions.stepFilters[%d]: %q must be a class name, or one with a leading or a trailing "*"`, i, pattern)
+		}
 	}
 	for _, jvm := range []struct {
 		section string

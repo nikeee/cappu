@@ -742,6 +742,34 @@ func TestProcessorGeneratesSourceBothModes(t *testing.T) {
 	}
 }
 
+// JavacArgs is what the build and the debug build of `cappu dap` both hand to
+// javac: the release, the processors with their output directory, the
+// classpath, the source paths that exist, and javacOptions last.
+func TestJavacArgs(t *testing.T) {
+	project := t.TempDir()
+	writeFile(t, project, ".cappu/lib/processors/p.jar", "")
+	writeFile(t, project, "src/main/java/M.java", "class M {}")
+	writeFile(t, project, "lib/dep.jar", "")
+	writeFile(t, project, "cappu.json", `{ "compilerOptions": {
+  "release": 21, "sourcePaths": ["src/main/java", "missing"], "classPath": ["lib/dep.jar"], "javacOptions": ["-parameters"] } }`)
+	cfg := loadCfg(t, project)
+	out := filepath.Join(project, "out")
+	generated := filepath.Join(project, ".cappu", "generated-sources", "sources")
+	want := []string{
+		"-d", out, "-encoding", "UTF-8", "--release", "21",
+		"-processorpath", filepath.Join(project, ".cappu", "lib", "processors", "p.jar"), "-s", generated,
+		"-cp", filepath.Join(project, "lib", "dep.jar"),
+		"-sourcepath", filepath.Join(project, "src", "main", "java"),
+		"-parameters",
+	}
+	if got := JavacArgs(cfg, out); !slices.Equal(got, want) {
+		t.Errorf("JavacArgs =\n%q, want\n%q", got, want)
+	}
+	if _, err := os.Stat(generated); err != nil {
+		t.Errorf("the generated sources directory javac writes to is missing: %v", err)
+	}
+}
+
 func TestParseJavacDiagnostics(t *testing.T) {
 	out := ParseJavacDiagnostics("A.java:3: error: cannot find symbol\n  int x = y;\n          ^\n1 error\n")
 	if len(out) != 1 {

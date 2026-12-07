@@ -18,7 +18,7 @@ import (
 
 // debugBuildDir is the tree `cappu dap` compiles the debuggee into (its
 // classes dir is dapserver.DebugClassesDir). Spelled out rather than imported:
-// dapserver is the side that may need cli (#61 wants cli.SelectMainClass).
+// dapserver imports cli (for cli.SelectMainClass).
 // TestCleanTargetsCoverCappuPathsInSources keeps the two in step.
 const debugBuildDir = ".cappu/debug-build"
 

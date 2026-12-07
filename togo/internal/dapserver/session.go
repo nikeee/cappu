@@ -17,12 +17,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/nikeee/cappu/internal/config"
 	"github.com/nikeee/cappu/internal/dap"
@@ -76,6 +78,17 @@ type Session struct {
 	client *jdwp.Client
 	cmd    *exec.Cmd
 
+	// runInTerminal: the client can start the program in a terminal. A program
+	// started there is not in cmd. terminal is the listener it connects to
+	// while the launch waits for it; control is its JDWP connection when it
+	// runs without debugging (client stays nil then, so nothing is bound or
+	// inspected); disconnected tells a launch still waiting that the client
+	// has ended the session.
+	runInTerminal bool
+	terminal      net.Listener
+	control       *jdwp.Client
+	disconnected  bool
+
 	threadDap  map[uint64]int
 	threadJdwp map[int]uint64
 	nextThread int
@@ -91,6 +104,11 @@ type Session struct {
 	nextBpID      int
 	stepRequestID int32
 	hasStep       bool
+	// stepDepth is the depth of the step the client asked for, for a step that
+	// has to go on from a synthetic method.
+	stepDepth int32
+	// firstColumn is the client's number for a line's first column.
+	firstColumn int
 
 	// stopOnEntry: a one-shot breakpoint on main()'s first line; its requestID
 	// is matched in the breakpoint event to report reason "entry".
@@ -110,6 +128,7 @@ type Session struct {
 	methodsCache map[uint64][]jdwp.MethodInfo
 	sourceFiles  map[uint64]string
 	fieldsCache  map[uint64][]jdwp.FieldInfo
+	lineTables   map[[2]uint64][]jdwp.LineTableEntry
 	superCache   map[uint64]uint64
 
 	// JDWP events are queued (unbounded) and drained by processEvents under mu.
@@ -138,10 +157,12 @@ func NewSession(conn *dap.Conn, cfg *config.Config) *Session {
 		classPrepared: map[string]bool{},
 		bpByRequest:   map[int32]int{},
 		nextBpID:      1,
+		firstColumn:   1,
 		sigCache:      map[uint64]string{},
 		methodsCache:  map[uint64][]jdwp.MethodInfo{},
 		sourceFiles:   map[uint64]string{},
 		fieldsCache:   map[uint64][]jdwp.FieldInfo{},
+		lineTables:    map[[2]uint64][]jdwp.LineTableEntry{},
 		superCache:    map[uint64]uint64{},
 	}
 	s.evCond = sync.NewCond(&s.evMu)
@@ -164,12 +185,24 @@ func NewSession(conn *dap.Conn, cfg *config.Config) *Session {
 	return s
 }
 
-func (s *Session) onInitialize(json.RawMessage) (any, error) {
+func (s *Session) onInitialize(raw json.RawMessage) (any, error) {
+	var args dap.InitializeArguments
+	_ = json.Unmarshal(raw, &args)
+	s.mu.Lock()
+	s.runInTerminal = args.SupportsRunInTerminalRequest
+	if args.ColumnsStartAt1 != nil && !*args.ColumnsStartAt1 {
+		s.firstColumn = 0
+	}
+	s.mu.Unlock()
 	// The initialized event must follow the initialize response: a client that
 	// sees it first configures the session before it knows the capabilities.
 	s.conn.AfterResponse(func() { s.conn.SendEvent("initialized", nil) })
 	return dap.Capabilities{SupportsConfigurationDoneRequest: true, SupportsTerminateRequest: true, SupportsSetVariable: true}, nil
 }
+
+// terminalKinds maps the launch request's console to the kind of terminal the
+// client is asked for. Every other console is the adapter's own pipes.
+var terminalKinds = map[string]string{"integratedTerminal": "integrated", "externalTerminal": "external"}
 
 func (s *Session) onLaunch(raw json.RawMessage) (any, error) {
 	var args dap.LaunchArguments
@@ -177,7 +210,7 @@ func (s *Session) onLaunch(raw json.RawMessage) (any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	for _, d := range CompileForDebug(s.cfg) {
+	for _, d := range CompileForDebug(s.cfg, !args.NoDebug) {
 		if d.Severity == "error" {
 			return nil, fmt.Errorf("debug build failed: %s", d.Message)
 		}
@@ -188,18 +221,29 @@ func (s *Session) onLaunch(raw json.RawMessage) (any, error) {
 	}
 	classPath := DebuggeeClassPath(s.cfg, args.ClassPath)
 	java := jtest.ResolveJava(s.cfg)
-	launched, err := LaunchUnderJdwp(java, classPath, mainClass, LaunchOptions{
+	opts := LaunchOptions{
 		VMArgs:      DebuggeeVMArgs(s.cfg, args),
 		ProgramArgs: args.Args,
 		Env:         DebuggeeEnv(s.cfg, args),
 		Cwd:         args.Cwd,
-	})
+	}
+	// A run without debugging stops nowhere, on entry neither.
+	s.stopOnEntry = args.StopOnEntry && !args.NoDebug
+	s.mainSignature = "L" + strings.ReplaceAll(mainClass, ".", "/") + ";"
+
+	if kind := terminalKinds[args.Console]; kind != "" && s.runInTerminal {
+		return s.launchInTerminal(kind, args.NoDebug, java, classPath, mainClass, opts)
+	}
+	var launched *Launched
+	if args.NoDebug {
+		launched, err = LaunchPlain(java, classPath, mainClass, opts)
+	} else {
+		launched, err = LaunchUnderJdwp(java, classPath, mainClass, opts)
+	}
 	if err != nil {
 		return nil, err
 	}
 	s.cmd = launched.Cmd
-	s.stopOnEntry = args.StopOnEntry
-	s.mainSignature = "L" + strings.ReplaceAll(mainClass, ".", "/") + ";"
 
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -211,6 +255,9 @@ func (s *Session) onLaunch(raw json.RawMessage) (any, error) {
 		s.conn.SendEvent("exited", dap.ExitedEventBody{ExitCode: launched.Cmd.ProcessState.ExitCode()})
 		s.conn.SendEvent("terminated", nil)
 	}()
+	if args.NoDebug {
+		return struct{}{}, nil
+	}
 
 	client, err := jdwp.Connect("127.0.0.1", launched.Port)
 	if err != nil {
@@ -219,6 +266,110 @@ func (s *Session) onLaunch(raw json.RawMessage) (any, error) {
 		_ = launched.Cmd.Process.Kill()
 		return nil, err
 	}
+	s.attach(client, mainClass)
+	return struct{}{}, nil
+}
+
+// terminalConnectTimeout is how long a program started in a terminal has to
+// connect to the adapter.
+var terminalConnectTimeout = 60 * time.Second
+
+// launchInTerminal has the client start the program in one of its terminals
+// (runInTerminal), which gives it a stdin and a TTY. The program is then not
+// our child: its output stays in the terminal, and the adapter's only handle
+// on it is the JDWP connection the JVM opens to the listener here. Its end is
+// the end of the program (no exit code comes with it), and disconnect ends
+// the program through it. That is why a run without debugging gets the agent
+// too, unsuspended and with no events requested. The launch is answered
+// later, once the program is connected: the client's response to the reverse
+// request is read by the goroutine this handler runs on. Caller holds s.mu.
+func (s *Session) launchInTerminal(kind string, noDebug bool, java, classPath, mainClass string, opts LaunchOptions) (any, error) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	cwd := opts.Cwd
+	if cwd == "" {
+		cwd, _ = os.Getwd() // what a piped launch runs in
+	}
+	agent := terminalAgentArg(listener.Addr().(*net.TCPAddr).Port, !noDebug)
+	request := dap.RunInTerminalArguments{
+		Kind:  kind,
+		Title: mainClass,
+		Cwd:   cwd,
+		Args:  append([]string{java}, javaArgs(agent, classPath, mainClass, opts)...),
+		Env:   opts.Env,
+	}
+	s.terminal = listener
+	respond := s.conn.RespondLater()
+	go func() {
+		if err := s.attachTerminal(listener, request, noDebug, mainClass); err != nil {
+			respond(nil, err)
+			return
+		}
+		respond(struct{}{}, nil)
+	}()
+	return nil, nil
+}
+
+// errDisconnected fails a launch into a terminal that the client ended.
+var errDisconnected = errors.New("disconnected while the program was starting")
+
+// attachTerminal sends the runInTerminal request and waits for the program to
+// connect. It runs without s.mu, so the client's requests are served while it
+// waits; a disconnect closes the listener and ends the wait.
+func (s *Session) attachTerminal(listener net.Listener, request dap.RunInTerminalArguments, noDebug bool, mainClass string) error {
+	defer func() { _ = listener.Close() }()
+	if _, err := s.conn.SendRequest("runInTerminal", request); err != nil {
+		if errors.Is(err, errDisconnected) {
+			return err
+		}
+		return fmt.Errorf("the client could not start the program in a terminal: %w", err)
+	}
+	_ = listener.(*net.TCPListener).SetDeadline(time.Now().Add(terminalConnectTimeout))
+	conn, err := listener.Accept()
+	if err != nil {
+		s.mu.Lock()
+		disconnected := s.disconnected
+		s.mu.Unlock()
+		if disconnected {
+			return errDisconnected
+		}
+		return fmt.Errorf("the program started in the terminal did not connect to the debugger: %w", err)
+	}
+	// Anything on this machine can connect to the port: it has to speak JDWP
+	// in time too.
+	_ = conn.SetDeadline(time.Now().Add(terminalConnectTimeout))
+	client, err := jdwp.Attach(conn)
+	if err != nil {
+		_ = conn.Close()
+		return err
+	}
+	_ = conn.SetDeadline(time.Time{})
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.terminal = nil
+	if s.disconnected {
+		_ = jdwp.VMExitCmd(client, 0)
+		client.Close()
+		return errDisconnected
+	}
+	go func() {
+		<-client.Done()
+		s.conn.SendEvent("terminated", nil)
+	}()
+	if noDebug {
+		s.control = client
+		return nil
+	}
+	s.attach(client, mainClass)
+	return nil
+}
+
+// attach takes over the connection to a VM that is suspended at its start.
+// Caller holds s.mu.
+func (s *Session) attach(client *jdwp.Client, mainClass string) {
 	client.OnEvent(s.enqueueEvent)
 	s.client = client
 	go s.processEvents()
@@ -240,7 +391,6 @@ func (s *Session) onLaunch(raw json.RawMessage) (any, error) {
 	if s.configurationDone {
 		s.resumeConfigured()
 	}
-	return struct{}{}, nil
 }
 
 // resumeConfigured lets the debuggee run once the client is done configuring.
@@ -568,9 +718,22 @@ func (s *Session) onStackTrace(raw json.RawMessage) (any, error) {
 	if !ok || s.client == nil {
 		return nil, fmt.Errorf("unknown thread %d", args.ThreadID)
 	}
-	frames, err := jdwp.ThreadFrames(s.client, jid, 0, -1)
+	// Only the frames asked for are fetched, so a deep stack costs what the
+	// client shows of it. JDWP rejects a range that reaches past the stack.
+	total, err := jdwp.ThreadFrameCount(s.client, jid)
 	if err != nil {
 		return nil, err
+	}
+	start := int32(min(max(args.StartFrame, 0), int(total)))
+	length := total - start
+	if args.Levels > 0 && args.Levels < int(length) {
+		length = int32(args.Levels)
+	}
+	var frames []jdwp.Frame
+	if length > 0 {
+		if frames, err = jdwp.ThreadFrames(s.client, jid, start, length); err != nil {
+			return nil, err
+		}
 	}
 	out := make([]dap.StackFrame, 0, len(frames))
 	for _, f := range frames {
@@ -588,10 +751,10 @@ func (s *Session) onStackTrace(raw json.RawMessage) (any, error) {
 			Name:   fqcn + "." + methodName,
 			Source: src,
 			Line:   int(s.lineForLocation(f.Location)),
-			Column: 0,
+			Column: s.firstColumn,
 		})
 	}
-	return dap.StackTraceResponseBody{StackFrames: out, TotalFrames: len(out)}, nil
+	return dap.StackTraceResponseBody{StackFrames: out, TotalFrames: int(total)}, nil
 }
 
 func (s *Session) onScopes(raw json.RawMessage) (any, error) {
@@ -701,18 +864,68 @@ func (s *Session) onStep(raw json.RawMessage, depth int32) (any, error) {
 	if !ok {
 		return nil, fmt.Errorf("unknown thread %d", args.ThreadID)
 	}
-	requestID, err := jdwp.EventRequestSet(s.client, jdwp.EKSingleStep, jdwp.SuspendAll,
-		[]jdwp.Modifier{{Kind: jdwp.ModStep, ThreadID: jid, StepSize: jdwp.StepSizeLine, StepDepth: depth}})
-	if err != nil {
+	if err := s.requestStep(jid, depth); err != nil {
 		return nil, err
 	}
-	s.stepRequestID = requestID
-	s.hasStep = true
+	s.stepDepth = depth
 	s.clearStopState()
 	if err := jdwp.VMResumeCmd(s.client); err != nil {
 		return nil, err
 	}
 	return struct{}{}, nil
+}
+
+// requestStep asks for the end of a line step of the thread. The step does not
+// stop in the classes of dapOptions.stepFilters (the JDK's by default): the VM
+// runs through them, into the project's code they call or back out. Caller
+// holds s.mu.
+func (s *Session) requestStep(threadID uint64, depth int32) error {
+	modifiers := []jdwp.Modifier{{Kind: jdwp.ModStep, ThreadID: threadID, StepSize: jdwp.StepSizeLine, StepDepth: depth}}
+	for _, pattern := range s.cfg.DapOptions.StepFilters {
+		modifiers = append(modifiers, jdwp.Modifier{Kind: jdwp.ModClassExclude, Pattern: pattern})
+	}
+	requestID, err := jdwp.EventRequestSet(s.client, jdwp.EKSingleStep, jdwp.SuspendAll, modifiers)
+	if err != nil {
+		return err
+	}
+	s.stepRequestID = requestID
+	s.hasStep = true
+	return nil
+}
+
+// continueStep asks for another step when JDWP ended one at loc where there
+// is no source to show, and reports whether it did. JDWP has no filter for
+// the two kinds of such code:
+//
+//   - Code without line numbers (a dependency compiled with -g:none, the class
+//     the JVM spins for a lambda), which a step gets into by returning. JDWP
+//     ends a line step there after every bytecode instruction, so the frame is
+//     left with one step out. That ends where a return ends any step: at the
+//     instruction after the call.
+//   - A synthetic method with lines (a bridge method, an accessor): the same
+//     step again runs through it. A lambda's body is compiled to a synthetic
+//     method too, and is the user's code.
+//
+// Caller holds s.mu.
+func (s *Session) continueStep(thread uint64, loc jdwp.Location) bool {
+	switch {
+	case s.lineForLocation(loc) == 0:
+		return s.requestStep(thread, jdwp.StepDepthOut) == nil
+	case s.isSynthetic(loc):
+		return s.requestStep(thread, s.stepDepth) == nil
+	}
+	return false
+}
+
+// isSynthetic reports whether loc is in a synthetic method other than a
+// lambda's body.
+func (s *Session) isSynthetic(loc jdwp.Location) bool {
+	for _, m := range s.classMethods(loc.ClassID) {
+		if m.MethodID == loc.MethodID {
+			return m.ModBits&jdwp.ModBitSynthetic != 0 && !strings.HasPrefix(m.Name, "lambda$")
+		}
+	}
+	return false
 }
 
 func (s *Session) onPause(raw json.RawMessage) (any, error) {
@@ -733,9 +946,19 @@ func (s *Session) onPause(raw json.RawMessage) (any, error) {
 func (s *Session) onDisconnect(json.RawMessage) (any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.client != nil {
-		_ = jdwp.VMExitCmd(s.client, 0)
-		s.client.Close()
+	s.disconnected = true
+	if s.terminal != nil {
+		// A launch into a terminal is still waiting: for the client's answer to
+		// runInTerminal, which may never come, or for the program, which then
+		// finds nothing to connect to and exits.
+		s.conn.CancelRequests(errDisconnected)
+		_ = s.terminal.Close()
+	}
+	for _, client := range []*jdwp.Client{s.client, s.control} {
+		if client != nil {
+			_ = jdwp.VMExitCmd(client, 0)
+			client.Close()
+		}
 	}
 	if s.cmd != nil && s.cmd.Process != nil {
 		_ = s.cmd.Process.Kill()
@@ -799,15 +1022,23 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 	// the main class); they arrive in one composite that suspended the VM once,
 	// so it is resumed once.
 	classPrepared := false
-	defer func() {
-		if classPrepared {
-			_ = jdwp.VMResumeCmd(s.client)
-		}
-	}()
 	// Two breakpoints of the client can sit on one location (a line and the
 	// line above it that moved there), and a step can end on a breakpoint: one
 	// composite, one stop.
 	stopped := false
+	// stepsOn: a step ended where there is no source to show and was asked for
+	// again (continueStep). It goes on unless a breakpoint of the same
+	// composite stops there.
+	stepsOn := false
+	defer func() {
+		if stepsOn && stopped {
+			_ = jdwp.EventRequestClear(s.client, jdwp.EKSingleStep, s.stepRequestID)
+			s.hasStep = false
+		}
+		if classPrepared || (stepsOn && !stopped) {
+			_ = jdwp.VMResumeCmd(s.client)
+		}
+	}()
 	for _, ev := range comp.Events {
 		switch ev.Kind {
 		case jdwp.EKBreakpoint:
@@ -831,6 +1062,10 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 				s.hasStep = false
 			}
 			if stopped {
+				continue
+			}
+			if s.continueStep(ev.Thread, ev.Location) {
+				stepsOn = true
 				continue
 			}
 			stopped = true
@@ -920,15 +1155,25 @@ func (s *Session) methodName(classID, methodID uint64) string {
 	return "<unknown>"
 }
 
-func (s *Session) lineForLocation(loc jdwp.Location) int32 {
-	lt, err := jdwp.MethodLineTableCmd(s.client, loc.ClassID, loc.MethodID)
-	if err != nil {
-		return 0
+// lineTable is a method's line table, read once: every stack frame and every
+// step asks for it. Empty for a method without line numbers.
+func (s *Session) lineTable(classID, methodID uint64) []jdwp.LineTableEntry {
+	key := [2]uint64{classID, methodID}
+	lines, ok := s.lineTables[key]
+	if !ok {
+		if lt, err := jdwp.MethodLineTableCmd(s.client, classID, methodID); err == nil {
+			lines = lt.Lines
+		}
+		s.lineTables[key] = lines
 	}
+	return lines
+}
+
+func (s *Session) lineForLocation(loc jdwp.Location) int32 {
 	var line int32
 	var bestIndex uint64
 	found := false
-	for _, e := range lt.Lines {
+	for _, e := range s.lineTable(loc.ClassID, loc.MethodID) {
 		if e.LineCodeIndex <= loc.Index && (!found || e.LineCodeIndex > bestIndex) {
 			bestIndex = e.LineCodeIndex
 			line = e.LineNumber

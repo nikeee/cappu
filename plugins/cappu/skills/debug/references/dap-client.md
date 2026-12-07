@@ -7,7 +7,7 @@ outside the project (a scratch directory is fine), then:
 node dap-client.mjs <project-dir> </abs/path/to/File.java> <line> [<line> ...]
 ```
 
-It spawns `cappu dap` in `<project-dir>`, launches the configured main class,
+It spawns `cappu dap` in `<project-dir>`, launches the project's main class,
 sets the breakpoints, prints the top frame and its locals at every stop, lets
 the program continue, and exits when the program terminates. Program stdout is
 echoed with a `[program]` prefix. Wrap it in `timeout 120 node ...` when running

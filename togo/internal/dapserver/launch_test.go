@@ -73,12 +73,46 @@ func TestCompileForDebugPassesJavacOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if diags := CompileForDebug(cfg); len(diags) != 0 {
+	if diags := CompileForDebug(cfg, true); len(diags) != 0 {
 		t.Fatalf("diagnostics: %+v", diags)
 	}
 	bs, _ := os.ReadFile(filepath.Join(DebugClassesDir(cfg), "M.class"))
 	if !bytes.Contains(bs, []byte("MethodParameters")) {
 		t.Error("-parameters did not reach javac: no MethodParameters attribute")
+	}
+}
+
+// javacOptions reach the debug build, and a -g:none or -g:lines among them
+// must not take the local variable and line tables the debugger needs.
+func TestCompileForDebugKeepsDebugInfo(t *testing.T) {
+	if _, err := exec.LookPath("javac"); err != nil {
+		t.Skip("javac not on PATH")
+	}
+	for _, option := range []string{"-g:none", "-g:lines", "-g"} {
+		dir := t.TempDir()
+		src := filepath.Join(dir, "src", "main", "java", "M.java")
+		if err := os.MkdirAll(filepath.Dir(src), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(src, []byte("class M { int m(int count) { int next = count + 1; return next; } }"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "cappu.json"), []byte(`{ "compilerOptions": { "javacOptions": ["`+option+`"] } }`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.Load("", dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diags := CompileForDebug(cfg, true); len(diags) != 0 {
+			t.Fatalf("%s: diagnostics: %+v", option, diags)
+		}
+		bs, _ := os.ReadFile(filepath.Join(DebugClassesDir(cfg), "M.class"))
+		for _, table := range []string{"LocalVariableTable", "LineNumberTable", "SourceFile"} {
+			if !bytes.Contains(bs, []byte(table)) {
+				t.Errorf("javacOptions %s: the debug build has no %s", option, table)
+			}
+		}
 	}
 }
 

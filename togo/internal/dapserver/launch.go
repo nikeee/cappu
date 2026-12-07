@@ -43,14 +43,60 @@ type LaunchOptions struct {
 // caller's JVM args, then classpath and main class, then program args. Pure (no
 // spawning) so the ordering is unit-testable. Port of debuggeeJavaArgs.
 func DebuggeeJavaArgs(classPath, mainClass string, opts LaunchOptions) []string {
-	args := []string{jdwpAgentArg}
+	return javaArgs(jdwpAgentArg, classPath, mainClass, opts)
+}
+
+// javaArgs is the java argument vector with the given JDWP agent argument
+// first, or without one when agent is "".
+func javaArgs(agent, classPath, mainClass string, opts LaunchOptions) []string {
+	var args []string
+	if agent != "" {
+		args = append(args, agent)
+	}
 	args = append(args, opts.VMArgs...)
 	args = append(args, "-cp", classPath, mainClass)
 	return append(args, opts.ProgramArgs...)
 }
 
+// terminalAgentArg is the JDWP agent of a program the client starts in a
+// terminal. Its output is not ours to read, so the adapter cannot learn a port
+// the JVM picked: the adapter listens on port and the JVM connects to it
+// (server=n). suspend is off for a run without debugging.
+func terminalAgentArg(port int, suspend bool) string {
+	s := "n"
+	if suspend {
+		s = "y"
+	}
+	return fmt.Sprintf("-agentlib:jdwp=transport=dt_socket,server=n,suspend=%s,address=127.0.0.1:%d", s, port)
+}
+
 func LaunchUnderJdwp(java, classPath, mainClass string, opts LaunchOptions) (*Launched, error) {
-	cmd := exec.Command(java, DebuggeeJavaArgs(classPath, mainClass, opts)...)
+	launched, err := startJava(java, DebuggeeJavaArgs(classPath, mainClass, opts), opts)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		line, err := launched.Stdout.ReadString('\n')
+		if m := listeningRe.FindStringSubmatch(line); m != nil {
+			launched.Port, _ = strconv.Atoi(m[1])
+			return launched, nil
+		}
+		if err != nil {
+			_ = launched.Cmd.Process.Kill()
+			return nil, fmt.Errorf("debuggee exited before the JDWP agent listened: %w", err)
+		}
+	}
+}
+
+// LaunchPlain starts the program without the JDWP agent, for a run without
+// debugging. Port stays 0.
+func LaunchPlain(java, classPath, mainClass string, opts LaunchOptions) (*Launched, error) {
+	return startJava(java, javaArgs("", classPath, mainClass, opts), opts)
+}
+
+// startJava starts java with its stdout and stderr piped.
+func startJava(java string, args []string, opts LaunchOptions) (*Launched, error) {
+	cmd := exec.Command(java, args...)
 	if opts.Cwd != "" {
 		cmd.Dir = opts.Cwd
 	}
@@ -72,16 +118,5 @@ func LaunchUnderJdwp(java, classPath, mainClass string, opts LaunchOptions) (*La
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	stdout := bufio.NewReader(stdoutPipe)
-	for {
-		line, err := stdout.ReadString('\n')
-		if m := listeningRe.FindStringSubmatch(line); m != nil {
-			port, _ := strconv.Atoi(m[1])
-			return &Launched{Cmd: cmd, Stdout: stdout, Stderr: stderrPipe, Port: port}, nil
-		}
-		if err != nil {
-			_ = cmd.Process.Kill()
-			return nil, fmt.Errorf("debuggee exited before the JDWP agent listened: %w", err)
-		}
-	}
+	return &Launched{Cmd: cmd, Stdout: bufio.NewReader(stdoutPipe), Stderr: stderrPipe}, nil
 }

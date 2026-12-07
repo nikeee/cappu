@@ -591,16 +591,12 @@ func loadConfiguredPaths(program *compiler.Program, cfg *config.Config) {
 	}
 }
 
-// runJavacCompile is the default path: javac compiles into a temp dir, then the
-// outputs are packaged (Main-Class is read from javac's class bytes).
-func runJavacCompile(files []string, outDir, output string, cfg *config.Config, jarName string) Result {
-	tmp, err := os.MkdirTemp("", "cappu-javac-")
-	if err != nil {
-		return Result{Diagnostics: []CompileDiagnostic{{Severity: "error", Message: err.Error()}}}
-	}
-	defer func() { _ = os.RemoveAll(tmp) }()
-
-	args := []string{"-d", tmp, "-encoding", "UTF-8"}
+// JavacArgs are the arguments of the javac run that builds the project into
+// outDir, without the source files. The build and the debug build of `cappu
+// dap` (which adds -g) share them. It creates the directory javac writes
+// generated sources to.
+func JavacArgs(cfg *config.Config, outDir string) []string {
+	args := []string{"-d", outDir, "-encoding", "UTF-8"}
 	if cfg.CompilerOptions.Release != nil {
 		args = append(args, "--release", strconv.Itoa(*cfg.CompilerOptions.Release))
 	}
@@ -626,8 +622,19 @@ func runJavacCompile(files []string, outDir, output string, cfg *config.Config, 
 	if len(sourcePaths) > 0 {
 		args = append(args, "-sourcepath", strings.Join(sourcePaths, string(os.PathListSeparator)))
 	}
-	args = append(args, cfg.CompilerOptions.JavacOptions...)
-	args = append(args, files...)
+	return append(args, cfg.CompilerOptions.JavacOptions...)
+}
+
+// runJavacCompile is the default path: javac compiles into a temp dir, then the
+// outputs are packaged (Main-Class is read from javac's class bytes).
+func runJavacCompile(files []string, outDir, output string, cfg *config.Config, jarName string) Result {
+	tmp, err := os.MkdirTemp("", "cappu-javac-")
+	if err != nil {
+		return Result{Diagnostics: []CompileDiagnostic{{Severity: "error", Message: err.Error()}}}
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+
+	args := append(JavacArgs(cfg, tmp), files...)
 
 	cmd := exec.Command(build.Javac(cfg), args...)
 	var stderr bytes.Buffer
