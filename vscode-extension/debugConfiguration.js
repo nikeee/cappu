@@ -56,14 +56,23 @@ export function mainConfiguration(file, mainClass, noDebug) {
   return config;
 }
 
-// The command line of the language server's Run test code lens: cappu test
-// for the class, or for one method of it, in the file's project (else in the
-// workspace folder).
-export function testCommand(file, folder, testClass, method) {
-  const args = method
-    ? ["test", "--method", `${testClass}#${method}`]
-    : ["test", "--class", testClass];
-  return { cwd: projectDir(path.dirname(file)) ?? folder, args };
+// The task of the language server's Run test code lens: cappu test for the
+// class, or for one method of it, in the file's project (else in the
+// workspace folder). A task, not a terminal, so the output stays when cappu
+// exits; a process, not a shell, so no name passes through a shell. vscode is
+// the vscode module, folder the file's workspace folder (if any).
+export function testTask(vscode, cappu, file, folder, testClass, method) {
+  const selector = method ? `${testClass}#${method}` : testClass;
+  const args = method ? ["test", "--method", selector] : ["test", "--class", selector];
+  const cwd = projectDir(path.dirname(file)) ?? folder?.uri.fsPath;
+  return new vscode.Task(
+    { type: "cappu", args },
+    folder ?? vscode.TaskScope.Workspace,
+    `test ${selector}`,
+    "cappu",
+    new vscode.ProcessExecution(cappu, args, { cwd }),
+    [],
+  );
 }
 
 // The directory to start `cappu dap` in. It loads the cappu.json at or above

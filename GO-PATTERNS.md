@@ -423,7 +423,9 @@ Seeded from tsgo; not yet exercised here.
   (`cappu.run`, `cappu.debug`, `cappu.runTest`, `cappu.showReferences`) with
   plain JSON arguments (the document URI first); the VS Code extension
   registers and contributes each, turning the arguments into what VS Code
-  wants (a `cappu` launch configuration, a terminal running `cappu test`). A
+  wants (a `cappu` launch configuration, a task running `cappu test`: a
+  terminal started on a process closes when the process exits, output and
+  all, a task's terminal stays). A
   test in `vscode-extension/` reads every `"cappu.*"` string of the non-test
   `lspserver` sources and fails when one is not contributed or registered.
 - **A type's name is two symbols.** The binder merges every member named like

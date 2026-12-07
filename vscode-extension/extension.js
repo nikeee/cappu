@@ -8,7 +8,7 @@ import {
   mainConfiguration,
   resolveConfiguration,
   resolveCwd,
-  testCommand,
+  testTask,
 } from "./debugConfiguration.js";
 
 let client;
@@ -61,7 +61,7 @@ export function activate(context) {
 
   // The run lenses: Run and Debug launch the main class through the cappu
   // debugger (Run without debugging), Run test runs `cappu test` for the class
-  // or method in a terminal.
+  // or method as a task.
   const startMain = (uri, mainClass, noDebug) => {
     const file = vscode.Uri.parse(uri);
     return vscode.debug.startDebugging(
@@ -79,11 +79,10 @@ export function activate(context) {
     ),
     vscode.commands.registerCommand("cappu.runTest", (uri, testClass, method) => {
       const file = vscode.Uri.parse(uri);
-      const folder = vscode.workspace.getWorkspaceFolder(file)?.uri.fsPath;
-      const { cwd, args } = testCommand(file.fsPath, folder, testClass, method);
-      vscode.window
-        .createTerminal({ name: "cappu test", cwd, shellPath: cappu, shellArgs: args })
-        .show();
+      const folder = vscode.workspace.getWorkspaceFolder(file);
+      return vscode.tasks.executeTask(
+        testTask(vscode, cappu, file.fsPath, folder, testClass, method),
+      );
     }),
   );
 

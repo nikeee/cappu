@@ -10,7 +10,7 @@ import {
   mainConfiguration,
   resolveConfiguration,
   resolveCwd,
-  testCommand,
+  testTask,
 } from "./debugConfiguration.js";
 
 const manifest = JSON.parse(
@@ -263,20 +263,61 @@ test("outside a project the Run lens leaves cwd to the workspace folder", outsid
   assert.equal(mainConfiguration(file, "App", true).cwd, undefined);
 });
 
-test("the Run test lens runs cappu test for its class or method", t => {
+// The parts of the vscode module testTask uses.
+const vscodeStub = {
+  TaskScope: { Workspace: 2 },
+  Task: class {
+    constructor(definition, scope, name, source, execution, problemMatchers) {
+      Object.assign(this, { definition, scope, name, source, execution, problemMatchers });
+    }
+  },
+  ProcessExecution: class {
+    constructor(process, args, options) {
+      Object.assign(this, { process, args, options });
+    }
+  },
+};
+
+test("the Run test lens runs cappu test for its class or method as a task", t => {
   const { root, pkgDir } = tempProject(t);
+  const folder = { uri: { fsPath: "/workspace" } };
   const file = path.join(root, "src", "test", "java", "example", "AppTest.java");
-  assert.deepEqual(testCommand(file, "/workspace", "example.AppTest"), {
-    cwd: root,
+  const task = testTask(vscodeStub, "/bin/cappu", file, folder, "example.AppTest");
+  assert.ok(task instanceof vscodeStub.Task);
+  assert.equal(task.scope, folder);
+  assert.deepEqual(task.definition, {
+    type: "cappu",
     args: ["test", "--class", "example.AppTest"],
   });
-  assert.deepEqual(testCommand(path.join(pkgDir, "X.java"), "/workspace", "example.A$B", "adds"), {
-    cwd: root,
-    args: ["test", "--method", "example.A$B#adds"],
-  });
+  assert.ok(manifest.contributes.taskDefinitions.some(d => d.type === task.definition.type));
+  assert.deepEqual(task.problemMatchers, []);
+  // a process, no shell: a class or method name reaches cappu as one argument
+  assert.ok(task.execution instanceof vscodeStub.ProcessExecution);
+  assert.deepEqual(
+    { ...task.execution },
+    { process: "/bin/cappu", args: ["test", "--class", "example.AppTest"], options: { cwd: root } },
+  );
+  const method = testTask(
+    vscodeStub,
+    "/bin/cappu",
+    path.join(pkgDir, "X.java"),
+    folder,
+    "example.A$B",
+    "adds",
+  );
+  assert.deepEqual(method.execution.args, ["test", "--method", "example.A$B#adds"]);
+  assert.equal(method.execution.options.cwd, root);
+  assert.notEqual(method.name, task.name);
 });
 
 test("outside a project cappu test runs in the workspace folder", outsideProjects, t => {
   const file = path.join(tempDir(t), "AppTest.java");
-  assert.equal(testCommand(file, "/workspace", "AppTest").cwd, "/workspace");
+  const folder = { uri: { fsPath: "/workspace" } };
+  assert.equal(
+    testTask(vscodeStub, "cappu", file, folder, "AppTest").execution.options.cwd,
+    "/workspace",
+  );
+  const loose = testTask(vscodeStub, "cappu", file, undefined, "AppTest");
+  assert.equal(loose.scope, vscodeStub.TaskScope.Workspace);
+  assert.equal(loose.execution.options.cwd, undefined);
 });
