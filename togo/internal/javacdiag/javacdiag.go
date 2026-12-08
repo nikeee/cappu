@@ -50,14 +50,14 @@ func ParseJavacDiagnostics(stderr string) []CompileDiagnostic {
 	return diagnostics
 }
 
-// parse splits javac's stderr into the located diagnostics and the leftover
-// lines: neither located, nor the source line echoed above a caret, nor
-// indented continuations, nor the summary. unlocated, if not nil, may turn a
-// leftover line into a diagnostic, which joins the others where javac
-// printed it.
+// parse splits javac's stderr (CRLF or LF) into the located diagnostics and
+// the leftover lines: neither located, nor the source line echoed above a
+// caret, nor the caret (also one at column 0), nor indented continuations,
+// nor the summary. unlocated, if not nil, may turn a leftover line into a
+// diagnostic, which joins the others where javac printed it.
 func parse(stderr string, unlocated func(line string) (CompileDiagnostic, bool)) (diagnostics []CompileDiagnostic, leftovers []string) {
-	lines := strings.Split(stderr, "\n")
-	echo := -1 // the source line of the last located diagnostic
+	lines := strings.Split(strings.ReplaceAll(stderr, "\r\n", "\n"), "\n")
+	echo, caret := -1, -1 // the source and caret lines of the last located diagnostic
 	for i, line := range lines {
 		if m := locatedRe.FindStringSubmatch(line); m != nil {
 			sev := "error"
@@ -68,10 +68,10 @@ func parse(stderr string, unlocated func(line string) (CompileDiagnostic, bool))
 			column := 0
 			if i+2 < len(lines) && caretRe.MatchString(lines[i+2]) {
 				column = strings.IndexByte(lines[i+2], '^') + 1
-				echo = i + 1
+				echo, caret = i+1, i+2
 			}
 			diagnostics = append(diagnostics, CompileDiagnostic{Severity: sev, File: m[1], Line: ln, Column: column, Message: m[4]})
-		} else if i != echo && strings.TrimSpace(line) != "" && !leadingSpace.MatchString(line) && !summaryRe.MatchString(line) {
+		} else if i != echo && i != caret && strings.TrimSpace(line) != "" && !leadingSpace.MatchString(line) && !summaryRe.MatchString(line) {
 			if unlocated != nil {
 				if d, ok := unlocated(line); ok {
 					diagnostics = append(diagnostics, d)
@@ -89,7 +89,6 @@ func parse(stderr string, unlocated func(line string) (CompileDiagnostic, bool))
 // line under a list of errors or warnings it capped ("only showing the first
 // 100 warnings, of 153 total; ...", see Counts).
 func unlocatedLine(line string) (CompileDiagnostic, bool) {
-	line = strings.TrimRight(line, "\r")
 	if warning, ok := strings.CutPrefix(line, "warning: "); ok {
 		return CompileDiagnostic{Severity: "warning", Message: warning}, true
 	}
@@ -124,8 +123,9 @@ func Counts(diagnostics []CompileDiagnostic) (errors, warnings int) {
 // always holds an error: javac also fails over warnings alone (-Werror
 // prints "error: warnings found and -Werror specified" unlocated). Its
 // warnings are those of ParseJavacWarnings. Without a located error the
-// leftover lines, notes left out, become one unlocated error, else fallback
-// does.
+// leftover lines become one unlocated error, else fallback does; notes and
+// the JVM's own lines ("Picked up JAVA_TOOL_OPTIONS: ...", "WARNING: A
+// terminally deprecated method ...") are left out.
 func ParseJavacFailure(stderr, fallback string) []CompileDiagnostic {
 	diagnostics, leftovers := parse(stderr, unlocatedLine)
 	if slices.ContainsFunc(diagnostics, func(d CompileDiagnostic) bool { return d.Severity == "error" }) {
@@ -133,8 +133,8 @@ func ParseJavacFailure(stderr, fallback string) []CompileDiagnostic {
 	}
 	var reason []string
 	for _, line := range leftovers {
-		if !strings.HasPrefix(line, "Note: ") {
-			reason = append(reason, strings.TrimPrefix(strings.TrimRight(line, "\r"), "error: "))
+		if !strings.HasPrefix(line, "Note: ") && !strings.HasPrefix(line, "Picked up ") && !strings.HasPrefix(line, "WARNING: ") {
+			reason = append(reason, strings.TrimPrefix(line, "error: "))
 		}
 	}
 	message := strings.Join(reason, " ")
@@ -146,8 +146,10 @@ func ParseJavacFailure(stderr, fallback string) []CompileDiagnostic {
 
 // ParseJavacWarnings parses the stderr of a javac run that succeeded: its
 // warnings, located or not (see unlocatedLine). The other unlocated lines
-// are notes then ("Note: Recompile with -Xlint:deprecation for details.").
+// are notes then ("Note: Recompile with -Xlint:deprecation for details."),
+// and a run javac passed has no errors: a line that only looks like one (a
+// processor may write to stderr itself) is dropped too.
 func ParseJavacWarnings(stderr string) []CompileDiagnostic {
-	warnings, _ := parse(stderr, unlocatedLine)
-	return warnings
+	diagnostics, _ := parse(stderr, unlocatedLine)
+	return slices.DeleteFunc(diagnostics, func(d CompileDiagnostic) bool { return d.Severity != "warning" })
 }

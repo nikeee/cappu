@@ -200,18 +200,16 @@ func RunAnnotationProcessing(cfg *config.Config, files []string, ex Exec) Proces
 				"); set compilerOptions.javac or configure \"jdk\""}}}
 	}
 	if *result.Status != 0 {
-		diags := javacdiag.ParseJavacDiagnostics(result.Stderr)
-		if len(diags) == 0 {
-			detail := strings.TrimSpace(result.Stderr)
-			if len(detail) > 400 {
-				detail = detail[len(detail)-400:]
-			}
-			if detail == "" {
-				detail = javac + " exited " + itoa(*result.Status)
-			}
-			diags = []javacdiag.CompileDiagnostic{{Severity: "error", Message: "annotation processing failed: " + detail}}
+		// A failed run always holds an error, also when javac failed over a
+		// processor's warning (-Werror): the caller stops on an error.
+		detail := strings.TrimSpace(result.Stderr)
+		if len(detail) > 400 {
+			detail = detail[len(detail)-400:]
 		}
-		return ProcessingResult{Ran: true, Diagnostics: diags}
+		if detail == "" {
+			detail = javac + " exited " + itoa(*result.Status)
+		}
+		return ProcessingResult{Ran: true, Diagnostics: javacdiag.ParseJavacFailure(result.Stderr, "annotation processing failed: "+detail)}
 	}
 	// Success: only LOCATED warnings survive (Messager "Note: ..." lines would
 	// otherwise collapse into a bogus unlocated error).
