@@ -34,7 +34,7 @@ func DebugClassesDir(cfg *config.Config) string { return cfg.ResolvePath(debugBu
 
 // CompileForDebug compiles the project's sources with the build's own javac
 // arguments (compile.JavacArgs: annotation processors, -sourcepath), plus the
-// debug information when debugInfo is set; non-empty on failure. A run without
+// debug information when debugInfo is set; with an error on failure. A run without
 // debugging needs no local variable tables and compiles like `cappu run`.
 func CompileForDebug(cfg *config.Config, debugInfo bool) []javacdiag.CompileDiagnostic {
 	sources := build.SourceJavaFiles(cfg)
@@ -62,11 +62,9 @@ func CompileForDebug(cfg *config.Config, debugInfo bool) []javacdiag.CompileDiag
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		diagnostics := javacdiag.ParseJavacDiagnostics(stderr.String())
-		if len(diagnostics) == 0 {
-			diagnostics = []javacdiag.CompileDiagnostic{{Severity: "error", Message: fmt.Sprintf("javac failed: %s", err)}}
-		}
-		return diagnostics
+		// Always with an error: javac that fails over warnings (-Werror)
+		// prints only those.
+		return javacdiag.ParseJavacFailure(stderr.String(), fmt.Sprintf("javac failed: %s", err))
 	}
 	return nil
 }

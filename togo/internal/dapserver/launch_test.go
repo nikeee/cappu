@@ -11,6 +11,7 @@ import (
 
 	"github.com/nikeee/cappu/internal/config"
 	"github.com/nikeee/cappu/internal/dap"
+	"github.com/nikeee/cappu/internal/javacdiag"
 )
 
 func TestDebuggeeVMArgs(t *testing.T) {
@@ -113,6 +114,33 @@ func TestCompileForDebugKeepsDebugInfo(t *testing.T) {
 				t.Errorf("javacOptions %s: the debug build has no %s", option, table)
 			}
 		}
+	}
+}
+
+// javac that fails over a warning (-Werror) writes no class: the debug build
+// has an error then, not only the warning javac printed (nikeee/cappu#52).
+func TestCompileForDebugFailsOverWarningsWithWerror(t *testing.T) {
+	if _, err := exec.LookPath("javac"); err != nil {
+		t.Skip("javac not on PATH")
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src", "main", "java", "app", "M.java")
+	if err := os.MkdirAll(filepath.Dir(src), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src, []byte("package app;\nimport java.util.*;\npublic class M { List l; public static void main(String[] a) {} }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "cappu.json"), []byte(`{ "compilerOptions": { "javacOptions": ["-Xlint:rawtypes", "-Werror"] } }`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load("", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	diags := CompileForDebug(cfg, true)
+	if !slices.ContainsFunc(diags, func(d javacdiag.CompileDiagnostic) bool { return d.Severity == "error" }) {
+		t.Fatalf("diagnostics without an error: %+v", diags)
 	}
 }
 
