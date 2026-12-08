@@ -3940,6 +3940,31 @@ func TestDecompileWritesANarrowPostIncrementUsedAsAValue(t *testing.T) {
 	wantNoText(t, source, "cappu:")
 }
 
+// A `long`, `float` or `double` post-increment used as a value is a load, a
+// `dup2` (`dup`), a constant one, an add or a subtract and a store: the copy
+// left on the stack is what `x++` leaves (#75).
+func TestDecompileWritesAWidePostIncrementUsedAsAValue(t *testing.T) {
+	source := roundTrip(t, "Wides", `public class Wides {
+  static double g(double a, double b) { return a * 1000 + b; }
+  static String cache(long start, int n) {
+    Long[] c = new Long[n];
+    long value = start;
+    for (int i = 0; i < n; i++) c[i] = Long.valueOf(value++);
+    return java.util.Arrays.toString(c) + value;
+  }
+  static double floats(float f) { return g(f++, f) + g(f--, f); }
+  static double doubles(double d) { double r = g(d--, d); r += g(d++, d); return r + d; }
+  public static void main(String[] args) {
+    System.out.println(cache(Long.MAX_VALUE - 1, 3) + " " + floats(1.5f) + " " + doubles(-0.5));
+  }
+}
+`)
+	wantText(t, source, "Long.valueOf(var4++)",
+		"g((double) arg0++, (double) arg0) + g((double) arg0--, (double) arg0)",
+		"g(arg0--, arg0)", "g(arg0++, arg0)")
+	wantNoText(t, source, "cappu:")
+}
+
 // An increment is not a value that may be written twice or moved - and it is
 // not: an array element or a field assigned while the stack still wants the
 // value is written as the assignment it is, in place, and a receiver copied for

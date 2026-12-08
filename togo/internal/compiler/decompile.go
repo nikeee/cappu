@@ -3278,13 +3278,21 @@ func arrayLiteralStores(instructions []Instruction) map[int]bool {
 	return stores
 }
 
-// narrowPostIncrements are the stores of the `char`, `byte` and `short`
-// post-increments among instructions: `iload x; iload x; iconst_1; iadd`
-// (`isub`), `i2c` (`i2b`, `i2s`), `istore x`, which leaves the first load on
-// the stack as the value of `x++`.
-func narrowPostIncrements(instructions []Instruction) map[int]bool {
+// postIncrementStores are the stores of the post-increments used as a value
+// that are no `iinc`: a `char`'s, `byte`'s or `short`'s, `iload x; iload x;
+// iconst_1; iadd` (`isub`), `i2c` (`i2b`, `i2s`), `istore x`, and a `long`'s,
+// `float`'s or `double`'s, `lload x; dup2; lconst_1; ladd` (`lsub`), `lstore
+// x` (`dup` for a `float`). Each leaves the first load on the stack as the
+// value of `x++`.
+func postIncrementStores(instructions []Instruction) map[int]bool {
 	stores := map[int]bool{}
-	for i := 5; i < len(instructions); i++ {
+	for i := 4; i < len(instructions); i++ {
+		if run := instructions[i-4 : i+1]; isWidePostIncrement(run) {
+			stores[run[4].Pc] = true
+		}
+		if i < 5 {
+			continue
+		}
 		run := instructions[i-5 : i+1]
 		if opBase(run[0].Mnemonic) == "iload" && opBase(run[1].Mnemonic) == "iload" && opBase(run[5].Mnemonic) == "istore" &&
 			slotOf(run[0]) == slotOf(run[1]) && slotOf(run[1]) == slotOf(run[5]) && run[2].Mnemonic == "iconst_1" &&
@@ -3294,6 +3302,16 @@ func narrowPostIncrements(instructions []Instruction) map[int]bool {
 		}
 	}
 	return stores
+}
+
+// isWidePostIncrement reports whether run is a `long`'s, `float`'s or
+// `double`'s post-increment (postIncrementStores).
+func isWidePostIncrement(run []Instruction) bool {
+	kind := run[0].Mnemonic[:1]
+	copied := map[string]string{"l": "dup2", "f": "dup", "d": "dup2"}[kind]
+	return copied != "" && opBase(run[0].Mnemonic) == kind+"load" && run[1].Mnemonic == copied &&
+		run[2].Mnemonic == kind+"const_1" && (run[3].Mnemonic == kind+"add" || run[3].Mnemonic == kind+"sub") &&
+		opBase(run[4].Mnemonic) == kind+"store" && slotOf(run[0]) == slotOf(run[4])
 }
 
 // indexConstant matches an instruction that pushes an array index javac
@@ -3449,8 +3467,8 @@ type bodyDecompiler struct {
 	// it belongs to.
 	monitorSlots  []int
 	instructionAt map[int]Instruction
-	// postIncrements are the pcs of the stores that end a `char`, `byte` or
-	// `short` post-increment (narrowPostIncrements).
+	// postIncrements are the pcs of the stores that end a post-increment used
+	// as a value that is no `iinc` (postIncrementStores).
 	postIncrements map[int]bool
 	// captured are the locals a lambda or an anonymous class captured. Java
 	// takes only effectively final ones, and a variable this hoisted to the top
@@ -6157,16 +6175,29 @@ func (d *bodyDecompiler) store(slot, scopePc int, value expr, declaredType strin
 	}
 	// A `char`, `byte` or `short` post-increment is not an `iinc`: javac loads
 	// the variable, loads it again, adds or takes one, narrows and stores, and
-	// the first load is the value of `x++`. As for an `iinc`, that is the top of
-	// the stack and nothing else: a value under it was computed before, and is
-	// written to its left.
+	// the first load is the value of `x++`. A `long`, `float` or `double` one
+	// copies the load instead, and does not narrow. As for an `iinc`, that is
+	// the top of the stack and nothing else: a value under it was computed
+	// before, and is written to its left.
 	if top := len(d.stack) - 1; d.postIncrements[d.pc-1] && top >= 0 && d.stack[top].Text == target.Name &&
-		value.Inner != nil && value.Type == target.Type {
+		value.Type == target.Type {
+		sum, one := value, "1"
+		if value.Inner != nil {
+			sum = *value.Inner
+		}
+		switch target.Type {
+		case "long":
+			one = "1L"
+		case "float":
+			one = "1.0f"
+		case "double":
+			one = "1.0"
+		}
 		suffix := ""
-		switch value.Inner.Text {
-		case target.Name + " + 1":
+		switch sum.Text {
+		case target.Name + " + " + one:
 			suffix = "++"
-		case target.Name + " - 1":
+		case target.Name + " - " + one:
 			suffix = "--"
 		}
 		if suffix != "" {
@@ -6219,7 +6250,7 @@ func (d *bodyDecompiler) run(instructions []Instruction, exceptions []ExceptionE
 	for _, one := range instructions {
 		d.instructionAt[one.Pc] = one
 	}
-	d.postIncrements = narrowPostIncrements(instructions)
+	d.postIncrements = postIncrementStores(instructions)
 	// A `finally` writes its body twice, and the copy begins where the protected
 	// range ends - in the middle of a block. Only that shape wants the split: a
 	// monitor's range ends inside the expression it releases.
