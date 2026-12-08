@@ -344,6 +344,37 @@ func TestDecompileMapsARefusedBodyToItsThrow(t *testing.T) {
 	})
 }
 
+// The statement that creates an anonymous class holds the lines of its
+// constructor, which the text leaves out - not those of the bridge javac
+// writes for its generic method, or a breakpoint on that line binds there.
+func TestDecompileMapsNoBridgeOfAnAnonymousClass(t *testing.T) {
+	classes := compileJava(t, map[string]string{"Anon6.java": `import java.util.function.Supplier;
+
+public class Anon6 {
+  static String make(int n) {
+    int k = n * 2;
+    Supplier<String> s = new Supplier<String>() {
+      String prefix = "v";
+      public String get() {
+        return prefix + k;
+      }
+    };
+    return s.get();
+  }
+}
+`})
+	b := readClass(t, classes, "Anon6")
+	text, lines, err := DecompileMapped(b, SiblingsBeside(filepath.Join(classes, "Anon6.class"), "Anon6"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bridge, ok := lines[MethodKey{"Anon6$1", "get", "()Ljava/lang/Object;"}]; ok {
+		t.Errorf("the bridge of the anonymous class has lines: %v\n%s", bridge, text)
+	}
+	wantMappedLines(t, text, lines[MethodKey{"Anon6$1", "<init>", "(I)V"}], map[int]string{6: "new Supplier"})
+	wantMappedLines(t, text, lines[MethodKey{"Anon6$1", "get", "()Ljava/lang/String;"}], map[int]string{9: "return "})
+}
+
 // The markers survive a formatter that moves them around: one left alone on
 // a line marks the line after it, one behind a `case` label the line after
 // that, a line one method names twice goes to the later marker, and what is

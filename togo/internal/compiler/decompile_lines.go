@@ -88,10 +88,15 @@ func readLineNumbers(code *Code) []lineEntry {
 }
 
 // classLines are the source lines of every method of a class, each under
-// its own method.
+// its own method - but for a bridge or another method javac made up, which
+// the text leaves out: a breakpoint on their lines would bind there. A
+// lambda's method is source's code.
 func classLines(classFile *ClassFile, marks *lineMethods) []methodLine {
 	var out []methodLine
 	for _, method := range classFile.Methods {
+		if method.Flags&accBridge != 0 || method.Flags&accSynthetic != 0 && !strings.HasPrefix(method.Name, "lambda$") {
+			continue
+		}
 		out = append(out, methodLines(method, classFile, marks)...)
 	}
 	return out

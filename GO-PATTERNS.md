@@ -1189,8 +1189,11 @@ and the methods of an anonymous class are marked inside; its constructor and
 initializer blocks are not, since the heuristics that read them back would see
 the markers. Enum constants carry the lines of `<clinit>` that build them. A
 body refused whole maps every line to its throw, a refused part its lines to
-the part's throw. A method the text leaves out (a bridge, `values`, a record
-accessor, an implicit constructor) has no lines rather than a guess.
+the part's throw. A method the text leaves out (a bridge, one of an anonymous
+class too, `values`, a record accessor, an implicit constructor) has no lines
+rather than a guess - except an anonymous class's constructor, whose lines
+are the statement that creates it (`classLines`, which skips the bridges and
+the other methods javac made up, but not a lambda's).
 
 The formatter counts a comment where it wraps a line, so formatting the marked
 text gives other line breaks, and reflows string literals at other `" + "`
