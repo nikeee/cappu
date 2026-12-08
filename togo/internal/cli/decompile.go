@@ -8,8 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"syscall"
+	"unicode"
 
 	"github.com/nikeee/cappu/internal/compiler"
 	"github.com/nikeee/cappu/internal/format"
@@ -51,6 +53,68 @@ func DecompileToSourceWith(b []byte, siblings compiler.Siblings) (string, error)
 		return source, nil
 	}
 	return formatted, nil
+}
+
+// DecompileToSourceMapped is DecompileToSourceWith with the line of the text
+// that each line of the class's LineNumberTable ended up on - its own, and
+// those of the classes written inside it: a debugger shows the text at the
+// lines its stack frames, breakpoints and steps speak.
+//
+// The text is DecompileToSourceWith's. The markers the lines are read from
+// are comments, which the formatter counts where it wraps a line, so the
+// marked text is laid out on its own and its lines carried over.
+func DecompileToSourceMapped(b []byte, siblings compiler.Siblings) (string, compiler.LineMap, error) {
+	marked, err := compiler.DecompileMarked(b, siblings)
+	if err != nil {
+		return "", nil, err
+	}
+	source, lines := compiler.ExtractLineMarkers(marked)
+	formatted, err := format.FormatSource(source, format.FormatOptions{}, "")
+	if err != nil {
+		return source, lines, nil
+	}
+	formattedMarked, err := format.FormatSource(marked, format.FormatOptions{}, "")
+	if err != nil {
+		return source, lines, nil
+	}
+	laidOut, laidOutLines := compiler.ExtractLineMarkers(formattedMarked)
+	if carried, ok := carryLines(laidOut, formatted, laidOutLines); ok {
+		return formatted, carried, nil
+	}
+	return laidOut, laidOutLines, nil
+}
+
+// carryLines moves the lines of from to the lines of to, the same text with
+// its whitespace laid out differently: a line goes to the line that holds its
+// first character.
+func carryLines(from, to string, lines compiler.LineMap) (compiler.LineMap, bool) {
+	fromStarts, fromText := lineStarts(from)
+	toStarts, toText := lineStarts(to)
+	if fromText != toText {
+		return nil, false
+	}
+	carried := compiler.LineMap{}
+	for line, at := range lines {
+		first := fromStarts[at-1]
+		carried[line] = sort.Search(len(toStarts), func(i int) bool { return toStarts[i] > first })
+	}
+	return carried, true
+}
+
+// lineStarts is text without its whitespace, and where in that each line of
+// text starts.
+func lineStarts(text string) ([]int, string) {
+	var kept strings.Builder
+	var starts []int
+	for _, line := range strings.Split(text, "\n") {
+		starts = append(starts, kept.Len())
+		for _, r := range line {
+			if !unicode.IsSpace(r) {
+				kept.WriteRune(r)
+			}
+		}
+	}
+	return starts, kept.String()
 }
 
 // siblingsFor is SiblingsBeside for a class whose bytes are already read: the

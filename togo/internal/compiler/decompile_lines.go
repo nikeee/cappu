@@ -1,0 +1,286 @@
+package compiler
+
+import (
+	"encoding/binary"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// LineMap maps a line of the source a class was compiled from, as its
+// LineNumberTable numbers it, to the 1-based line of the decompiled text that
+// holds the statement it compiled to. A stack frame, a breakpoint and a step
+// all speak the former; the text the debugger shows speaks the latter.
+type LineMap map[int]int
+
+// lineEntry is one row of a LineNumberTable (JVMS 4.7.12): the code from
+// StartPc on is on Line, up to the next row's StartPc.
+type lineEntry struct {
+	StartPc int
+	Line    int
+}
+
+// readLineNumbers decodes a method's LineNumberTable, sorted by pc. javac
+// writes one unless told -g:none; a method may carry several.
+func readLineNumbers(code *Code) []lineEntry {
+	var out []lineEntry
+	for _, attribute := range code.Attributes {
+		if attribute.Name != "LineNumberTable" || len(attribute.Bytes) < 2 {
+			continue
+		}
+		b := attribute.Bytes
+		count := int(binary.BigEndian.Uint16(b))
+		for i := range count {
+			start := 2 + i*4
+			if start+4 > len(b) {
+				break
+			}
+			out = append(out, lineEntry{
+				StartPc: int(binary.BigEndian.Uint16(b[start:])),
+				Line:    int(binary.BigEndian.Uint16(b[start+2:])),
+			})
+		}
+	}
+	slices.SortStableFunc(out, func(a, b lineEntry) int { return a.StartPc - b.StartPc })
+	return out
+}
+
+// classLines are the source lines of every method of a class.
+func classLines(classFile *ClassFile) []int {
+	var out []int
+	for _, method := range classFile.Methods {
+		out = append(out, methodLines(method, classFile)...)
+	}
+	return out
+}
+
+// methodLines are the source lines of a method's code.
+func methodLines(method Member, classFile *ClassFile) []int {
+	code, err := ReadCode(method, classFile.Pool)
+	if err != nil || code == nil {
+		return nil
+	}
+	var out []int
+	for _, entry := range readLineNumbers(code) {
+		out = append(out, entry.Line)
+	}
+	return out
+}
+
+// noteWritten records lines of code that is not this method's - a lambda's
+// body, an anonymous class - as written where the instruction run last
+// creates it. Which code an instruction creates is a fact about the
+// instruction, so a speculative run that is undone leaves nothing wrong here.
+func (d *bodyDecompiler) noteWritten(lines []int) {
+	if d.writtenLines == nil {
+		d.writtenLines = map[int][]int{}
+	}
+	d.writtenLines[d.pc] = append(d.writtenLines[d.pc], lines...)
+}
+
+// bodyLines is where the lines of a decompiled body came from: the stmt.Pc
+// of each (zero for one no instruction wrote), and the lines of the code
+// written into the body (bodyDecompiler.writtenLines).
+type bodyLines struct {
+	pcs     []int
+	written map[int][]int
+}
+
+// linePcs is the stmt.Pc of every line of body, which withHoisted built from
+// hoisted declarations (no pc) and statements: it ends in all of the
+// statements but the first, and the first - a chained constructor call that
+// declarations may follow - stands at the end of the declarations or among
+// them.
+func linePcs(body []string, statements []stmt) []int {
+	texts, pcs := flattenStatementPcs(statements)
+	out := make([]int, len(body))
+	if len(texts) == 0 {
+		return out
+	}
+	copy(out[len(body)-len(texts)+1:], pcs[1:])
+	for i := range len(body) - len(texts) + 1 {
+		if body[i] == texts[0] {
+			out[i] = pcs[0]
+			break
+		}
+	}
+	return out
+}
+
+func flattenStatementPcs(statements []stmt) ([]string, []int) {
+	var texts []string
+	var pcs []int
+	for _, statement := range statements {
+		if statement.Nested != nil {
+			nestedTexts, nestedPcs := flattenStatementPcs(*statement.Nested)
+			texts, pcs = append(texts, nestedTexts...), append(pcs, nestedPcs...)
+			continue
+		}
+		texts, pcs = append(texts, statement.Text), append(pcs, statement.Pc)
+	}
+	return texts, pcs
+}
+
+// attributeLines says which source lines map to each line of a body, and which
+// to the `}` that closes it. A line goes to the first statement written at an
+// instruction on it. One no statement was written on - part of an expression
+// a later statement holds, a lambda's body - goes to the first statement
+// written at or after the code it starts at, and failing that to the `}`,
+// which is where javac puts the `return` it adds to a void method.
+func attributeLines(table []lineEntry, lines bodyLines) ([][]int, []int) {
+	perLine := make([][]int, len(lines.pcs))
+	var closing []int
+	assigned := map[int]bool{}
+	for i, pc := range lines.pcs {
+		if pc == 0 {
+			continue
+		}
+		if line, ok := lineAt(table, pc-1); ok && !assigned[line] {
+			perLine[i] = append(perLine[i], line)
+			assigned[line] = true
+		}
+	}
+	rest := append([]lineEntry(nil), table...)
+	for pc, written := range lines.written {
+		for _, line := range written {
+			rest = append(rest, lineEntry{StartPc: pc - 1, Line: line})
+		}
+	}
+	slices.SortStableFunc(rest, func(a, b lineEntry) int {
+		if a.StartPc != b.StartPc {
+			return a.StartPc - b.StartPc
+		}
+		return a.Line - b.Line
+	})
+	for _, entry := range rest {
+		if assigned[entry.Line] {
+			continue
+		}
+		assigned[entry.Line] = true
+		at := -1
+		for i, pc := range lines.pcs {
+			if pc != 0 && pc-1 >= entry.StartPc && (at < 0 || pc < lines.pcs[at]) {
+				at = i
+			}
+		}
+		if at < 0 {
+			closing = append(closing, entry.Line)
+			continue
+		}
+		perLine[at] = append(perLine[at], entry.Line)
+	}
+	for _, one := range perLine {
+		slices.Sort(one)
+	}
+	slices.Sort(closing)
+	return perLine, closing
+}
+
+// lineAt is the line of the instruction at pc: the row starting last at or
+// before it.
+func lineAt(table []lineEntry, pc int) (int, bool) {
+	line, found := 0, false
+	for _, entry := range table {
+		if entry.StartPc > pc {
+			break
+		}
+		line, found = entry.Line, true
+	}
+	return line, found
+}
+
+// lineMarker is what DecompileMarked puts in front of a line: a comment, so
+// that a formatter keeps it in front of the statement it lays out.
+func lineMarker(lines []int) string {
+	if len(lines) == 0 {
+		return ""
+	}
+	texts := make([]string, len(lines))
+	for i, line := range lines {
+		texts[i] = strconv.Itoa(line)
+	}
+	return "/*@" + strings.Join(texts, ",") + "*/"
+}
+
+// weakLineMarker is lineMarker for lines that map here only where no other
+// marker names them.
+func weakLineMarker(lines []int) string {
+	return strings.Replace(lineMarker(lines), "/*@", "/*@~", 1)
+}
+
+var lineMarkers = regexp.MustCompile(`^\s*(?:/\*@~?[0-9,]+\*/ ?)+`)
+var lineMarkerNumbers = regexp.MustCompile(`/\*@(~?)([0-9,]+)\*/`)
+
+// ExtractLineMarkers takes the markers DecompileMarked wrote out of text - laid
+// out by a formatter or not - and says which line each now marks. A marker a
+// line holds alone, as a formatter leaves one in front of a `}`, marks the
+// line after it.
+func ExtractLineMarkers(text string) (string, LineMap) {
+	lines, weak := LineMap{}, LineMap{}
+	var out []string
+	var pending, pendingWeak []string
+	for _, line := range strings.Split(text, "\n") {
+		prefix := lineMarkers.FindString(line)
+		rest := line[len(prefix):]
+		for _, match := range lineMarkerNumbers.FindAllStringSubmatch(prefix, -1) {
+			if match[1] == "" {
+				pending = append(pending, strings.Split(match[2], ",")...)
+			} else {
+				pendingWeak = append(pendingWeak, strings.Split(match[2], ",")...)
+			}
+		}
+		if strings.TrimSpace(rest) == "" {
+			if prefix == "" {
+				out = append(out, line)
+			}
+			continue
+		}
+		mark(lines, pending, len(out)+1)
+		mark(weak, pendingWeak, len(out)+1)
+		pending, pendingWeak = nil, nil
+		indent := prefix[:len(prefix)-len(strings.TrimLeft(prefix, " \t"))]
+		out = append(out, indent+rest)
+	}
+	for line, at := range weak {
+		if _, taken := lines[line]; !taken {
+			lines[line] = at
+		}
+	}
+	return strings.Join(out, "\n"), lines
+}
+
+func mark(lines LineMap, numbers []string, at int) {
+	for _, number := range numbers {
+		line, err := strconv.Atoi(number)
+		if _, taken := lines[line]; err == nil && !taken {
+			lines[line] = at
+		}
+	}
+}
+
+// DecompileMarked is DecompileWith with every statement led by a comment
+// naming the source lines it was compiled from, for a caller that lays the
+// text out before ExtractLineMarkers reads them back.
+func DecompileMarked(b []byte, siblings Siblings) (string, error) {
+	classFile, err := ReadClassFile(b)
+	if err != nil {
+		return "", err
+	}
+	classFile.Siblings = siblings
+	if classFile.Flags&accModule != 0 {
+		return decompileModule(classFile)
+	}
+	classFile.markLines = true
+	return DecompileClass(classFile)
+}
+
+// DecompileMapped is DecompileWith with the LineMap of the text it returns.
+func DecompileMapped(b []byte, siblings Siblings) (string, LineMap, error) {
+	marked, err := DecompileMarked(b, siblings)
+	if err != nil {
+		return "", nil, err
+	}
+	text, lines := ExtractLineMarkers(marked)
+	return text, lines, nil
+}

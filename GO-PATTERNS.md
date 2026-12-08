@@ -1116,6 +1116,29 @@ mutates is still undone or guarded; this is the one exception.
 A TS `T | undefined` return that is not an error becomes `(T, bool, error)` in
 Go, since `error` is already spoken for by the bail path.
 
+## Line mapping: markers in comments, carried over the formatter
+
+A debugger speaks the lines of the LineNumberTable; the decompiled text has
+others. Every `stmt` notes the pc it was written at (`stmt.Pc`, one more than
+the pc, zero for a brace), a statement written after its body - an `if`, a loop
+test, a `switch` - at the branch that opens it, and `bodyDecompiler.pc` goes
+back with the stack wherever a speculation is undone. `attributeLines` gives
+each table line to the first statement written at an instruction of that line.
+In mark mode (`ClassFile.markLines`, only `DecompileMarked` sets it) the lines
+go into the text as comments, `/*@3,4*/` in front of the statement (`/*@~5*/`
+for a weak claim: a left-out bridge or generated method on the class head), so
+they survive everything that moves text around after the body is written -
+hoisting, retyping, nesting a class into its outer one - and
+`ExtractLineMarkers` takes them out again: the text that is left is exactly the
+unmarked one.
+
+The formatter counts a comment where it wraps a line, so formatting the marked
+text gives other line breaks than formatting the plain one. `cli.DecompileToSourceMapped`
+formats both and carries the lines over by the offset of each line's first
+non-blank character in the text without whitespace (`carryLines`): the result
+is DecompileToSourceWith's text, line for line. Any whitespace-only rewrite can
+be followed the same way; a rewrite that changes tokens cannot.
+
 ## `Set` iteration order (TS) -> sorted slices (Go)
 
 A JS `Set`/`Map` iterates in insertion order, so TS code that picks "the first

@@ -1297,6 +1297,9 @@ var numericTargets = map[string]bool{
 type stmt struct {
 	Text   string
 	Nested *[]stmt
+	// Pc is one more than the pc of the instruction the statement was written
+	// at - its last, mostly - and zero for one no instruction wrote.
+	Pc int
 }
 
 // withHoisted puts the hoisted declarations in front of the body - except in a
@@ -3432,6 +3435,14 @@ type bodyDecompiler struct {
 	conditions   []emittedCondition
 	entryPc      int
 	currentBlock int
+	// pc is one more than the pc of the instruction last run, which a statement
+	// written now is noted with (stmt.Pc).
+	pc int
+	// writtenLines are the source lines of the lambdas and anonymous classes
+	// written into this body, by one more than the pc of the instruction that
+	// creates each: their code is not this method's, and the line its
+	// creation is written on is the one they map to.
+	writtenLines map[int][]int
 }
 
 // self is the class being decompiled, as its references have to spell it.
@@ -3572,7 +3583,7 @@ func (d *bodyDecompiler) retype(entry *local, target string) error {
 	entry.Type = target
 	declaration := entry.Declaration
 	if declaration != nil && !declaration.Inline {
-		(*declaration.List)[declaration.Index] = stmt{Text: target + " " + entry.Name + ";"}
+		(*declaration.List)[declaration.Index].Text = target + " " + entry.Name + ";"
 	}
 	d.rewriteWrites(entry, false)
 	// A condition stored in another variable may read this one, `v = c ? w :
@@ -3585,7 +3596,7 @@ func (d *bodyDecompiler) retype(entry *local, target string) error {
 		}
 	}
 	for _, emitted := range d.conditions {
-		(*emitted.List)[emitted.Index] = stmt{Text: emitted.Wrap(d.renderCondition(emitted.Condition).Text)}
+		(*emitted.List)[emitted.Index].Text = emitted.Wrap(d.renderCondition(emitted.Condition).Text)
 	}
 	// A condition written into anything else - an argument, an operand, a
 	// field - was rendered against the old type and is text now, `x == 0` or
@@ -3634,7 +3645,7 @@ func (d *bodyDecompiler) rewriteWrites(entry *local, changedConditions bool) {
 		if i == 0 && declaration != nil && declaration.Inline {
 			text = entry.Type + " " + entry.Name + " = " + assigned + ";"
 		}
-		(*write.List)[write.Index] = stmt{Text: text}
+		(*write.List)[write.Index].Text = text
 	}
 }
 
@@ -3689,7 +3700,7 @@ func (d *bodyDecompiler) declareAtTheWrite(entry *local) bool {
 		}
 	}
 	entry.Declaration = &localDeclaration{List: write.List, Index: write.Index, Inline: true}
-	(*write.List)[write.Index] = stmt{Text: entry.Type + " " + entry.Name + " = " + coerce(write.Value, entry.Type) + ";"}
+	(*write.List)[write.Index].Text = entry.Type + " " + entry.Name + " = " + coerce(write.Value, entry.Type) + ";"
 	return true
 }
 
@@ -3726,7 +3737,7 @@ type emittedCondition struct {
 func (d *bodyDecompiler) emitCondition(condition expr, wrap func(text string) string) {
 	d.conditions = append(d.conditions,
 		emittedCondition{List: d.current, Index: len(*d.current), Condition: condition, Wrap: wrap})
-	*d.current = append(*d.current, stmt{Text: wrap(d.renderCondition(condition).Text)})
+	*d.current = append(*d.current, stmt{Text: wrap(d.renderCondition(condition).Text), Pc: d.pc})
 }
 
 func ifWrap(text string) string { return "if (" + text + ") {" }
@@ -3916,7 +3927,21 @@ func reads(text, name string) bool {
 
 // emit appends one statement where statements are currently going.
 func (d *bodyDecompiler) emit(text string) {
-	*d.current = append(*d.current, stmt{Text: text})
+	pc := d.pc
+	// A brace, an `else`, a `try` or a `do` only opens or closes a block: no
+	// instruction is its own.
+	if strings.HasPrefix(text, "}") || text == "try {" || strings.HasSuffix(text, "do {") ||
+		strings.HasSuffix(text, "while (true) {") {
+		pc = 0
+	}
+	*d.current = append(*d.current, stmt{Text: text, Pc: pc})
+}
+
+// emitAt is emit for the head of a statement written after its body, at the
+// instruction that opens it.
+func (d *bodyDecompiler) emitAt(at Instruction, text string) {
+	d.pc = at.Pc + 1
+	d.emit(text)
 }
 
 // capture collects the statements run appends as a nested block rather than
@@ -4653,6 +4678,14 @@ func (d *bodyDecompiler) inlineLambda(body Member, captures, passed []string, yi
 			return "", bail("a lambda that assigns to its parameter")
 		}
 	}
+	written := []int{}
+	for _, entry := range readLineNumbers(code) {
+		written = append(written, entry.Line)
+	}
+	for _, more := range nested.writtenLines {
+		written = append(written, more...)
+	}
+	d.noteWritten(written)
 	lines := withHoisted(flattenStatements(nested.hoisted), flattenStatements(nested.statements), "")
 	if len(lines) > 0 && lines[len(lines)-1] == "return;" {
 		lines = lines[:len(lines)-1]
@@ -5121,6 +5154,7 @@ func (d *bodyDecompiler) anonymousBody(
 	if last > 0 {
 		body = rewritten.String() + body[last:]
 	}
+	d.noteWritten(classLines(anonymous))
 	return body, named, kept, nil
 }
 
@@ -6335,7 +6369,7 @@ func (d *bodyDecompiler) synchronizedStatement(b *block, kept []Instruction) (in
 	if len(d.stack) > 0 {
 		return 0, bail("a value left on the stack by a synchronized block")
 	}
-	d.emit("synchronized (" + monitor.Text + ") {")
+	d.emitAt(b.Instructions[len(b.Instructions)-1], "synchronized ("+monitor.Text+") {")
 	*d.current = append(*d.current, stmt{Nested: &statements})
 	d.emit("}")
 	return follow, nil
@@ -7446,6 +7480,7 @@ func (d *bodyDecompiler) whileLoop(l *loop, header *block) (int, error) {
 		}
 	}
 	label := labelPrefix(d.active[len(d.active)-1].Label)
+	d.pc = last.Pc + 1
 	if clause == "" {
 		// A `continue` target with nothing in it: the jump back to the test, on
 		// its own. There is no update to write, so this stays a `while`.
@@ -7534,6 +7569,7 @@ func (d *bodyDecompiler) doWhileLoop(l *loop, latch *block) (int, error) {
 	d.active = append(d.active, activeLoop{Loop: l, ContinueTarget: latch.Start, Continues: isPureBlock(latch)})
 	defer func() { d.active = d.active[:len(d.active)-1] }()
 	var condition expr
+	last := latch.Instructions[len(latch.Instructions)-1]
 	statements, err := d.capture(func() error {
 		if err := d.structure(l.Header, latch.Start); err != nil {
 			return err
@@ -7544,7 +7580,6 @@ func (d *bodyDecompiler) doWhileLoop(l *loop, latch *block) (int, error) {
 		d.visited[latch.Start] = true
 		// The latch holds the last of the body and then the test, which is what
 		// the instructions before its branch leave on the stack.
-		last := latch.Instructions[len(latch.Instructions)-1]
 		if err := d.runInstructions(latch.Instructions[:len(latch.Instructions)-1], last.Pc, latch.Start); err != nil {
 			return err
 		}
@@ -7567,6 +7602,7 @@ func (d *bodyDecompiler) doWhileLoop(l *loop, latch *block) (int, error) {
 	}
 	d.emit(labelPrefix(d.active[len(d.active)-1].Label) + "do {")
 	*d.current = append(*d.current, stmt{Nested: &statements})
+	d.pc = last.Pc + 1
 	d.emitCondition(condition, doWhileWrap)
 	return l.Follow, nil
 }
@@ -8174,7 +8210,7 @@ func (d *bodyDecompiler) switchStatement(b *block, stop int) (int, error) {
 		broke := []stmt{{Text: "break;"}}
 		clauses = append(clauses, stmt{Text: "default:"}, stmt{Nested: &broke})
 	}
-	d.emit("switch (" + selector.Text + ") {")
+	d.emitAt(table, "switch ("+selector.Text+") {")
 	*d.current = append(*d.current, stmt{Nested: &clauses})
 	d.emit("}")
 	return follow, nil
@@ -8346,7 +8382,7 @@ func (d *bodyDecompiler) throwsMatchException(start int) bool {
 // a single value left for the merge, or a `throw`. Nothing is kept of a try
 // that does not fit.
 func (d *bodyDecompiler) trySwitchExpression(selector expr, bodies []int, keysOf map[int][]int, defaultTarget, follow int, patterns bool) (expr, bool, error) {
-	stackBefore := append([]expr(nil), d.stack...)
+	stackBefore, pcBefore := append([]expr(nil), d.stack...), d.pc
 	statements := d.current
 	statementsBefore := len(*statements)
 	visitedBefore := map[int]bool{}
@@ -8364,7 +8400,7 @@ func (d *bodyDecompiler) trySwitchExpression(selector expr, bodies []int, keysOf
 	restore := func() {
 		d.unbindFrom(boundBefore)
 		d.captured = d.captured[:capturedBefore]
-		d.stack = stackBefore
+		d.stack, d.pc = stackBefore, pcBefore
 		*statements = (*statements)[:statementsBefore]
 		d.visited = visitedBefore
 		d.arms = d.arms[:armsBefore]
@@ -8698,7 +8734,7 @@ func (d *bodyDecompiler) conditional(b *block, stop int) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		d.pushIf(condition, exiting, nil)
+		d.pushIf(b, condition, exiting, nil)
 		return whenFalse, nil
 	}
 	thenStatements, err := d.capture(func() error { return d.structure(whenTrue, follow) })
@@ -8710,14 +8746,16 @@ func (d *bodyDecompiler) conditional(b *block, stop int) (int, error) {
 		return 0, err
 	}
 	if len(thenStatements) == 0 && len(elseStatements) > 0 {
-		d.pushIf(negate(condition), elseStatements, nil)
+		d.pushIf(b, negate(condition), elseStatements, nil)
 		return follow, nil
 	}
-	d.pushIf(condition, thenStatements, elseStatements)
+	d.pushIf(b, condition, thenStatements, elseStatements)
 	return follow, nil
 }
 
-func (d *bodyDecompiler) pushIf(condition expr, thenStatements, elseStatements []stmt) {
+// pushIf writes an `if` after its arms, at the branch that ends b.
+func (d *bodyDecompiler) pushIf(b *block, condition expr, thenStatements, elseStatements []stmt) {
+	d.pc = b.Instructions[len(b.Instructions)-1].Pc + 1
 	if asserted, message, ok := assertFromIf(condition, thenStatements); ok {
 		// Registered like any other condition, not rendered on the spot: a
 		// variable in it can still be retyped, and then the statement is
@@ -9012,7 +9050,7 @@ func (d *bodyDecompiler) chainFrom(
 	if bind != nil && !d.bindLocal(bind, next, steps[0].Pc) {
 		return jump{}, false, nil, nil, nil
 	}
-	stackBefore := append([]expr(nil), d.stack...)
+	stackBefore, pcBefore := append([]expr(nil), d.stack...), d.pc
 	statementsBefore := len(*d.current)
 	takenCount := len(*taken)
 	foldedBefore := make([]int, 0, len(folded))
@@ -9040,7 +9078,7 @@ func (d *bodyDecompiler) chainFrom(
 		return jump{}, false, nil, nil, err
 	}
 	undo := func() {
-		d.stack = stackBefore
+		d.stack, d.pc = stackBefore, pcBefore
 		*d.current = (*d.current)[:statementsBefore]
 		*taken = (*taken)[:takenCount]
 		// Every pattern this fold declared a variable for goes back, its own
@@ -9369,7 +9407,7 @@ func (d *bodyDecompiler) branchExpr(instruction Instruction) (expr, error) {
 // conditional expression, and how a boolean ends up in a variable.
 func (d *bodyDecompiler) tryTernary(condition expr, whenTrue, whenFalse, follow int) (expr, bool, error) {
 	consumed := []int{}
-	before := append([]expr(nil), d.stack...)
+	before, pcBefore := append([]expr(nil), d.stack...), d.pc
 	statements := d.current
 	statementsBefore := len(*statements)
 	boundBefore := len(d.bound)
@@ -9386,7 +9424,7 @@ func (d *bodyDecompiler) tryTernary(condition expr, whenTrue, whenFalse, follow 
 	if !found || len(*statements) != statementsBefore {
 		// An arm may have consumed values that were already on the stack, so the
 		// depth alone does not put it back.
-		d.stack = before
+		d.stack, d.pc = before, pcBefore
 		*statements = (*statements)[:statementsBefore]
 		d.unbindFrom(boundBefore)
 		d.visited = visitedBefore
@@ -9570,11 +9608,11 @@ func (d *bodyDecompiler) valueOfRegion(start, follow int, consumed *[]int) (expr
 				}
 			}
 		}
-		stackBefore := append([]expr(nil), d.stack...)
+		stackBefore, pcBefore := append([]expr(nil), d.stack...), d.pc
 		visitedBefore := maps.Clone(d.visited)
 		armsBefore, capturedBefore := len(d.arms), len(d.captured)
 		restore := func() {
-			d.stack, d.visited, d.arms = stackBefore, visitedBefore, d.arms[:armsBefore]
+			d.stack, d.visited, d.arms, d.pc = stackBefore, visitedBefore, d.arms[:armsBefore], pcBefore
 			d.captured = d.captured[:capturedBefore]
 		}
 		d.visited[start] = true
@@ -9947,6 +9985,7 @@ func (d *bodyDecompiler) step(
 	instruction Instruction, nextPc int, previous, next *Instruction,
 ) error {
 	mnemonic, pc := instruction.Mnemonic, instruction.Pc
+	d.pc = pc + 1
 	pool := d.classFile.Pool
 
 	// Constants.
@@ -11465,7 +11504,11 @@ func methodParts(method Member, classFile *ClassFile, reserved map[string]bool) 
 	if err != nil {
 		return nil, nil, false, err
 	}
-	body, reached, chainCall, err := decompileBody(classFile, code, instructions, locals, localTable, method, isStatic)
+	var marks *bodyLines
+	if classFile.markLines {
+		marks = &bodyLines{}
+	}
+	body, reached, chainCall, err := decompileBody(classFile, code, instructions, locals, localTable, method, isStatic, marks)
 	reconstructed = true
 	if err != nil {
 		var reason *notDecompilable
@@ -11490,13 +11533,31 @@ func methodParts(method Member, classFile *ClassFile, reserved map[string]bool) 
 		// throw that marks every other unreconstructed body would not compile
 		// here - but a class whose static state was never set has to fail where
 		// it is used, not run on with the fields at their defaults.
+		thrown := `throw new UnsupportedOperationException("cappu: not decompiled");`
 		if method.Name == "<clinit>" {
-			body = append(body, `if (true) throw new UnsupportedOperationException("cappu: not decompiled");`)
-		} else {
-			body = append(body, `throw new UnsupportedOperationException("cappu: not decompiled");`)
+			thrown = "if (true) " + thrown
 		}
+		// Every line of a body not written is where it throws.
+		if marks != nil {
+			var all []int
+			for _, entry := range readLineNumbers(code) {
+				all = append(all, entry.Line)
+			}
+			slices.Sort(all)
+			thrown = lineMarker(slices.Compact(all)) + thrown
+		}
+		body = append(body, thrown)
+		marks = nil
 	}
-	return front, append(append([]string{head + " {"}, body...), "}"), reconstructed, nil
+	closing := "}"
+	if marks != nil {
+		perLine, after := attributeLines(readLineNumbers(code), *marks)
+		for i, lines := range perLine {
+			body[i] = lineMarker(lines) + body[i]
+		}
+		closing = lineMarker(after) + closing
+	}
+	return front, append(append([]string{head + " {"}, body...), closing), reconstructed, nil
 }
 
 func decompileBody(
@@ -11507,6 +11568,7 @@ func decompileBody(
 	localTable []localEntry,
 	method Member,
 	isStatic bool,
+	lines *bodyLines,
 ) (body []string, reached []string, chained string, err error) {
 	d := &bodyDecompiler{
 		classFile:   classFile,
@@ -11569,9 +11631,15 @@ func decompileBody(
 		}
 	}
 	body = withHoisted(flattenStatements(d.hoisted), flattenStatements(d.statements), d.chained)
+	if lines != nil {
+		*lines = bodyLines{pcs: linePcs(body, d.statements), written: d.writtenLines}
+	}
 	// Every void method ends in a `return` javac inserted; source does not.
 	if len(body) > 0 && body[len(body)-1] == "return;" {
 		body = body[:len(body)-1]
+		if lines != nil {
+			lines.pcs = lines.pcs[:len(body)]
+		}
 	}
 	// A body that read javac's assertion flag and still names it is a shape the
 	// `assert` was not written back from. That field is javac's and this file
@@ -12082,17 +12150,20 @@ func decompileClassAt(classFile *ClassFile, depth int) (string, int, error) {
 	components := recordComponents(classFile)
 	var bodies [][]string
 	staticInitializerLost := false
+	// The lines of a method this leaves out - a bridge, a lambda's body, what
+	// javac generates - map to the head of the class, unless the method they
+	// are written in holds them as well.
+	var leftOut []int
 	for i := range classFile.Methods {
 		method := classFile.Methods[i]
-		if method.Flags&(accSynthetic|accBridge) != 0 || isGeneratedEnumMember(method, classFile) {
-			continue
-		}
-		if generated != nil && &classFile.Methods[i] == generated {
-			continue
-		}
-		// A record's accessors, its canonical constructor and the three members
-		// `ObjectMethods` builds are the header, written out.
-		if components != nil && isGeneratedRecordMember(method, classFile, components) {
+		if method.Flags&(accSynthetic|accBridge) != 0 || isGeneratedEnumMember(method, classFile) ||
+			generated != nil && &classFile.Methods[i] == generated ||
+			// A record's accessors, its canonical constructor and the three
+			// members `ObjectMethods` builds are the header, written out.
+			components != nil && isGeneratedRecordMember(method, classFile, components) {
+			if classFile.markLines {
+				leftOut = append(leftOut, methodLines(method, classFile)...)
+			}
 			continue
 		}
 		// An outline is of what a class declares; a static initializer has no
@@ -12116,6 +12187,10 @@ func decompileClassAt(classFile *ClassFile, depth int) (string, int, error) {
 	}
 
 	head := classHead(classFile, components, notes)
+	if len(leftOut) > 0 {
+		slices.Sort(leftOut)
+		head = weakLineMarker(slices.Compact(leftOut)) + head
+	}
 	front := notes.front()
 	lines = append(append(lines, front...), head)
 	if isEnumDeclaration(classFile) {
@@ -12164,6 +12239,7 @@ func decompileClassAt(classFile *ClassFile, depth int) (string, int, error) {
 				continue
 			}
 			nested.Siblings, nested.DeclaredNested, nested.outline = classFile.Siblings, true, classFile.outline
+			nested.markLines = classFile.markLines
 			classFile.writes(nested)
 			nested.DeclaredInner = InnerClassFlags(classFile)[name]&accStatic == 0
 			// A class file cannot say `private` or `protected` of itself: the
