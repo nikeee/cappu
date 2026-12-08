@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -212,7 +213,9 @@ type testFinish struct {
 // test-finish per class and per test case below it, read from the launcher's
 // junit-XML reports, and a closing test-report with the counts. A failing, a
 // disabled and an aborted test end with their own status, the passing one
-// with passed; the class fails with its failing test.
+// with passed. A class fails with a failing test, is ignored when all its
+// tests are and skipped when none of them ran, else passes. A test shows its
+// display name, after the method for an invocation.
 func TestTestTasks(t *testing.T) {
 	dir := junitProject(t)
 	write(t, filepath.Join(dir, "src/test/java/p/ReportTest.java"), `package p;
@@ -223,13 +226,28 @@ class ReportTest {
   @Test void fails() { Assertions.assertEquals(1, 2, "nope"); }
   @Disabled("not today") @Test void disabled() {}
   @Test void aborted() { Assumptions.assumeTrue(false, "assume fail"); }
+  @Test @DisplayName("pretty name") void named() {}
+  @org.junit.jupiter.params.ParameterizedTest @org.junit.jupiter.params.provider.ValueSource(ints = {7}) void sized(int n) {}
+}
+`)
+	write(t, filepath.Join(dir, "src/test/java/p/OffTest.java"), `package p;
+import org.junit.jupiter.api.*;
+@Disabled("whole class off") class OffTest {
+  @Test void x() {}
+}
+`)
+	write(t, filepath.Join(dir, "src/test/java/p/NotRunTest.java"), `package p;
+import org.junit.jupiter.api.*;
+class NotRunTest {
+  @Disabled("off") @Test void off() {}
+  @Test void assumed() { Assumptions.assumeTrue(false, "nah"); }
 }
 `)
 	c := start(t, dir)
 	c.call("build/initialize", map[string]any{})
 	test := targetID{URI: pathToURI(dir) + "?id=test"}
 	res, notes := c.call("buildTarget/test", map[string]any{"targets": []targetID{test}, "originId": "o",
-		"dataKind": "scala-test", "data": map[string]any{"testClasses": []map[string]any{{"target": test, "classes": []string{"p.ReportTest"}}}}})
+		"dataKind": "scala-test", "data": map[string]any{"testClasses": []map[string]any{{"target": test, "classes": []string{"p.ReportTest", "p.OffTest", "p.NotRunTest"}}}}})
 	var r struct {
 		StatusCode int `json:"statusCode"`
 	}
@@ -241,8 +259,9 @@ class ReportTest {
 		t.Errorf("compile tasks %q", got)
 	}
 
-	file := pathToURI(filepath.Join(dir, "src/test/java/p/ReportTest.java"))
-	var root, class string
+	file := func(class string) string { return pathToURI(filepath.Join(dir, "src/test/java/p", class+".java")) }
+	var root string
+	classes := map[string]bool{}
 	var report map[string]any
 	finished := map[string]testFinish{}
 	for _, task := range taskNotes(t, notes) {
@@ -259,13 +278,13 @@ class ReportTest {
 		case "test-start":
 			var data testFinish
 			_ = json.Unmarshal(task.Data, &data)
-			if data.DisplayName == "p.ReportTest" {
+			if strings.HasPrefix(data.DisplayName, "p.") {
 				if !slices.Equal(task.TaskID.Parents, []string{root}) {
 					t.Errorf("class task parents %v, want [%s]", task.TaskID.Parents, root)
 				}
-				class = task.TaskID.ID
-			} else if !slices.Equal(task.TaskID.Parents, []string{class}) {
-				t.Errorf("test %s parents %v, want [%s]", data.DisplayName, task.TaskID.Parents, class)
+				classes[task.TaskID.ID] = true
+			} else if len(task.TaskID.Parents) != 1 || !classes[task.TaskID.Parents[0]] {
+				t.Errorf("test %s parents %v, want its class", data.DisplayName, task.TaskID.Parents)
 			}
 		case "test-finish":
 			var data testFinish
@@ -286,15 +305,23 @@ class ReportTest {
 		}
 	}
 	want := map[string]struct {
+		class   string
 		status  int
 		message string
 		line    int
 	}{
-		"p.ReportTest": {2, "", 2},
-		"passes()":     {1, "", 3},
-		"fails()":      {2, "nope ==> expected: <1> but was: <2>", 5},
-		"disabled()":   {3, "not today", 6},
-		"aborted()":    {5, "org.opentest4j.TestAbortedException: Assumption failed: assume fail", 7},
+		"p.ReportTest":     {"ReportTest", 2, "", 2},
+		"passes()":         {"ReportTest", 1, "", 3},
+		"fails()":          {"ReportTest", 2, "nope ==> expected: <1> but was: <2>", 5},
+		"disabled()":       {"ReportTest", 3, "not today", 6},
+		"aborted()":        {"ReportTest", 5, "org.opentest4j.TestAbortedException: Assumption failed: assume fail", 7},
+		"pretty name":      {"ReportTest", 1, "", 8},
+		"sized(int) [1] 7": {"ReportTest", 1, "", 9},
+		"p.OffTest":        {"OffTest", 3, "", 2},
+		"x()":              {"OffTest", 3, "parent was skipped: whole class off", 3},
+		"p.NotRunTest":     {"NotRunTest", 5, "", 2},
+		"off()":            {"NotRunTest", 3, "off", 3},
+		"assumed()":        {"NotRunTest", 5, "org.opentest4j.TestAbortedException: Assumption failed: nah", 4},
 	}
 	for name, w := range want {
 		got, ok := finished[name]
@@ -302,14 +329,14 @@ class ReportTest {
 			t.Errorf("no test-finish for %s", name)
 			continue
 		}
-		if got.Status != w.status || got.Message != w.message || got.Location == nil || got.Location.URI != file || got.Location.Range.Start.Line != w.line {
+		if got.Status != w.status || got.Message != w.message || got.Location == nil || got.Location.URI != file(w.class) || got.Location.Range.Start.Line != w.line {
 			t.Errorf("%s: %+v (location %+v), want status %d, message %q, line %d", name, got, got.Location, w.status, w.message, w.line)
 		}
 	}
 	if len(finished) != len(want) {
 		t.Errorf("test-finish for %d tasks, want %d", len(finished), len(want))
 	}
-	for key, n := range map[string]float64{"passed": 1, "failed": 1, "ignored": 1, "cancelled": 0, "skipped": 1} {
+	for key, n := range map[string]float64{"passed": 3, "failed": 1, "ignored": 3, "cancelled": 0, "skipped": 2} {
 		if report[key] != n {
 			t.Errorf("test-report %s = %v, want %v (%v)", key, report[key], n, report)
 		}

@@ -8,8 +8,9 @@ import (
 )
 
 // What the Console Launcher's legacy junit-XML report (1.12) writes for a
-// passing, a failing, an erroring, a disabled and an aborted test and a
-// parameterized invocation, abridged.
+// passing, a failing, an erroring, a disabled and an aborted test, a
+// parameterized invocation and a test with a @DisplayName, abridged. The
+// display name is a line of each testcase's <system-out>.
 const jupiterReport = `<?xml version="1.0" encoding="UTF-8"?>
 <testsuite name="JUnit Jupiter" tests="6" skipped="2" failures="1" errors="1" time="0.051">
 <properties>
@@ -29,6 +30,16 @@ display-name: aborted()
 <failure message="expected: &lt;true&gt; but was: &lt;false&gt;" type="org.opentest4j.AssertionFailedError"><![CDATA[org.opentest4j.AssertionFailedError: expected: <true> but was: <false>
 	at p.ProbeTest.param(ProbeTest.java:12)
 ]]></failure>
+<system-out><![CDATA[
+unique-id: [engine:junit-jupiter]/[class:p.ProbeTest]/[test-template:param(int)]/[test-template-invocation:#2]
+display-name: [2] 2
+]]></system-out>
+</testcase>
+<testcase name="named()" classname="p.ProbeTest" time="0">
+<system-out><![CDATA[
+unique-id: [engine:junit-jupiter]/[class:p.ProbeTest]/[method:named()]
+display-name: pretty name ✓ <x>
+]]></system-out>
 </testcase>
 <testcase name="deep()" classname="p.ProbeTest$Inner" time="0"/>
 <testcase name="disabled()" classname="p.ProbeTest" time="0">
@@ -65,8 +76,9 @@ func TestReadReports(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []CaseResult{
-		{Class: "p.ProbeTest", Name: "aborted()", Status: CaseSkipped, Message: "org.opentest4j.TestAbortedException: Assumption failed: assume fail"},
-		{Class: "p.ProbeTest", Name: "param(int)[2]", Status: CaseFailed, Message: "expected: <true> but was: <false>"},
+		{Class: "p.ProbeTest", Name: "aborted()", DisplayName: "aborted()", Status: CaseSkipped, Message: "org.opentest4j.TestAbortedException: Assumption failed: assume fail"},
+		{Class: "p.ProbeTest", Name: "param(int)[2]", DisplayName: "[2] 2", Status: CaseFailed, Message: "expected: <true> but was: <false>"},
+		{Class: "p.ProbeTest", Name: "named()", DisplayName: "pretty name ✓ <x>", Status: CasePassed},
 		{Class: "p.ProbeTest$Inner", Name: "deep()", Status: CasePassed},
 		{Class: "p.ProbeTest", Name: "disabled()", Status: CaseIgnored, Message: "not today"},
 		{Class: "p.ProbeTest", Name: "errors()", Status: CaseFailed, Message: "boom"},

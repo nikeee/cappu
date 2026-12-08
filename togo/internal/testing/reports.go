@@ -27,8 +27,12 @@ type CaseResult struct {
 	Class string
 	// Name is the launcher's legacy reporting name: "method()",
 	// "method(int)[2]" for an invocation of a parameterized test.
-	Name   string
-	Status CaseStatus
+	Name string
+	// DisplayName is JUnit's display name of the test: its @DisplayName, an
+	// invocation's "[2] 2", else the same as Name. "" when the testcase has
+	// no display-name line.
+	DisplayName string
+	Status      CaseStatus
 	// Message is the failure's or error's message, the reason a test was
 	// disabled, or the first line of the exception that aborted it.
 	Message string
@@ -41,7 +45,21 @@ type junitSuite struct {
 		Failure *junitProblem `xml:"failure"`
 		Error   *junitProblem `xml:"error"`
 		Skipped *junitProblem `xml:"skipped"`
+		// SystemOut starts with the launcher's "unique-id: ..." and
+		// "display-name: ..." lines, then what the test printed when
+		// output capture is on.
+		SystemOut string `xml:"system-out"`
 	} `xml:"testcase"`
+}
+
+// displayName is the display-name line of a testcase's <system-out>.
+func displayName(systemOut string) string {
+	for line := range strings.Lines(systemOut) {
+		if name, ok := strings.CutPrefix(line, "display-name: "); ok {
+			return strings.TrimRight(name, "\r\n")
+		}
+	}
+	return ""
 }
 
 type junitProblem struct {
@@ -80,7 +98,7 @@ func ReadReports(dir string) ([]CaseResult, error) {
 			continue
 		}
 		for _, c := range suite.Cases {
-			result := CaseResult{Class: c.Class, Name: c.Name}
+			result := CaseResult{Class: c.Class, Name: c.Name, DisplayName: displayName(c.SystemOut)}
 			switch {
 			case c.Failure != nil:
 				result.Status, result.Message = CaseFailed, c.Failure.summary()

@@ -88,7 +88,8 @@ func (s *Server) startCompile(target, originID string, cancelled func() bool) fu
 
 // reportTests sends a test-start and a test-finish for each class of the
 // cases, sorted by name, with its cases below it, and returns the counts
-// of a test-report. A class fails when one of its cases does.
+// of a test-report. A class fails when one of its cases does, is ignored when
+// all of them are, and skipped when none of them ran.
 func (s *Server) reportTests(parent taskID, originID string, cases []testing.CaseResult) map[string]any {
 	cases = slices.Clone(cases)
 	slices.SortStableFunc(cases, func(a, b testing.CaseResult) int {
@@ -109,10 +110,11 @@ func (s *Server) reportTests(parent taskID, originID string, cases []testing.Cas
 			classStart["location"] = classLocation
 		}
 		s.taskStart(classTask, originID, "", "test-start", classStart)
-		classStatus := testPassed
+		statuses := map[int]int{}
 		for _, c := range cases[:n] {
 			task := s.newTask(classTask.ID)
-			start := map[string]any{"displayName": c.Name}
+			name := caseName(c)
+			start := map[string]any{"displayName": name}
 			location := source.location(c.Name)
 			if location != nil {
 				start["location"] = location
@@ -120,9 +122,10 @@ func (s *Server) reportTests(parent taskID, originID string, cases []testing.Cas
 			s.taskStart(task, originID, "", "test-start", start)
 			status, taskStatus := testStatus(c.Status), statusOK
 			if status == testFailed {
-				classStatus, taskStatus = testFailed, statusError
+				taskStatus = statusError
 			}
-			finish := map[string]any{"displayName": c.Name, "status": status}
+			statuses[status]++
+			finish := map[string]any{"displayName": name, "status": status}
 			if c.Message != "" {
 				finish["message"] = c.Message
 			}
@@ -131,6 +134,15 @@ func (s *Server) reportTests(parent taskID, originID string, cases []testing.Cas
 			}
 			s.taskFinish(task, originID, "", taskStatus, "test-finish", finish)
 			counts[c.Status]++
+		}
+		classStatus := testPassed
+		switch {
+		case statuses[testFailed] > 0:
+			classStatus = testFailed
+		case statuses[testIgnored] == n:
+			classStatus = testIgnored
+		case statuses[testIgnored]+statuses[testSkipped] == n:
+			classStatus = testSkipped
 		}
 		classFinish := map[string]any{"displayName": class, "status": classStatus}
 		if classLocation != nil {
@@ -147,6 +159,20 @@ func (s *Server) reportTests(parent taskID, originID string, cases []testing.Cas
 		"passed": counts[testing.CasePassed], "failed": counts[testing.CaseFailed], "ignored": counts[testing.CaseIgnored],
 		"cancelled": 0, "skipped": counts[testing.CaseSkipped],
 	}
+}
+
+// caseName is how a case shows in the client: its display name, after its
+// method for an invocation of a parameterized or dynamic test ("sized(int)
+// [1] 7"), so the invocations of two methods stay apart; its legacy name
+// without one.
+func caseName(c testing.CaseResult) string {
+	if c.DisplayName == "" {
+		return c.Name
+	}
+	if method, _, invocation := strings.Cut(c.Name, ")["); invocation {
+		return method + ") " + c.DisplayName
+	}
+	return c.DisplayName
 }
 
 func testStatus(status testing.CaseStatus) int {
