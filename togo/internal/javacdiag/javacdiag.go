@@ -6,6 +6,7 @@ package javacdiag
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -39,9 +40,19 @@ var (
 // every other char, so the caret's index is the column in Java chars, whatever
 // the console did to the source line's own characters.
 func ParseJavacDiagnostics(stderr string) []CompileDiagnostic {
-	var diagnostics []CompileDiagnostic
-	var leftovers []string
+	diagnostics, leftovers := parse(stderr)
+	if len(diagnostics) == 0 && len(leftovers) > 0 {
+		diagnostics = append(diagnostics, CompileDiagnostic{Severity: "error", Message: strings.Join(leftovers, " ")})
+	}
+	return diagnostics
+}
+
+// parse splits javac's stderr into the located diagnostics and the leftover
+// lines: neither located, nor the source line echoed above a caret, nor
+// indented continuations, nor the summary.
+func parse(stderr string) (diagnostics []CompileDiagnostic, leftovers []string) {
 	lines := strings.Split(stderr, "\n")
+	echo := -1 // the source line of the last located diagnostic
 	for i, line := range lines {
 		if m := locatedRe.FindStringSubmatch(line); m != nil {
 			sev := "error"
@@ -52,16 +63,37 @@ func ParseJavacDiagnostics(stderr string) []CompileDiagnostic {
 			column := 0
 			if i+2 < len(lines) && caretRe.MatchString(lines[i+2]) {
 				column = strings.IndexByte(lines[i+2], '^') + 1
+				echo = i + 1
 			}
 			diagnostics = append(diagnostics, CompileDiagnostic{Severity: sev, File: m[1], Line: ln, Column: column, Message: m[4]})
-		} else if strings.TrimSpace(line) != "" && !leadingSpace.MatchString(line) && !summaryRe.MatchString(line) {
+		} else if i != echo && strings.TrimSpace(line) != "" && !leadingSpace.MatchString(line) && !summaryRe.MatchString(line) {
 			leftovers = append(leftovers, line)
 		}
 	}
-	if len(diagnostics) == 0 && len(leftovers) > 0 {
-		diagnostics = append(diagnostics, CompileDiagnostic{Severity: "error", Message: strings.Join(leftovers, " ")})
+	return diagnostics, leftovers
+}
+
+// ParseJavacFailure parses the stderr of a javac run that failed, which
+// always holds an error: javac also fails over located warnings alone
+// (-Werror prints "error: warnings found and -Werror specified" unlocated).
+// Without a located error the leftover lines, notes left out, become one
+// unlocated error, else fallback does.
+func ParseJavacFailure(stderr, fallback string) []CompileDiagnostic {
+	diagnostics, leftovers := parse(stderr)
+	if slices.ContainsFunc(diagnostics, func(d CompileDiagnostic) bool { return d.Severity == "error" }) {
+		return diagnostics
 	}
-	return diagnostics
+	var reason []string
+	for _, line := range leftovers {
+		if !strings.HasPrefix(line, "Note: ") {
+			reason = append(reason, strings.TrimPrefix(strings.TrimRight(line, "\r"), "error: "))
+		}
+	}
+	message := strings.Join(reason, " ")
+	if message == "" {
+		message = fallback
+	}
+	return append(diagnostics, CompileDiagnostic{Severity: "error", Message: message})
 }
 
 // ParseJavacWarnings parses the stderr of a javac run that succeeded: its

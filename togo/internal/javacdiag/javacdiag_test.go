@@ -71,3 +71,34 @@ func TestParseJavacWarnings(t *testing.T) {
 		t.Errorf("notes only: %+v", got)
 	}
 }
+
+// A failed javac run always holds an error: with -Werror javac fails over
+// located warnings only, and its unlocated lines become the error (notes left
+// out). Without any such line the fallback is the error; a located error
+// needs none.
+func TestParseJavacFailure(t *testing.T) {
+	werror := "" +
+		"/p/M.java:3: warning: [rawtypes] found raw type: List\n" +
+		"class M { List l; }\n" + // the echoed source line is no reason
+		"          ^\n" +
+		"  missing type arguments for generic class List<E>\n" +
+		"error: warnings found and -Werror specified\n" +
+		"Note: Some input files use unchecked or unsafe operations.\n" +
+		"1 error\n" +
+		"1 warning\n"
+	want := []CompileDiagnostic{
+		{Severity: "warning", File: "/p/M.java", Line: 3, Column: 11, Message: "[rawtypes] found raw type: List"},
+		{Severity: "error", Message: "warnings found and -Werror specified"},
+	}
+	if got := ParseJavacFailure(werror, "javac failed"); !slices.Equal(got, want) {
+		t.Errorf("-Werror: %+v, want %+v", got, want)
+	}
+	located := "/p/M.java:1: error: cannot find symbol\n  int x = y;\n          ^\n1 error\n"
+	if got := ParseJavacFailure(located, "javac failed"); len(got) != 1 || got[0].File != "/p/M.java" {
+		t.Errorf("located error: %+v", got)
+	}
+	warnings := "/p/M.java:3: warning: [rawtypes] found raw type: List\n  List l;\n  ^\n1 warning\n"
+	if got := ParseJavacFailure(warnings, "javac failed"); len(got) != 2 || got[1] != (CompileDiagnostic{Severity: "error", Message: "javac failed"}) {
+		t.Errorf("warnings only: %+v", got)
+	}
+}

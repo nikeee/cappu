@@ -14,6 +14,7 @@ import (
 	"github.com/nikeee/cappu/internal/compiler"
 	"github.com/nikeee/cappu/internal/config"
 	"github.com/nikeee/cappu/internal/install"
+	"github.com/nikeee/cappu/internal/javacdiag"
 )
 
 func project(t *testing.T) *config.Config {
@@ -274,6 +275,29 @@ func TestCompileTestsReturnsWarnings(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(TestClassesDir(cfg), "app", "RawTest.class")); err != nil {
 		t.Errorf("the test class: %v", err)
+	}
+}
+
+// With -Werror javac fails over a warning; the test compile reports that as
+// an error, so `cappu test` and the build server do not go on (it used to
+// return the warning alone, which callers took for a passing compile).
+func TestCompileTestsWerrorIsAnError(t *testing.T) {
+	if exec.Command("javac", "-version").Run() != nil {
+		t.Skip("javac not on PATH")
+	}
+	cfg := project(t)
+	cfg.CompilerOptions.JavacOptions = []string{"-Xlint:rawtypes", "-Werror"}
+	test := filepath.Join(cfg.ResolvePath(config.DefaultTestSourcePath), "app", "RawTest.java")
+	if err := os.MkdirAll(filepath.Dir(test), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(test, []byte("package app;\nimport java.util.*;\nclass RawTest { List l; }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	diags := CompileTests(context.Background(), cfg, FindTestSources(cfg))
+	want := javacdiag.CompileDiagnostic{Severity: "error", Message: "warnings found and -Werror specified"}
+	if !slices.Contains(diags, want) || diags[0].Severity != "warning" {
+		t.Errorf("diagnostics %+v, want the warning and %+v", diags, want)
 	}
 }
 
