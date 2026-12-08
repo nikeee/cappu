@@ -663,3 +663,4 @@ maybe the path should just be a directory and default to ./dist?
 - 2026-12-07 16:03 — schließe gelöste issues. kommentiere in cappu-issues, wo es wichtige infos gibt. mach dann weiter. spawne außerdem einen subagent, der permanent an dem decompiler arbeitet. der darf auch gerne subagents spawnen
 - 2026-12-07 20:58 — fable ist alle, mach mit opus weiter
 - 2026-12-07 21:53 — mach weiter
+- 2026-12-08 04:18 — mach weiter
