@@ -64,9 +64,15 @@ func (s *Session) librarySourceOf(classID uint64, fqcn string) *dap.Source {
 
 // findLibrarySource finds the text of the top-level class binary, whose
 // source file is rel within its source tree: in the class path the program
-// runs with, then in the JDK.
-func (s *Session) findLibrarySource(binary, rel string) (librarySource, bool) {
-	src := librarySource{name: path.Base(rel)}
+// runs with, then in the JDK. What it reads (jars, jmods, the VM's answers) is
+// not the adapter's: a panic there means no source, not a dead adapter.
+func (s *Session) findLibrarySource(binary, rel string) (src librarySource, ok bool) {
+	defer func() {
+		if recover() != nil {
+			src, ok = librarySource{}, false
+		}
+	}()
+	src = librarySource{name: path.Base(rel)}
 	if jar := s.jarOf(binary); jar != "" {
 		if sources := sourcesJar(s.cfg, jar); sources != "" && zipHas(sources, rel) {
 			src.archive, src.entry = sources, rel
@@ -239,9 +245,15 @@ func zipHas(path, entry string) bool {
 	return err == nil
 }
 
-// read is the source's text. The decompiler reads whatever someone packed: a
-// class it trips over is this request's error, not the end of the adapter.
+// read is the source's text. The class reader and the decompiler read
+// whatever someone packed: a class they trip over is this request's error,
+// not the end of the adapter (dap.Conn recovers no handler's panic).
 func (src *librarySource) read() (text string, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			text, err = "", fmt.Errorf("%s cannot be read back (%v)", src.name, r)
+		}
+	}()
 	if src.archive != "" {
 		r, err := zip.OpenReader(src.archive)
 		if err != nil {
@@ -260,11 +272,6 @@ func (src *librarySource) read() (text string, err error) {
 	if b == nil {
 		return "", fmt.Errorf("the class of %s cannot be read", src.name)
 	}
-	defer func() {
-		if r := recover(); r != nil {
-			text, err = "", fmt.Errorf("%s cannot be decompiled (%v)", src.name, r)
-		}
-	}()
 	return cli.DecompileToSourceWith(b, siblings)
 }
 

@@ -50,3 +50,13 @@ func TestSourceUnknownReference(t *testing.T) {
 		}
 	}
 }
+
+// Reading a class to decompile reads whatever a jar holds: a panic there is
+// the source request's error, not the end of the adapter.
+func TestSourceReadPanicIsAnError(t *testing.T) {
+	s, _ := attachedSession(t)
+	s.sourceRefs = []librarySource{{name: "Bad.java", class: func() ([]byte, compiler.Siblings) { panic("truncated") }}}
+	if _, err := s.onSource(json.RawMessage(`{"sourceReference": 1}`)); err == nil || !strings.Contains(err.Error(), "Bad.java") {
+		t.Errorf("error %v, want one naming Bad.java", err)
+	}
+}
