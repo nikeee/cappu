@@ -325,7 +325,7 @@ func (s *Session) onLaunch(raw json.RawMessage) (_ any, err error) {
 	}
 	defer func() {
 		if err != nil {
-			s.started = false // nothing runs: the client may launch again
+			s.unclaim() // nothing runs: the client may launch again
 		}
 	}()
 
@@ -378,6 +378,18 @@ func (s *Session) onLaunch(raw json.RawMessage) (_ any, err error) {
 	if err != nil {
 		return nil, err
 	}
+	// Connected before anything waits for the JVM: a failed connection ends
+	// the launch, not the session.
+	var client *jdwp.Client
+	if !args.NoDebug {
+		if client, err = jdwp.Connect("127.0.0.1", launched.Port); err != nil {
+			// The JVM is running (and suspended); kill it so a failed launch
+			// does not leak a frozen process.
+			_ = launched.Cmd.Process.Kill()
+			_ = launched.Cmd.Wait()
+			return nil, err
+		}
+	}
 	s.cmd = launched.Cmd
 
 	var wg sync.WaitGroup
@@ -390,18 +402,9 @@ func (s *Session) onLaunch(raw json.RawMessage) (_ any, err error) {
 		s.conn.SendEvent("exited", dap.ExitedEventBody{ExitCode: launched.Cmd.ProcessState.ExitCode()})
 		s.conn.SendEvent("terminated", nil)
 	}()
-	if args.NoDebug {
-		return struct{}{}, nil
+	if client != nil {
+		s.attach(client, mainClass)
 	}
-
-	client, err := jdwp.Connect("127.0.0.1", launched.Port)
-	if err != nil {
-		// The JVM is running (and suspended); kill it so a failed launch does
-		// not leak a frozen process.
-		_ = launched.Cmd.Process.Kill()
-		return nil, err
-	}
-	s.attach(client, mainClass)
 	return struct{}{}, nil
 }
 
@@ -442,7 +445,7 @@ func (s *Session) launchInTerminal(kind string, noDebug bool, java string, progr
 	go func() {
 		if err := s.attachTerminal(listener, request, noDebug, mainClass); err != nil {
 			s.mu.Lock()
-			s.started = false
+			s.unclaim()
 			s.mu.Unlock()
 			respond(nil, err)
 			return
@@ -556,7 +559,7 @@ func (s *Session) onAttach(raw json.RawMessage) (any, error) {
 			return
 		}
 		if err != nil {
-			s.started = false
+			s.unclaim()
 			respond(nil, fmt.Errorf("could not attach to %s: %w", address, err))
 			return
 		}
@@ -581,6 +584,16 @@ func (s *Session) claimProgram() error {
 	}
 	s.started = true
 	return nil
+}
+
+// unclaim undoes a launch or attach that failed: the next one starts from
+// scratch (an attach reads the VM's class path, a launch of another main class
+// stops on entry in its own). Caller holds s.mu.
+func (s *Session) unclaim() {
+	s.started = false
+	s.classPath, s.classJars = nil, nil
+	s.stopOnEntry, s.mainSignature = false, ""
+	s.cmd, s.terminal = nil, nil
 }
 
 // dialJdwp connects to a JDWP agent and does the handshake, each within

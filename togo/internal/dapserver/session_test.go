@@ -1,10 +1,16 @@
 package dapserver
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -217,5 +223,74 @@ func TestSecondLaunchOrAttachIsRefused(t *testing.T) {
 		if message, _ := response["message"].(string); response["success"] != false || !strings.Contains(message, "already") {
 			t.Errorf("%s after an attach: success %v message %q, want it refused", command, response["success"], message)
 		}
+	}
+}
+
+// syncBuffer is a bytes.Buffer for a dap.Conn to write to from its goroutines.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// A launch that fails leaves the session as it was: nothing of it carries
+// over to the launch or attach the client tries next, and the session goes
+// on. Here the JDWP connection fails: the fake JDK's java announces a port
+// nobody listens on.
+func TestFailedLaunchLeavesNothing(t *testing.T) {
+	javac, err := exec.LookPath("javac")
+	if err != nil || runtime.GOOS == "windows" {
+		t.Skip("needs javac and a shell")
+	}
+	closed, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := closed.Addr().(*net.TCPAddr).Port
+	_ = closed.Close()
+	jdk := t.TempDir()
+	writeFiles(t, jdk, map[string]string{
+		"bin/javac": "#!/bin/sh\nexec '" + javac + "' \"$@\"\n",
+		"bin/java":  fmt.Sprintf("#!/bin/sh\necho 'Listening for transport dt_socket at address: %d'\nexec sleep 30\n", port),
+	})
+	for _, name := range []string{"javac", "java"} {
+		if err := os.Chmod(filepath.Join(jdk, "bin", name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"cappu.json":               fmt.Sprintf(`{ "compilerOptions": { "javac": %q } }`, filepath.Join(jdk, "bin", "javac")),
+		"src/main/java/app/M.java": "package app;\npublic class M { public static void main(String[] a) {} }\n",
+	})
+	cfg, err := config.Load("", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := &syncBuffer{}
+	s := NewSession(dap.NewConn(&io.PipeReader{}, out), cfg)
+	if _, err := s.onLaunch(json.RawMessage(`{"stopOnEntry": true}`)); err == nil {
+		t.Fatal("the launch succeeded")
+	}
+	s.mu.Lock()
+	if s.started || s.classPath != nil || s.stopOnEntry || s.mainSignature != "" || s.cmd != nil {
+		t.Errorf("after a failed launch: started %v classPath %v stopOnEntry %v mainSignature %q cmd %v",
+			s.started, s.classPath, s.stopOnEntry, s.mainSignature, s.cmd)
+	}
+	s.mu.Unlock()
+	time.Sleep(500 * time.Millisecond) // what an ended debuggee sends comes at once
+	if text := out.String(); strings.Contains(text, `"terminated"`) || strings.Contains(text, `"exited"`) {
+		t.Errorf("a failed launch ended the session: %s", text)
 	}
 }
