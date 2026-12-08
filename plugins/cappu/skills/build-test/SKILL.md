@@ -129,7 +129,9 @@ supported. Test results and `jacoco.exec` land in `testOptions.reportsDir`.
 With `GITHUB_ACTIONS=true`, `FORGEJO_ACTIONS=true` or `GITEA_ACTIONS=true`,
 diagnostics and unformatted files are additionally printed as
 `::error file=...,line=...,col=...::message` (`col` only when the column is
-known) so the platform annotates the diff. A bare
+known) so the platform annotates the diff. GitHub shows only 10 warning and
+10 error annotations per step, so a command emits at most 10 of each; the
+rest are still in the log. A bare
 `CI=true` does not trigger this. The `ci-release` skill has the full pipeline.
 
 ## Gotchas checklist
