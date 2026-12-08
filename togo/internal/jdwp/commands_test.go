@@ -55,6 +55,17 @@ func TestThreadFrameCount(t *testing.T) {
 	}
 }
 
+func TestThreadSuspendCount(t *testing.T) {
+	c := replyTo(t, 11, 12, func(r *Reader) {
+		if id := r.ID(8); id != 0x7 {
+			t.Errorf("thread id %x", id)
+		}
+	}, func(w *Writer) { w.I4(2) })
+	if got, err := ThreadSuspendCount(c, 0x7); err != nil || got != 2 {
+		t.Fatalf("got %d err %v", got, err)
+	}
+}
+
 // A step request carries its class filters as ClassExclude modifiers (kind 6,
 // a class name pattern) after the Step modifier.
 func TestEventRequestSetStepWithClassExclude(t *testing.T) {

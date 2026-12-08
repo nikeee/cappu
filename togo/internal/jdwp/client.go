@@ -19,9 +19,10 @@ type Error struct{ Code uint16 }
 
 func (e *Error) Error() string { return fmt.Sprintf("JDWP error %d", e.Code) }
 
-type reply struct {
-	data []byte
-	err  error
+// Reply is the answer to a command started with SendAsync.
+type Reply struct {
+	Data []byte
+	Err  error
 }
 
 // Client is a connected JDWP debugger client.
@@ -29,7 +30,7 @@ type Client struct {
 	conn    net.Conn
 	mu      sync.Mutex
 	nextID  uint32
-	pending map[uint32]chan reply
+	pending map[uint32]chan Reply
 	onEvent func([]byte)
 	// early are the events that arrived before OnEvent was called: the VM
 	// reports its start right after the handshake.
@@ -55,7 +56,7 @@ func Connect(host string, port int) (*Client, error) {
 
 // Attach drives the handshake + ID-size negotiation over an open connection.
 func Attach(conn net.Conn) (*Client, error) {
-	c := &Client{conn: conn, nextID: 1, pending: map[uint32]chan reply{}, done: make(chan struct{}), IDSizes: DefaultIDSizes}
+	c := &Client{conn: conn, nextID: 1, pending: map[uint32]chan Reply{}, done: make(chan struct{}), IDSizes: DefaultIDSizes}
 	if _, err := conn.Write([]byte(Handshake)); err != nil {
 		return nil, err
 	}
@@ -87,6 +88,18 @@ func (c *Client) OnEvent(fn func([]byte)) {
 
 // Send issues a command and returns the reply body (an *Error on a non-zero code).
 func (c *Client) Send(set, cmd byte, data []byte) ([]byte, error) {
+	ch, err := c.SendAsync(set, cmd, data)
+	if err != nil {
+		return nil, err
+	}
+	r := <-ch
+	return r.Data, r.Err
+}
+
+// SendAsync issues a command and returns the channel its reply arrives on, for
+// a command the VM may take arbitrarily long to answer (a method invocation):
+// the caller decides how long to wait.
+func (c *Client) SendAsync(set, cmd byte, data []byte) (<-chan Reply, error) {
 	c.mu.Lock()
 	if c.closed {
 		err := c.closeErr
@@ -95,7 +108,7 @@ func (c *Client) Send(set, cmd byte, data []byte) ([]byte, error) {
 	}
 	id := c.nextID
 	c.nextID++
-	ch := make(chan reply, 1)
+	ch := make(chan Reply, 1)
 	c.pending[id] = ch
 	c.mu.Unlock()
 
@@ -105,8 +118,7 @@ func (c *Client) Send(set, cmd byte, data []byte) ([]byte, error) {
 		c.mu.Unlock()
 		return nil, err
 	}
-	r := <-ch
-	return r.data, r.err
+	return ch, nil
 }
 
 // Close ends the connection.
@@ -161,9 +173,9 @@ func (c *Client) handle(p Packet) {
 			return
 		}
 		if p.ErrorCode != 0 {
-			ch <- reply{err: &Error{Code: p.ErrorCode}}
+			ch <- Reply{Err: &Error{Code: p.ErrorCode}}
 		} else {
-			ch <- reply{data: p.Data}
+			ch <- Reply{Data: p.Data}
 		}
 		return
 	}
@@ -190,9 +202,9 @@ func (c *Client) fail(err error) {
 	c.closeErr = err
 	close(c.done)
 	pending := c.pending
-	c.pending = map[uint32]chan reply{}
+	c.pending = map[uint32]chan Reply{}
 	c.mu.Unlock()
 	for _, ch := range pending {
-		ch <- reply{err: err}
+		ch <- Reply{Err: err}
 	}
 }

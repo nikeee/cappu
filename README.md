@@ -163,6 +163,10 @@ A launch builds the program like `cappu compile` does (annotation processors inc
 
 The language server puts code lenses above a `main` method ("Run", "Debug": the extension launches that class this way, "Run" without debugging) and above a test class and a test method ("Run test": `cappu test --class` / `--method` for it, run as a task). The `main` lenses appear in the `sourcePaths` (what a launch compiles), the test lenses in `src/test/java`. The client has to run their commands (`cappu.run` and `cappu.debug` with the document URI and the main class, `cappu.runTest` with the document URI, the class and, for one method, its name), so the server sends these lenses only to a client that asks for them with `"runLenses": true` in its `initializationOptions`; the extension does.
 
+Breakpoints take a condition (a Java expression), a hit count (`5`, `> 5`, `% 5`) and a log message (`i={i}`: a logpoint, it prints and goes on; `\{` is a literal brace, `\\` a backslash). The "Uncaught Exceptions" and "Caught Exceptions" breakpoints stop where an exception is thrown; an unverified breakpoint says why on hover.
+
+Watch expressions, hovers and the debug console evaluate Java expressions in the selected stack frame: names and field paths (`order.customer.name`, `arr[3]`, `arr.length`, `Config.DEFAULT`), operators, and method calls (`list.size()`, `order.total()`), which run in the program with the other threads suspended and are given up on after 5 seconds. A hover never calls a method. Assignments, `new` and lambdas are not evaluated.
+
 Steps do not stop in the JDK's classes. `dapOptions.stepFilters` in `cappu.json` replaces that list (default `["java.*", "javax.*", "jdk.*", "sun.*"]`, `[]` to step into everything).
 
 ### BSP Server

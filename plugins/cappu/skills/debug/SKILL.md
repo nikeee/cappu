@@ -1,6 +1,6 @@
 ---
 name: debug
-description: "Use when you need to debug a running Java program in a cappu project with breakpoints, stepping and local variable inspection by driving cappu dap over the Debug Adapter Protocol, or when configuring debug launches (mainClass, args, vmArgs, env, cwd, stopOnEntry, noDebug, console, assertions, step filters). Not for compile errors or failing tests without a debugger - see build-test."
+description: "Use when you need to debug a running Java program in a cappu project with breakpoints (conditional, hit count, logpoints, exceptions), stepping, variable inspection and expression evaluation by driving cappu dap over the Debug Adapter Protocol, or when configuring debug launches (mainClass, args, vmArgs, env, cwd, stopOnEntry, noDebug, console, assertions, step filters). Not for compile errors or failing tests without a debugger - see build-test."
 ---
 
 # Debug a cappu project over DAP
@@ -9,9 +9,12 @@ description: "Use when you need to debug a running Java program in a cappu proje
 debug info (the same javac run as `cappu compile`, annotation processors
 included; a `-g:none` in `javacOptions` does not apply to it), launches the main class under JDWP itself, and bridges breakpoints,
 stepping, stack frames and variables. Launch only, no attach. Advertised
-capabilities are `configurationDone`, `terminate` and `setVariable`: no
-conditional breakpoints, no `evaluate` or watch expressions, no hit counts.
-You read state through `variables` and change it with `setVariable`. VS Code
+capabilities are `configurationDone`, `terminate`, `setVariable`,
+`evaluateForHovers`, `conditionalBreakpoints`, `hitConditionalBreakpoints`,
+`logPoints`, `exceptionInfoRequest` and the `exceptionBreakpointFilters`
+`caught` and `uncaught`.
+You read state through `variables` and `evaluate` and change it with
+`setVariable`. VS Code
 gets a `cappu` debugger type from cappu's `vscode-extension/`; from an agent
 you drive the protocol yourself, and a runnable Node client is in
 `references/dap-client.md`.
@@ -35,11 +38,11 @@ the trace are usually enough.
    |---|---|---|
    | 1 | `initialize` `{ adapterID: "cappu" }` | then wait for the `initialized` event |
    | 2 | `launch` `{ mainClass?, args?, vmArgs?, classPath?, env?, cwd?, stopOnEntry?, noDebug?, console? }` | compiles and starts the JVM suspended |
-   | 3 | `setBreakpoints` `{ source: { path: "/abs/App.java" }, breakpoints: [{ line: 8 }] }` | absolute path; one request per file, it replaces that file's breakpoints. Each answer has `verified` and the `line` it bound to; lines in nested, anonymous and local classes and lambdas work, and one whose class is not loaded yet is `verified: false` until a `breakpoint` event (`reason: "changed"`) reports it |
+   | 3 | `setBreakpoints` `{ source: { path: "/abs/App.java" }, breakpoints: [{ line: 8 }] }` | absolute path; one request per file, it replaces that file's breakpoints. Each answer has `verified` and the `line` it bound to; lines in nested, anonymous and local classes and lambdas work, and one whose class is not loaded yet is `verified: false` with a `message` saying why, until a `breakpoint` event (`reason: "changed"`) reports it. A breakpoint also takes `condition`, `hitCondition` and `logMessage`, see "Conditions, hit counts and logpoints"; `setExceptionBreakpoints { filters }` goes here too, see "Exception breakpoints" |
    | 4 | `configurationDone` | the program runs |
-   | 5 | wait for `stopped` | `body.reason` is `breakpoint`, `entry` or `step`; `body.threadId` |
+   | 5 | wait for `stopped` | `body.reason` is `breakpoint`, `entry`, `step` or `exception`; `body.threadId` |
    | 6 | `threads`, `stackTrace { threadId, startFrame?, levels? }`, `scopes { frameId }`, `variables { variablesReference }` | frame `name` is `pkg.Class.method`, `line` is 1-based, `column` is the first column (1, or 0 after `initialize { columnsStartAt1: false }`); `levels` frames from `startFrame` are returned (all without `levels`), `totalFrames` is the depth of the whole stack; variables are `name`/`value`/`type` strings, see "Inspecting values" |
-   | 7 | `next { threadId }`, `stepIn`, `stepOut` or `continue { threadId }` | a step yields another `stopped` with reason `step`, see "Stepping" |
+   | 7 | `next { threadId }`, `stepIn`, `stepOut` or `continue { threadId }` | a step yields another `stopped` with reason `step`, see "Stepping". Either resumes every thread, from a `pause` too. A breakpoint that another thread hit while you looked at a stop waits for it to end and then is a `stopped` of its own, right after the response |
    | 8 | wait for `terminated`, then `disconnect`, then close stdin | program stdout arrives as `output` events during the run |
 
 4. **Stop cleanly.** The JVM exits when the program ends; after `disconnect`
@@ -63,10 +66,18 @@ the trace are usually enough.
   `Infinity`), `null`, arrays as `int[3]`, boxed primitives as their value
   (`42`), enum constants by name (`GREEN`), common `java.util` collections and
   maps with their size, `java.util.ArrayList (size=3)`, anything else as
-  `pkg.Type@<id>`. The size is read from fields, no code runs in the program,
-  so other implementations (`ArrayDeque`, `ConcurrentHashMap`, `List.of(x)`,
-  `Collections.emptyList()`, `Arrays.asList`, map views) stay `pkg.Type@<id>`:
-  expand them.
+  `pkg.Type@<id>`. The size is read from fields where the class keeps it in
+  one. For a fixed list of JDK classes that do not (`ArrayDeque`,
+  `ConcurrentHashMap`, `CopyOnWriteArrayList`, `List.of`/`Set.of`/`Map.of`,
+  `Collections.emptyList()` and `singleton...`, `Arrays.asList`, the key, value
+  and entry views of a `HashMap`) the adapter calls `size()` in the program,
+  on a thread that stopped at a breakpoint, step or exception. No other code
+  runs for a summary: a collection class of the project, a
+  `Collections.unmodifiable...`/`synchronized...` wrapper and a blocking queue
+  stay `pkg.Type@<id>` (expand them, or `evaluate` their `size()`), and so
+  does everything in the frames of a thread that did not stop at an event
+  (after `pause`, or another thread than the one that hit the breakpoint) and
+  in a `hover` evaluation.
 - **`setVariable { variablesReference, name, value }`** on the `Locals` or
   `Statics` scope or on an expanded object changes a local or a field. `value`
   is a Java literal for a primitive (`5`, `true`, `'c'`, `1.5`, `7L`); for an
@@ -74,6 +85,111 @@ the trace are usually enough.
   `String`, `Object`, `CharSequence`, `Comparable` or `Serializable`. `this`,
   `final` fields and array elements cannot be set, and nothing is evaluated: no
   `new`, no calls, no other variable's name.
+
+## Conditions, hit counts and logpoints
+
+Fields of a breakpoint in `setBreakpoints`, next to `line`:
+
+- **`condition`**: a boolean Java expression, evaluated in the frame each time
+  the line is reached (see "Evaluating expressions"; method calls are allowed
+  and run in the program). The program only stops when it is `true`. A
+  condition that fails to evaluate (an unknown name, a thrown exception, a
+  non-boolean) stops, and an `output` event (`category: "console"`) says why.
+- **`hitCondition`**: `"5"` or `"== 5"` stops at the fifth hit only, `"> 5"`,
+  `">= 5"`, `"< 5"`, `"<= 5"` compare the hit number, `"% 5"` stops at every
+  fifth hit. With a `condition`, only the hits where it holds are counted.
+  The counters start again with every `setBreakpoints` for the file. A count
+  is at most 2147483647. A plain
+  count without a condition is counted by the JVM per code location: on a line
+  with code in several methods (a lambda and the method around it) each
+  counts on its own.
+- **`logMessage`**: makes it a logpoint. It never stops; when `condition` and
+  `hitCondition` let it through, the message arrives as an `output` event
+  (`category: "console"`) with every `{expression}` replaced by its value:
+  strings without quotes, objects by their `toString()`, arrays as `int[3]`.
+  An expression that fails stays as `{expr: reason}`; `{}` is text. A brace
+  in a string or char literal of an expression does not end it
+  (`{s.equals("}")}`); `\{` and `\}` are literal braces, `\\` is a
+  backslash (`\\{i}` is a backslash and the value of `i`).
+- A `condition` that is no Java expression or a `hitCondition` of another form
+  is not set: the breakpoint is answered `verified: false` with the reason in
+  `message`.
+
+`message` of an unverified breakpoint is one of: the program is not running
+under the debugger (before `launch`, or `noDebug`), the class of the line is
+not loaded yet (a `breakpoint` event follows when it loads), or no executable
+code on this line in the classes loaded so far.
+
+## Exception breakpoints
+
+`setExceptionBreakpoints { filters: [...] }` with `"uncaught"` (an exception
+nothing catches; the client's default according to `initialize`), `"caught"`
+(one the program catches) or both; `[]` switches them off. It can be sent
+before `launch` and at any stop. Without it an uncaught exception just ends
+the program with its stack trace on stderr.
+
+- The program stops where the exception is thrown: `stopped` with `reason:
+  "exception"`, `description: "Paused on <class>"`, `text: <message>`. The top
+  frame is the throwing one, which is JDK code for an exception the JDK throws
+  (`Integer.parseInt`); its locals and `evaluate` work as at a breakpoint.
+- `exceptionInfo { threadId }` answers `exceptionId` (the class name),
+  `description` (the message), `breakMode` (`"unhandled"` for an uncaught one,
+  `"always"` for a caught one) and `details { typeName, fullTypeName, message,
+  stackTrace }`. It fails for a thread that is not stopped at an exception.
+- With `"caught"`, exceptions that classes of `dapOptions.stepFilters` (the
+  JDK by default) both throw and catch are passed over: the JDK throws and
+  catches its own all the time. One the program throws stops even when the
+  JDK catches it (a task's exception, kept by an executor for `Future.get`).
+  With `stepFilters: []` every one of them stops.
+- "Uncaught" is the JVM's judgement at the throw: an exception that passes
+  through native frames on its way to a handler (a method called by
+  reflection) is reported as uncaught.
+
+## Evaluating expressions
+
+`evaluate { expression, frameId, context }` evaluates a Java expression in a
+stack frame of a stopped thread (`frameId` from `stackTrace`; without one the
+request fails). The answer is `result`, `type` and, for an object or array, a
+`variablesReference` (and `indexedVariables`) to expand like a variable.
+
+- **Names**: the frame's locals, `this`, fields of `this` and of enclosing
+  instances, locals captured by a lambda or an anonymous class, static fields,
+  and classes by simple name (nested, same package, imported by the frame's
+  source file, `java.lang`) or qualified name: `x`, `this.items`,
+  `order.customer.name`, `arr[3]`, `arr.length`, `Config.DEFAULT`,
+  `java.lang.Integer.MAX_VALUE`. Private fields are readable. A class the
+  program has not loaded yet cannot be named.
+- **Operators**: arithmetic, shifts, bitwise, comparisons, `==`/`!=`, `&&`,
+  `||`, `!`, `?:`, string `+`, `instanceof`, casts, with Java's promotion,
+  wrapping and unboxing.
+- **Method calls** run in the program, on the frame's thread, with every other
+  thread suspended: `list.size()`, `order.total()`, `name.equals("x")`,
+  `Math.max(a, b)`, `helper(x)`. Their side effects are real. An unqualified
+  call goes to the innermost class around the frame that has a method of that
+  name (an inner class calls its enclosing instance's methods; a private
+  method of a superclass is not one the class has). Overloads are
+  chosen like javac does, but by the runtime types of the arguments: first
+  without boxing, then with it; of the ones that fit, the one whose parameters
+  are exactly those types, else the most specific; when several remain, the
+  call fails as ambiguous. A field that the declared type lacks is looked up
+  in the runtime type, so `list.get(0).name` reads the element's field
+  although `get` is erased to return `Object`; when a class there hides a
+  field of that name of its superclass, javac's choice depends on the erased
+  type argument, and the evaluation fails: cast the value (`((Base)
+  box.value).x`). A thrown exception is the request's error (`java.lang.IllegalStateException: boom`).
+  A call that does not return within 5 seconds fails (it may need a lock a
+  suspended thread holds); the thread keeps running it, so until it returns
+  its frames cannot be read, and further calls and steps on it are refused
+  (`an earlier call on this thread has not returned yet`).
+  While a call runs, every other request waits for it, up to those 5 seconds.
+  Calls need a thread that stopped at a breakpoint, step or exception, not one
+  stopped by `pause`. A breakpoint inside a called method does not stop.
+- **`context: "hover"`** never calls a method (no side effects): a call, and a
+  string `+` that would need `toString()`, fail. Every other context (`watch`,
+  `repl`, ...) evaluates fully.
+- **Not evaluated**: assignments, `++`/`--`, `new`, lambdas, method references,
+  switch expressions, class literals, text blocks, varargs calls, array types
+  in casts and `instanceof`, `Outer.this`.
 
 ## Stepping
 
@@ -94,6 +210,10 @@ is source to show:
   from a callback it called, leaves it in one go and stops in its caller: the
   callback's further calls from that frame are not stepped into, set a
   breakpoint for those.
+
+One step is under way at a time. When another thread stops before a step has
+ended (a breakpoint), the step stays under way until the next step, which
+drops it.
 
 ## Launch request fields
 
@@ -139,7 +259,7 @@ Project-wide assertions: `{ "dapOptions": { "enableAssertions": true } }` in
 ## Troubleshooting
 
 - **No `stopped` event**: the breakpoint path was relative, or the line has no
-  executable code. A line without code inside a method (its header, a blank or
+  executable code (the breakpoint's `message` says which). A line without code inside a method (its header, a blank or
   comment line) moves to the next line with code of that same method, and the
   answer's `line` says where. It then stops in that method only. A line outside
   any method (between members, a field without initializer) is never moved into
@@ -159,6 +279,6 @@ Project-wide assertions: `{ "dapOptions": { "enableAssertions": true } }` in
 
 - [ ] Breakpoints after `launch`, before `configurationDone`.
 - [ ] Absolute `source.path`, executable line.
-- [ ] No `evaluate`; inspect via `scopes` and `variables`, change via `setVariable`.
+- [ ] `evaluate` needs a `frameId`; it reads and calls, it does not assign: change state via `setVariable`.
 - [ ] Launch only; attaching to a running JVM is not possible.
 - [ ] `disconnect`, then close stdin, so the adapter process exits.

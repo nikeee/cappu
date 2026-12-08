@@ -347,7 +347,9 @@ func MethodLineTableCmd(c *Client, classID, methodID uint64) (LineTable, error) 
 // --- EventRequest -----------------------------------------------------------
 
 // Modifier is one EventRequest.Set modifier; the wire payload depends on Kind
-// (Count, ClassMatch, SourceNameMatch, LocationOnly or Step).
+// (Count, ClassMatch, SourceNameMatch, LocationOnly, ExceptionOnly or Step).
+// ExceptionOnly reports every exception class; Caught and Uncaught choose
+// which throws.
 type Modifier struct {
 	Kind      byte
 	Count     int32
@@ -356,6 +358,8 @@ type Modifier struct {
 	ThreadID  uint64
 	StepSize  int32
 	StepDepth int32
+	Caught    bool
+	Uncaught  bool
 }
 
 func writeModifier(w *Writer, s IDSizes, m Modifier) {
@@ -367,6 +371,8 @@ func writeModifier(w *Writer, s IDSizes, m Modifier) {
 		w.String(m.Pattern)
 	case ModLocationOnly:
 		writeLocation(w, s, m.Location)
+	case ModExceptionOnly:
+		w.ID(0, s.ReferenceTypeID).Bool(m.Caught).Bool(m.Uncaught)
 	case ModStep:
 		w.ID(m.ThreadID, s.ObjectID).I4(m.StepSize).I4(m.StepDepth)
 	}
@@ -629,4 +635,104 @@ func StringValue(c *Client, stringID uint64) (string, error) {
 		return "", err
 	}
 	return NewReader(data).String(), nil
+}
+
+// --- Method invocation ------------------------------------------------------
+
+func writeInvoke(w *Writer, s IDSizes, methodID uint64, args []Value) {
+	w.ID(methodID, s.MethodID).I4(int32(len(args)))
+	for _, a := range args {
+		WriteValue(w, s, a)
+	}
+	w.I4(InvokeSingleThreaded)
+}
+
+// ObjectInvokeMethod starts an instance method on a thread that an event
+// suspended; only that thread runs. classID is the type that declares the
+// method. The reply (DecodeInvokeReply) comes when the method returns, which
+// it may never do: another, suspended thread can hold a lock it needs.
+func ObjectInvokeMethod(c *Client, objectID, threadID, classID, methodID uint64, args []Value) (<-chan Reply, error) {
+	w := &Writer{}
+	w.ID(objectID, c.IDSizes.ObjectID).ID(threadID, c.IDSizes.ObjectID).ID(classID, c.IDSizes.ReferenceTypeID)
+	writeInvoke(w, c.IDSizes, methodID, args)
+	return c.SendAsync(CSObjectReference, ORInvokeMethod, w.Buffer())
+}
+
+// StaticInvokeMethod is ObjectInvokeMethod for a static method of a class or
+// (refTypeTag TypeTagInterface) of an interface.
+func StaticInvokeMethod(c *Client, refTypeTag byte, classID, threadID, methodID uint64, args []Value) (<-chan Reply, error) {
+	w := &Writer{}
+	w.ID(classID, c.IDSizes.ReferenceTypeID).ID(threadID, c.IDSizes.ObjectID)
+	writeInvoke(w, c.IDSizes, methodID, args)
+	if refTypeTag == TypeTagInterface {
+		return c.SendAsync(CSInterfaceType, ITInvokeMethod, w.Buffer())
+	}
+	return c.SendAsync(CSClassType, CTInvokeMethod, w.Buffer())
+}
+
+// DecodeInvokeReply reads an invocation's reply: the returned value, and the
+// exception the method threw (0 when it returned).
+func DecodeInvokeReply(data []byte, s IDSizes) (value Value, exception uint64) {
+	r := NewReader(data)
+	value = ReadValue(r, s)
+	r.U1() // the tag of the exception object
+	return value, r.ID(s.ObjectID)
+}
+
+// ThreadSuspend adds a suspension to a thread.
+func ThreadSuspend(c *Client, threadID uint64) error {
+	w := &Writer{}
+	w.ID(threadID, c.IDSizes.ObjectID)
+	_, err := c.Send(CSThreadReference, TRSuspend, w.Buffer())
+	return err
+}
+
+// ThreadResume undoes one suspension of a thread.
+func ThreadResume(c *Client, threadID uint64) error {
+	w := &Writer{}
+	w.ID(threadID, c.IDSizes.ObjectID)
+	_, err := c.Send(CSThreadReference, TRResume, w.Buffer())
+	return err
+}
+
+// ThreadSuspendCount is the number of suspensions a thread has.
+func ThreadSuspendCount(c *Client, threadID uint64) (int32, error) {
+	w := &Writer{}
+	w.ID(threadID, c.IDSizes.ObjectID)
+	data, err := c.Send(CSThreadReference, TRSuspendCount, w.Buffer())
+	if err != nil {
+		return 0, err
+	}
+	return NewReader(data).I4(), nil
+}
+
+// ReferenceTypeInterfaces are the interfaces a class implements or an
+// interface extends directly.
+func ReferenceTypeInterfaces(c *Client, classID uint64) ([]uint64, error) {
+	w := &Writer{}
+	w.ID(classID, c.IDSizes.ReferenceTypeID)
+	data, err := c.Send(CSReferenceType, RTInterfaces, w.Buffer())
+	if err != nil {
+		return nil, err
+	}
+	r := NewReader(data)
+	n := int(r.U4())
+	ids := make([]uint64, n)
+	for i := range n {
+		ids[i] = r.ID(c.IDSizes.ReferenceTypeID)
+	}
+	return ids, nil
+}
+
+// SetCollection keeps the VM from collecting an object the debugger holds only
+// by id (disabled), or lets it again.
+func SetCollection(c *Client, objectID uint64, disabled bool) error {
+	w := &Writer{}
+	w.ID(objectID, c.IDSizes.ObjectID)
+	cmd := OREnableCollection
+	if disabled {
+		cmd = ORDisableCollection
+	}
+	_, err := c.Send(CSObjectReference, cmd, w.Buffer())
+	return err
 }

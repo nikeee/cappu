@@ -693,6 +693,104 @@ stay byte-comparable, like the LSP pair.
   as local slot 0: drop it from the locals when showing
   `StackFrame.ThisObject`. Never reuse a `variablesReference` number after a
   stop: a stale one would name (and `setVariable` would write) another object.
+- **`InvokeMethod` un-suspends a thread; four things follow** (`invoke.go`).
+  (1) The reply comes when the method returns, which with
+  `INVOKE_SINGLE_THREADED` it may never do (a suspended thread holds the lock
+  it needs), and an invocation cannot be cancelled: send it with
+  `Client.SendAsync` and bound the wait. The reply still comes some day; the
+  VM suspends the thread again **before** it sends it, so if the client has
+  resumed the program meanwhile, a `ThreadReference.Resume` on that late reply
+  is what keeps the thread from staying suspended forever. (2) The method's
+  events (a `ClassPrepare` with `SuspendAll` for a class it loads, a
+  breakpoint in it) arrive while the handler holds the session mutex for the
+  wait, and the method does not go on before they are handled and the VM is
+  resumed: the wait selects on a notify channel and drains the event queue
+  itself, and `processEvents` takes events off the queue only under the mutex.
+  A `VirtualMachine.Resume` is right for them: it takes one suspension off
+  every thread, the invoking one runs, the others keep the one of the stop.
+  (3) The thread's `frameID`s are dead afterwards (INVALID_FRAMEID, error 30):
+  a frame handle keeps its depth and is re-read (`freshFrame`). (4) The VM does
+  not type-check invocation arguments any more than `SetValues` values, and
+  an object only the debugger holds (a result, a `CreateString`) can be
+  collected by the next invocation: check argument types against the
+  parameter signatures, and `DisableCollection` such objects until the resume.
+- **Every event with `SuspendAll` adds a suspension to every thread, and an
+  invocation takes off one.** Two threads that hit breakpoints at the same
+  moment each report their event, so both end up suspended twice, the second
+  time whenever the VM gets to the second event: before, during or after an
+  `InvokeMethod` for the first one's condition, which then never starts
+  (timeout) or stops half way. Asking `ThreadReference.SuspendCount` first
+  cannot be right: the answer does not say whether the second event's
+  suspension is in it. The session counts instead (`Session.held`: +1 per
+  `SuspendAll` composite it handles, -1 per `VirtualMachine.Resume`), takes
+  `held - 1` suspensions off the thread before the call and one more for
+  every other thread's composite that is queued or comes in during the wait
+  (`ThreadReference.Resume`, right whether the method has not started, is
+  half way or has returned), and puts them all back after it
+  (`ThreadReference.Suspend`). Those composites stay queued until the call is
+  over; handling one in the wait would answer it with a VM resume that
+  resumes the invoking thread a second time, and the `Suspend` that puts its
+  share back then holds a running thread for good (seen as a program that
+  never ends, once in 15 runs). An event that stops nothing (a false
+  condition, a logpoint, a caught exception the JDK handles) is answered with
+  exactly one `VirtualMachine.Resume`.
+- **A stop holds every other suspending event back until the client
+  resumes.** The other thread's event that a call lets in (the `size()` of a
+  summary is enough) is no stop of its own while the client looks at the
+  first: handled, it took the first stop's frames away, sent a second
+  `stopped`, and the one `continue` the client sends then took off one of two
+  suspensions: the VM stayed suspended for good. So from a `stopped` (`Session.inStop`) such composites
+  stay at the head of the queue (`Session.waiting`), the invocation code
+  takes their shares off a calling thread as for any queued composite, and
+  `continue`/a step resumes until `held` is 0 (a `pause` on top of a stop
+  included) and hands them to `processEvents` with `conn.AfterResponse`: a
+  `stopped` of one of them before the `continue` response would be overtaken
+  by the client's own "continued". A held composite is matched against the
+  breakpoints and filters in effect when it is handled, by its location and
+  the kind of exception, not by its request id: the client sends a file's
+  breakpoints again whenever one of them changes, which gives them new
+  requests, and only a hit with no breakpoint left at its location passes. A
+  step event passes when its request is not the one in effect: one step at a
+  time, and the next one drops a step that another thread's stop came
+  before, which would otherwise stop on every line. The late return of a call
+  given up on sets the thread's suspend count (`ThreadReference.SuspendCount`)
+  to `held` plus the queued composites that suspended the VM, what every
+  thread has: a counter of releases missed the composites the call had taken
+  off, which became stops later. The caveat of the bullet before holds there:
+  a composite the VM has sent and that is not queued yet is in the count, and
+  the thread is resumed once too often. That window is short and the path
+  rare; without the count, the thread ran during every such later stop.
+- **A hit count of `== n` is a JDWP `Count` modifier** on the breakpoint
+  request (the VM stays silent for the first n-1 hits and the request expires
+  after the n-th); every other form, and any hit count next to a condition, is
+  counted in the adapter, because only it knows whether the condition held.
+- **An exception event comes at the throw, so the thread's stack is the
+  exception's stack trace.** `exceptionInfo` builds it from
+  `ThreadReference.Frames` and reads the message from `Throwable.detailMessage`
+  with `GetValues`; nothing has to be invoked.
+- **A summary may only invoke what cannot block or reach user code.** The
+  variables view renders every value on every stop, so `size()` runs only for
+  an allowlist of JDK classes by exact runtime class name (`sizeInvocable`:
+  no lock taken, no delegation to a wrapped collection, no user subclass),
+  only when reading fields did not give the size, and only on a thread an
+  event suspended. The thread to run on travels with the request in
+  `Session.summaryThread` (0 for a hover) and with each `varNode`, because an
+  object's children are asked for without a frame.
+- **A Java expression is parsed as a field initializer.** The parser has no
+  entry point for an expression, so the evaluator parses
+  `class C{Object v=<text>\n;}` with `compiler.ParseSourceFile` and takes the
+  one field's initializer; anything else in the tree (a second member from
+  `1; int x = 2`) or any parse diagnostic rejects the text. The newline keeps
+  a trailing `//` comment from eating the `;}`.
+- **A class's methods in JDWP include javac's bridge methods; one overload
+  is its name and parameters, not its signature.** An override with a
+  covariant return type (`StringBuilder.append(Object)` returns
+  `StringBuilder`, `AbstractStringBuilder`'s returns that) comes with a bridge
+  (`ModBitBridge`) that has the parameters and the old return type. Told apart
+  by the whole signature, the two looked like two overloads, each as specific
+  as the other: every call of such a method was "ambiguous". The evaluator
+  keys overloads by the parameter part and takes the first in the type chain,
+  a non-bridge before a bridge.
 - **JDWP "Listening" line is on stdout, not stderr.** `-agentlib:jdwp=...,server=y`
   prints `Listening for transport dt_socket at address: NNNNN` to **stdout**; both
   `launch.go`s parse it off stdout, then forward the rest of stdout as program

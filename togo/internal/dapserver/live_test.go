@@ -176,8 +176,20 @@ func TestDebugAppLive(t *testing.T) {
 	if initialize["success"] != true {
 		t.Fatal("initialize failed")
 	}
-	if initialize["body"].(map[string]any)["supportsSetVariable"] != true {
-		t.Fatalf("capabilities %v", initialize["body"])
+	capabilities := initialize["body"].(map[string]any)
+	for _, name := range []string{
+		"supportsSetVariable", "supportsEvaluateForHovers", "supportsConditionalBreakpoints",
+		"supportsHitConditionalBreakpoints", "supportsLogPoints", "supportsExceptionInfoRequest",
+	} {
+		if capabilities[name] != true {
+			t.Fatalf("capability %s missing: %v", name, capabilities)
+		}
+	}
+	// The client offers these as exception breakpoints; "uncaught" is on by default.
+	filters := capabilities["exceptionBreakpointFilters"].([]any)
+	if len(filters) != 2 || filters[0].(map[string]any)["filter"] != "caught" || filters[0].(map[string]any)["default"] != nil ||
+		filters[1].(map[string]any)["filter"] != "uncaught" || filters[1].(map[string]any)["default"] != true {
+		t.Fatalf("exception filters %v", filters)
 	}
 	d.event(t, "initialized")
 	if d.request(t, "launch", map[string]any{})["success"] != true {
