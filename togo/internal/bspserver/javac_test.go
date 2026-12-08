@@ -87,13 +87,15 @@ public class Blocker extends AbstractProcessor {
 }
 
 // awaitFile waits until path exists, failing when the server answers a
-// request first (the processor never ran).
-func (c *client) awaitFile(path string) {
+// request first (the processor never ran). It returns the notifications that
+// arrived meanwhile.
+func (c *client) awaitFile(path string) []msg {
 	c.t.Helper()
 	deadline := time.After(2 * time.Minute)
+	var notes []msg
 	for {
 		if _, err := os.Stat(path); err == nil {
-			return
+			return notes
 		}
 		select {
 		case m, ok := <-c.msgs:
@@ -103,6 +105,7 @@ func (c *client) awaitFile(path string) {
 			if m.Method == "" {
 				c.t.Fatalf("request %s answered before javac reached the processor: %s", m.ID, m.Result)
 			}
+			notes = append(notes, m)
 		case <-deadline:
 			c.t.Fatalf("%s did not appear within two minutes", path)
 		case <-time.After(10 * time.Millisecond):

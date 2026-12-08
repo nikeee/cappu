@@ -287,6 +287,20 @@ func TestRunArgsJunitReports(t *testing.T) {
 	}
 }
 
+// Selection.ReportsDir writes the reports there, once, whatever
+// testOptions.outputFormat says.
+func TestRunArgsReportsDirOfTheRun(t *testing.T) {
+	cfg := project(t)
+	for _, format := range []string{"text", "junit"} {
+		cfg.TestOptions.OutputFormat = format
+		args := TestRunArgs(cfg, "/path/launcher.jar", "", nil, Selection{ReportsDir: "/tmp/run-reports"})
+		i := indexOf(args, "--reports-dir")
+		if i < 0 || args[i+1] != "/tmp/run-reports" || indexOf(args[i+1:], "--reports-dir") >= 0 {
+			t.Errorf("%s: args = %v", format, args)
+		}
+	}
+}
+
 func indexOf(s []string, v string) int {
 	for i, x := range s {
 		if x == v {

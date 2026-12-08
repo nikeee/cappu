@@ -740,6 +740,23 @@ into `exec.ErrWaitDelay`, which counts as success. Testing a cancel needs javac 
 processor (built by the test) that creates a marker file and then waits for a
 release file never ends on its own, so a response proves the kill.
 
+Structured reports (`build/taskStart` / `build/taskFinish` with
+`compile-task` / `compile-report`, `test-task` / `test-start` /
+`test-finish` / `test-report`) come from what the build already has, not
+from a second channel. Per-test results are the JUnit launcher's legacy
+junit-XML (`--reports-dir`, parsed by `testing.ReadReports`) read after the
+run: live results would need a Java `TestExecutionListener` shipped and put
+on the test classpath plus a channel back from the test JVM, and the
+console output is meant for people. So test-start / test-finish arrive
+together once the run ends, and the XML decides what BSP can tell apart: a
+`<skipped>` with a stack trace is an aborted test (TestStatus skipped),
+without one a disabled test (ignored). A cancelled task finishes with
+StatusCode 3 and no report (the killed launcher writes none), and a test
+run takes its status once, before reading the reports, for both the
+test-task and the answer, so a late cancel cannot answer 3 after a
+test-report. Task ids are a per-session counter; a test's location is a
+text match of its method in `src/test/java`, like `buildTarget/scalaTestClasses`.
+
 `workspace/reload` swaps the session's `*config.Config`, so the config is
 shared state too. The reload is one more build request (async, under the
 build mutex): a build never sees the config change halfway through, and a

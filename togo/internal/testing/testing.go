@@ -212,6 +212,10 @@ type Selection struct {
 	ExcludeTags []string
 	// FailFast stops the run at the first failure (see PrepareFailFast).
 	FailFast bool
+	// ReportsDir, when set, is where the run writes its junit-XML reports,
+	// whatever testOptions.outputFormat says (the build server reads them
+	// back, see ReadReports).
+	ReportsDir string
 }
 
 // ResolveClasses maps a class name as typed on the command line to the fully
@@ -391,8 +395,12 @@ func TestRunArgs(cfg *config.Config, launcherJar, agentJar string, jvmArgs []str
 		"-jar", launcherJar, "execute",
 		"--class-path", strings.Join(classPath, string(os.PathListSeparator)),
 	)
-	if cfg.TestOptions.OutputFormat == "junit" {
-		args = append(args, "--reports-dir", cfg.ResolvePath(cfg.TestOptions.ReportsDir))
+	reportsDir := selection.ReportsDir
+	if reportsDir == "" && cfg.TestOptions.OutputFormat == "junit" {
+		reportsDir = cfg.ResolvePath(cfg.TestOptions.ReportsDir)
+	}
+	if reportsDir != "" {
+		args = append(args, "--reports-dir", reportsDir)
 	}
 	for _, tag := range selection.IncludeTags {
 		args = append(args, "--include-tag", tag)

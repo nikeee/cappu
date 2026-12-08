@@ -16,8 +16,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/nikeee/cappu/internal/build"
 	"github.com/nikeee/cappu/internal/cli"
@@ -76,6 +79,8 @@ type Server struct {
 	// so buildTarget/dependencySources asks for each once; a reload forgets them.
 	sourcesMu sync.Mutex
 	noSources map[packages.Coordinates]bool
+	// tasks numbers the build/taskStart ids of the session (newTask).
+	tasks atomic.Uint64
 }
 
 // Serve runs a session on stdio.
@@ -332,23 +337,27 @@ func (s *Server) onTestClasses(params json.RawMessage) (any, *lsp.ResponseError)
 }
 
 // compileTargets builds the requested targets in dependency order (main before
-// test, main at most once) and publishes their diagnostics. Main compiles into
-// the tree `cappu test` compiles tests against, so a test build reuses it. The
-// end of ctx kills javac: the main classes stay as they were, the test classes
-// are gone (a test compile starts by wiping them), and nothing is published, so
-// the diagnostics of the last finished compile stay.
+// test, main at most once) and publishes their diagnostics, each compile in a
+// compile-task. Main compiles into the tree `cappu test` compiles tests
+// against, so a test build reuses it. The end of ctx kills javac: the main
+// classes stay as they were, the test classes are gone (a test compile starts
+// by wiping them), and nothing is published, so the diagnostics of the last
+// finished compile stay.
 func (s *Server) compileTargets(ctx context.Context, p targetsParams) bool {
 	want := map[string]bool{}
 	for _, id := range p.Targets {
 		want[s.targetName(id)] = true
 	}
+	cancelled := func() bool { return ctx.Err() != nil }
 	if want["main"] || want["test"] {
+		finish := s.startCompile("main", p.OriginID, cancelled)
 		var diags []compile.CompileDiagnostic
 		var written []string
 		ok := true
 		if sources := build.SourceJavaFiles(s.cfg); len(sources) > 0 {
 			result := compile.RunCompile(ctx, sources, compile.Options{OutDir: testing.MainClassesDir(s.cfg), Output: "classes", Config: s.cfg})
 			if ctx.Err() != nil {
+				finish(false, nil)
 				return false
 			}
 			for _, w := range result.Warnings {
@@ -362,21 +371,22 @@ func (s *Server) compileTargets(ctx context.Context, p targetsParams) bool {
 			s.stateMu.Unlock()
 		}
 		s.publish("main", p.OriginID, diags)
+		finish(ok, diags)
 		if !ok {
 			return false
 		}
 	}
 	if want["test"] {
+		finish := s.startCompile("test", p.OriginID, cancelled)
 		diags := testing.CompileTests(ctx, s.cfg, testing.FindTestSources(s.cfg))
 		if ctx.Err() != nil {
+			finish(false, nil)
 			return false
 		}
 		s.publish("test", p.OriginID, diags)
-		for _, d := range diags {
-			if d.Severity == "error" {
-				return false
-			}
-		}
+		ok := !slices.ContainsFunc(diags, func(d compile.CompileDiagnostic) bool { return d.Severity == "error" })
+		finish(ok, diags)
+		return ok
 	}
 	return true
 }
@@ -471,7 +481,14 @@ func (p testParams) selection() testing.Selection {
 // testOptions.coverage on, the JaCoCo agent is attached like `cappu test` does.
 // The JVM gets testOptions.jvmArgs and env, then the request's own
 // (environmentVariables, and the data's jvmOptions / environmentVariables),
-// and runs in the project directory.
+// and runs in the project directory. The run is a test-task; after it the
+// launcher's junit-XML reports become a test-start / test-finish per class
+// and test and the closing test-report (#52). The reports go to the
+// configured reportsDir with outputFormat "junit", whose earlier TEST-*.xml
+// are removed first (an engine no longer on the classpath would leave its
+// old results behind), else to a temporary directory. A cancelled run is
+// killed before the launcher writes them, so its test-task finishes
+// cancelled with no report.
 func (s *Server) onTest(ctx context.Context, params json.RawMessage) (any, *lsp.ResponseError) {
 	p := decode(params)
 	var selected testParams
@@ -507,13 +524,44 @@ func (s *Server) onTest(ctx context.Context, params json.RawMessage) (any, *lsp.
 	if selected.DataKind == "scala-test" || selected.DataKind == "scala-test-suites-selection" {
 		jvmOptions, dataEnv = jvmData(selected.Data)
 	}
-	cmd := exec.CommandContext(ctx, testing.ResolveJava(s.cfg), testing.TestRunArgs(s.cfg, launcher, agent, jvmOptions, selected.selection())...)
+	selection := selected.selection()
+	reportsDir := s.cfg.ResolvePath(s.cfg.TestOptions.ReportsDir)
+	if s.cfg.TestOptions.OutputFormat == "junit" {
+		stale, _ := filepath.Glob(filepath.Join(reportsDir, "TEST-*.xml"))
+		for _, report := range stale {
+			_ = os.Remove(report)
+		}
+	} else {
+		if reportsDir, err = os.MkdirTemp("", "cappu-bsp-reports-"); err != nil {
+			s.log(p.OriginID, 1, err.Error())
+			return result(false)
+		}
+		defer func() { _ = os.RemoveAll(reportsDir) }()
+		selection.ReportsDir = reportsDir
+	}
+	cmd := exec.CommandContext(ctx, testing.ResolveJava(s.cfg), testing.TestRunArgs(s.cfg, launcher, agent, jvmOptions, selection)...)
 	cmd.Dir = s.cfg.BaseDir
 	cmd.Env = testing.Environ(s.cfg.TestOptions.Env, selected.EnvironmentVariables, dataEnv)
 	cmd.Stdout, cmd.Stderr = out, out
+	task, started := s.newTask(), time.Now()
+	s.taskStart(task, p.OriginID, "testing test", "test-task", map[string]any{"target": s.id("test")})
 	err = cmd.Run()
 	out.flush()
-	return result(s.exited(p.OriginID, err))
+	// One status for the task and the answer, so a cancel that lands while the
+	// reports are read cannot answer 3 after a test-report.
+	code := status(ctx, s.exited(p.OriginID, err))
+	if code == statusCancelled {
+		s.taskFinish(task, p.OriginID, "testing test cancelled", statusCancelled, "", nil)
+		return result(false)
+	}
+	cases, err := testing.ReadReports(reportsDir)
+	if err != nil {
+		s.log(p.OriginID, 2, "reading the test reports: "+err.Error())
+	}
+	report := s.reportTests(task, p.OriginID, cases)
+	report["target"], report["time"] = s.id("test"), time.Since(started).Milliseconds()
+	s.taskFinish(task, p.OriginID, "tested test", code, "test-report", report)
+	return map[string]any{"originId": p.OriginID, "statusCode": code}, nil
 }
 
 type runParams struct {
