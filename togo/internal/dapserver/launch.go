@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 )
 
@@ -39,21 +40,12 @@ type LaunchOptions struct {
 	Cwd         string
 }
 
-// DebuggeeJavaArgs is the full java argument vector: the JDWP agent, then the
-// caller's JVM args, then classpath and main class, then program args. Pure (no
-// spawning) so the ordering is unit-testable. Port of debuggeeJavaArgs.
-func DebuggeeJavaArgs(classPath, mainClass string, opts LaunchOptions) []string {
-	return javaArgs(jdwpAgentArg, classPath, mainClass, opts)
-}
-
-// javaArgs is the java argument vector with the given JDWP agent argument
-// first, or without one when agent is "".
-func javaArgs(agent, classPath, mainClass string, opts LaunchOptions) []string {
-	var args []string
-	if agent != "" {
-		args = append(args, agent)
-	}
-	args = append(args, opts.VMArgs...)
+// javaArgs is the java argument vector of the program, without a JDWP agent:
+// the caller's JVM args, then classpath and main class, then program args.
+// Pure (no spawning) so the ordering is unit-testable. Port of
+// debuggeeJavaArgs.
+func javaArgs(classPath, mainClass string, opts LaunchOptions) []string {
+	args := slices.Clone(opts.VMArgs)
 	args = append(args, "-cp", classPath, mainClass)
 	return append(args, opts.ProgramArgs...)
 }

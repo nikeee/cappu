@@ -336,7 +336,7 @@ func (s *Session) onLaunch(raw json.RawMessage) (any, error) {
 		}
 		classPath := DebuggeeClassPath(s.cfg, args.ClassPath)
 		s.classPath = filepath.SplitList(classPath)
-		program = javaArgs("", classPath, mainClass, opts)
+		program = javaArgs(classPath, mainClass, opts)
 		title = mainClass
 		// A run without debugging stops nowhere, on entry neither.
 		s.stopOnEntry = args.StopOnEntry && !args.NoDebug
