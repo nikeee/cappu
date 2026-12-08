@@ -11,6 +11,7 @@ import (
 
 	"github.com/nikeee/cappu/internal/compiler"
 	"github.com/nikeee/cappu/internal/config"
+	"github.com/nikeee/cappu/internal/javacdiag"
 )
 
 func loadCfg(t *testing.T, dir string) *config.Config {
@@ -149,6 +150,17 @@ func TestFailureModesAndSuccess(t *testing.T) {
 	})
 	if len(threw.Diagnostics) != 1 || threw.Diagnostics[0].Severity != "error" {
 		t.Errorf("uncaught-exception = %+v", threw.Diagnostics)
+	}
+
+	// -Werror over a located processor warning: javac fails, which is an
+	// error, so the experimental compile stops instead of going on without
+	// the generated sources
+	werror := RunAnnotationProcessing(cfg, []string{"/p/A.java"}, func(string, []string) ExecResult {
+		return statusResult(1, "/p/A.java:3: warning: Unmapped target property: \"x\".\nclass A {}\n^\nerror: warnings found and -Werror specified\n1 error\n1 warning\n")
+	})
+	if len(werror.Diagnostics) != 2 || werror.Diagnostics[0].Severity != "warning" ||
+		werror.Diagnostics[1] != (javacdiag.CompileDiagnostic{Severity: "error", Message: "warnings found and -Werror specified"}) {
+		t.Errorf("-Werror failure = %+v", werror.Diagnostics)
 	}
 
 	// spawn failure (ENOENT-style)
