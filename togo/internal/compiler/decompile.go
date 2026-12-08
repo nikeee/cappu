@@ -85,6 +85,10 @@ type logicNode struct {
 	Left  *expr
 	Right *expr
 	Op    string
+	// Unordered marks a comparison of floats or doubles, which is false when
+	// an operand is NaN whichever way round it is written: negating an
+	// ordering wraps it in a `!`, as `!(x < y)` is not `x >= y`.
+	Unordered bool
 }
 
 // patternTest is an `instanceof` as a type pattern may begin: the type it
@@ -101,6 +105,9 @@ type patternTest struct {
 type comparedPair struct {
 	Left  expr
 	Right expr
+	// OnNaN is what the fcmp/dcmp yields when an operand is NaN: -1 for the
+	// `l` form, 1 for the `g` one. lcmp has no NaN, and 0.
+	OnNaN int
 }
 
 // expr is a reconstructed value: its source text, how tightly it binds, and its
@@ -155,6 +162,9 @@ type expr struct {
 	// Arms are a conditional's two values: a variable with an open type read
 	// in one is typed by what the conditional is asked for.
 	Arms *[2]expr
+	// Choice is the condition of a conditional whose arms are tests, which is
+	// negated in its arms: `!(c ? a : b)` is `c ? !a : !b`.
+	Choice *expr
 	// Untyped is set on a conditional whose reference arms are of different
 	// types: the type is their least upper bound, which needs a class hierarchy
 	// this has not got. Where the value is target-typed (a return, an argument,
@@ -254,6 +264,15 @@ func compareExpr(left expr, op string, right expr) expr {
 	}
 }
 
+// unorderedCompare is compareExpr for floats or doubles (logicNode.Unordered).
+func unorderedCompare(left expr, op string, right expr) expr {
+	compared := compareExpr(left, op, right)
+	if compared.Logic != nil {
+		compared.Logic.Unordered = true
+	}
+	return compared
+}
+
 func logicalExpr(kind logicKind, left, right expr) expr {
 	prec, operator := precLor, "||"
 	if kind == logicAnd {
@@ -290,11 +309,20 @@ var flippedComparison = map[string]string{
 // operator and a `&&`/`||` goes through De Morgan, because the bytecode always
 // carries the negated form of what was written.
 func negate(e expr) expr {
+	if e.Choice != nil && e.Arms != nil {
+		if flipped, ok := ternaryExpr(*e.Choice, negate(e.Arms[0]), negate(e.Arms[1])); ok && flipped.Arms != nil {
+			flipped.Choice = e.Choice
+			return flipped
+		}
+	}
 	if e.Logic == nil {
 		return notExpr(e)
 	}
 	switch e.Logic.Kind {
 	case logicCompare:
+		if e.Logic.Unordered && e.Logic.Op != "==" && e.Logic.Op != "!=" {
+			return notExpr(e)
+		}
 		return compareExpr(*e.Logic.Left, flippedComparison[e.Logic.Op], *e.Logic.Right)
 	case logicAnd:
 		return logicalExpr(logicOr, negate(*e.Logic.Left), negate(*e.Logic.Right))
@@ -2674,6 +2702,17 @@ func loopFollow(blocks map[int]*block, header int, latches []int, body, enclosin
 	if len(latches) == 1 {
 		latch := blocks[latches[0]]
 		if fromLatch := outside(latch.Start); latch.Kind == blockConditional && len(fromLatch) == 1 {
+			// `while (i.hasNext()) { if (i.next() == o) return true; }`: the
+			// latch is the `if`, which jumps back to the test when it does not
+			// hold, and its way out returns or throws - the `if`'s body. Where
+			// a header that is only the test jumps out to is the end. One that
+			// falls out into a return is a `do`'s `if (!a) return x;`, whose
+			// latch is the loop's test.
+			if fromHeader := outside(header); terminates(blocks[fromLatch[0]]) &&
+				blocks[header].Kind == blockConditional && isConditionBlock(blocks[header]) &&
+				len(fromHeader) == 1 && fromHeader[0] == blocks[header].Successors[1] && fromHeader[0] != fromLatch[0] {
+				return fromHeader[0], nil
+			}
 			// `while ((x = ..) == null) { ..; if (c) break; }`: the test's
 			// assignment makes the header more than a test, and the latch's way
 			// out is the `break`, a lone `goto` to where the header leaves to -
@@ -2975,30 +3014,56 @@ func findLoops(blocks map[int]*block, entry int, regions []*tryRegion, monitors 
 // it - the `while (c)` shape, which javac writes with the test at the bottom and
 // a `goto` into it. Only condition-only blocks count on the way there:
 // `while (a && b)` is two of them, while a loop that leaves from inside its body
-// is a `do` or a `for (;;)`.
+// is a `do` or a `for (;;)`. And only those the test alone reaches - through
+// the `goto` that ends the first arm of a conditional in it, at most: one the
+// body of an `if` at the head of the loop comes back to is the body's.
 func headerExits(blocks map[int]*block, l *loop) bool {
-	seen := map[int]bool{}
-	queue := []int{l.Header}
-	for len(queue) > 0 {
-		at := queue[len(queue)-1]
-		queue = queue[:len(queue)-1]
-		if seen[at] {
-			continue
-		}
-		seen[at] = true
-		b := blocks[at]
-		if b == nil || b.Kind != blockConditional || !isConditionBlock(b) {
-			continue
-		}
-		for _, successor := range b.Successors {
-			if successor == l.Follow {
-				return true
+	isTest := func(start int) bool {
+		b := blocks[start]
+		return b != nil && b.Kind == blockConditional && isConditionBlock(b)
+	}
+	if !isTest(l.Header) {
+		return false
+	}
+	from := map[int][]int{}
+	for start := range l.Body {
+		if b := blocks[start]; b != nil {
+			for _, successor := range b.Successors {
+				from[successor] = append(from[successor], start)
 			}
 		}
-		for _, successor := range b.Successors {
-			if l.Body[successor] {
-				queue = append(queue, successor)
+	}
+	test := map[int]bool{l.Header: true}
+	only := func(start int) bool {
+		for _, pred := range from[start] {
+			if !test[pred] {
+				return false
 			}
+		}
+		return len(from[start]) > 0
+	}
+	ofTest := func(pred int) bool {
+		b := blocks[pred]
+		return test[pred] || b != nil && b.Kind == blockGoto && len(b.Instructions) == 1 && only(pred)
+	}
+	for grown := true; grown; {
+		grown = false
+		for start := range l.Body {
+			if test[start] || !isTest(start) || len(from[start]) == 0 {
+				continue
+			}
+			all := true
+			for _, pred := range from[start] {
+				all = all && ofTest(pred)
+			}
+			if all {
+				test[start], grown = true, true
+			}
+		}
+	}
+	for start := range test {
+		if containsInt(blocks[start].Successors, l.Follow) {
+			return true
 		}
 	}
 	return false
@@ -3339,14 +3404,23 @@ type bodyDecompiler struct {
 	visited  map[int]bool
 	// pendingCount hands out the ids that tell the copies of one `new` apart.
 	pendingCount int
-	// speculating counts the folds under way that may still be undone: a chain
-	// under a test that does not line up yet, a conditional that may not be a
-	// ternary, or a switch that may not be a switch expression. A store in a
-	// test is not folded under one (chainFrom): not every undo takes back the
-	// declaration it hoists and the write it records.
-	speculating int
 	// initCount does the same for the copies of one array literal.
 	initCount int
+	// speculating counts the folds under way that may still be undone: a chain
+	// under a test that does not line up yet, a conditional that may not be a
+	// ternary, the arms of a test that may not be a conditional, or a switch
+	// that may not be a switch expression. A store in a test is not folded
+	// under one (chainFrom): not every undo takes back the declaration it
+	// hoists and the write it records.
+	speculating int
+	// choosing counts the arms of a conditional used as a test being folded:
+	// in one, a test may reach the shared outcome through the `goto` javac
+	// ends the first arm with (landedOn).
+	choosing int
+	// armEnds are where the first arms of the conditionals used as tests
+	// being folded end, while their second arms are: the tests the
+	// conditional goes on to, not terms of the second arm (chainFrom).
+	armEnds map[int]bool
 	// innerFlags are the access flags of the nested classes this file names.
 	innerFlags map[string]uint16
 	// bootstraps is the BootstrapMethods table, which every invokedynamic indexes into.
@@ -3732,6 +3806,20 @@ func doWhileWrap(text string) string { return "} while (" + text + ");" }
 // compiled, so the comparison is written against an int until something proves
 // the variable is a boolean - and then this rewrites it.
 func (d *bodyDecompiler) renderCondition(condition expr) expr {
+	// A conditional used as a test has no Logic of its own, but its choice and
+	// its arms have: a local in an arm may have turned out a boolean while the
+	// conditional was folded, from a test after it. Both arms are tests, so the
+	// conditional over them can always be written.
+	if condition.Choice != nil && condition.Arms != nil {
+		choice := d.renderCondition(*condition.Choice)
+		if value, ok := ternaryExpr(choice, d.renderCondition(condition.Arms[0]), d.renderCondition(condition.Arms[1])); ok {
+			if value.Arms != nil {
+				value.Choice = &choice
+			}
+			return value
+		}
+		return condition
+	}
 	logic := condition.Logic
 	if logic == nil {
 		return condition
@@ -3772,6 +3860,11 @@ func (d *bodyDecompiler) renderCondition(condition expr) expr {
 			right = primary(coerce(right, left.Type), left.Type)
 		} else if isIntegerText(left.Text) && left.Type == "int" {
 			left = primary(coerce(left, right.Type), right.Type)
+		}
+		// Defensive, as a float comparison has no local to retype: keep the mark,
+		// since the conditional above may still negate this as its choice.
+		if logic.Unordered {
+			return unorderedCompare(left, logic.Op, right)
 		}
 		return compareExpr(left, logic.Op, right)
 	}
@@ -8646,6 +8739,7 @@ func (d *bodyDecompiler) jumpConditionOf(b *block, taken *[]int, folded map[int]
 				return jump{}, err
 			}
 			if found {
+				onFall = d.landedOn(onFall, target, taken, inChain)
 				if onFall.Target == target || onFall.Fallthrough == target {
 					second := onFall.Condition
 					if onFall.Target != target {
@@ -8672,6 +8766,7 @@ func (d *bodyDecompiler) jumpConditionOf(b *block, taken *[]int, folded map[int]
 				return jump{}, err
 			}
 			if found {
+				onTarget = d.landedOn(onTarget, fallthrough_, taken, inChain)
 				if onTarget.Target == fallthrough_ || onTarget.Fallthrough == fallthrough_ {
 					second := onTarget.Condition
 					jumpsBack := onTarget.Target == fallthrough_
@@ -8695,9 +8790,139 @@ func (d *bodyDecompiler) jumpConditionOf(b *block, taken *[]int, folded map[int]
 			}
 		}
 		if !merged {
-			return jump{Condition: condition, Target: target, Fallthrough: fallthrough_}, nil
+			// No test shares one outcome with this one; it may still choose
+			// between two tests that share both.
+			chosen, found, err := d.conditionTernary(condition, target, fallthrough_, taken, inChain)
+			if err != nil {
+				return jump{}, err
+			}
+			if !found {
+				return jump{Condition: condition, Target: target, Fallthrough: fallthrough_}, nil
+			}
+			condition, target, fallthrough_ = chosen.Condition, chosen.Target, chosen.Fallthrough
 		}
 	}
+}
+
+// conditionTernary folds a conditional used as a test - `if (e == null ?
+// end != null : !e.equals(end))`, `a && (p ? x : y)`: each way out of the
+// test runs into a test of its own, and those two end in the same two
+// places. The `goto` javac jumps over the other arm with is part of it. The
+// arms are speculative: they are taken back when they do not line up, with
+// the names a lambda in them took.
+func (d *bodyDecompiler) conditionTernary(condition expr, target, fallthrough_ int, taken *[]int, folded map[int]bool) (jump, bool, error) {
+	depth := len(d.stack)
+	for _, deep := range []bool{false, true} {
+		namesBefore := maps.Clone(d.names)
+		var undos []func()
+		back := func() {
+			for i := len(undos) - 1; i >= 0; i-- {
+				undos[i]()
+			}
+			maps.DeleteFunc(d.names, func(name string, _ bool) bool { return !namesBefore[name] })
+		}
+		arm := func(start, other int) (jump, bool, error) {
+			d.speculating++
+			d.choosing++
+			defer func() { d.speculating--; d.choosing-- }()
+			test, found, undo, bind, err := d.chainFrom(start, other, taken, folded, deep, condition)
+			if err != nil || !found {
+				return jump{}, false, err
+			}
+			undos = append(undos, undo)
+			return test, bind == nil && len(d.stack) == depth, nil
+		}
+		whenFalse, found, err := arm(fallthrough_, target)
+		if err != nil {
+			return jump{}, false, err
+		}
+		if !found {
+			back()
+			continue
+		}
+		// With the first arm folded, folded tests are all that reach where it
+		// ends, and a deep second arm would fold that in as well.
+		ends := map[int]bool{}
+		maps.Copy(ends, d.armEnds)
+		for _, end := range []int{whenFalse.Target, whenFalse.Fallthrough} {
+			landed, _ := d.landing(end, folded)
+			ends[landed] = true
+		}
+		armEnds := d.armEnds
+		d.armEnds = ends
+		whenTrue, found, err := arm(target, fallthrough_)
+		d.armEnds = armEnds
+		if err != nil {
+			return jump{}, false, err
+		}
+		if !found {
+			back()
+			continue
+		}
+		var hops []int
+		land := func(start int) int {
+			landed, hop := d.landing(start, folded)
+			if hop >= 0 {
+				hops = append(hops, hop)
+			}
+			return landed
+		}
+		yes, no := land(whenFalse.Target), land(whenFalse.Fallthrough)
+		trueYes, trueNo := land(whenTrue.Target), land(whenTrue.Fallthrough)
+		second := whenTrue.Condition
+		if trueYes != yes {
+			second = negate(second)
+			trueYes, trueNo = trueNo, trueYes
+		}
+		// javac tests the condition source wrote and jumps to the second arm
+		// when it does not hold: the arm it falls into is the first.
+		choice := negate(condition)
+		value, ok := ternaryExpr(choice, whenFalse.Condition, second)
+		if !ok || trueYes != yes || trueNo != no || yes == no || folded[yes] || folded[no] {
+			back()
+			continue
+		}
+		if value.Arms != nil {
+			value.Choice = &choice
+		}
+		for _, hop := range hops {
+			folded[hop] = true
+			*taken = append(*taken, hop)
+		}
+		return jump{Condition: value, Target: yes, Fallthrough: no}, true, nil
+	}
+	return jump{}, false, nil
+}
+
+// landing is where start leads, past a lone `goto` that only the folded tests
+// reach - the jump javac ends the first arm of a conditional used as a test
+// with - and that goto, or -1.
+func (d *bodyDecompiler) landing(start int, folded map[int]bool) (int, int) {
+	b := d.blocks[start]
+	if b != nil && b.Kind == blockGoto && len(b.Instructions) == 1 && !d.visited[start] && !folded[start] &&
+		d.predecessorsOf(start, folded) == 0 {
+		return b.Successors[0], start
+	}
+	return start, -1
+}
+
+// landedOn is test with an outcome that reaches shared through such a
+// `goto` taken as reaching it directly, and the goto folded with the test:
+// `c ? a || b : d` ends a's chain there. Only in an arm: elsewhere the goto
+// is a statement's own.
+func (d *bodyDecompiler) landedOn(test jump, shared int, taken *[]int, folded map[int]bool) jump {
+	if d.choosing == 0 || test.Target == shared || test.Fallthrough == shared {
+		return test
+	}
+	for _, outcome := range []*int{&test.Target, &test.Fallthrough} {
+		if landed, hop := d.landing(*outcome, folded); hop >= 0 && landed == shared {
+			*outcome = shared
+			folded[hop] = true
+			*taken = append(*taken, hop)
+			break
+		}
+	}
+	return test
 }
 
 // chainFrom reports the branch start amounts to once its own chain is folded, or
@@ -8730,7 +8955,7 @@ func (d *bodyDecompiler) chainFrom(
 		}
 		steps, bind = steps[3:], found
 	}
-	if folded[start] || d.visited[start] {
+	if folded[start] || d.visited[start] || d.armEnds[start] {
 		return jump{}, false, nil, nil, nil
 	}
 	// An assignment used as a value is a term too - `a == null || (b =
@@ -8790,6 +9015,14 @@ func (d *bodyDecompiler) chainFrom(
 		// and the ones the folds under it made: a rolled-back fold must leave
 		// no trace, or the slot stays taken and the attempt that is kept finds
 		// nothing left to bind.
+		//
+		// What the run learned about the types of locals stays (retype,
+		// settle, usedAsNumber, usedAsArray): it is what these instructions
+		// say wherever the block is written, about the same variables, as
+		// only the condition reaches it and no store is folded under
+		// speculation. Text written against an older type is rendered again
+		// (renderCondition) or refused (frozenCondition) - see GO-PATTERNS.md,
+		// "Speculative recursion".
 		d.unbindFrom(boundBefore)
 		for at := range folded {
 			delete(folded, at)
@@ -9071,8 +9304,18 @@ func (d *bodyDecompiler) branchExpr(instruction Instruction) (expr, error) {
 	}
 	// `lcmp`/`fcmpl`/`dcmpg` only exist to feed one of these: what source wrote
 	// is the comparison of their two operands.
-	if value.Compared != nil {
-		return compareExpr(value.Compared.Left, op, value.Compared.Right), nil
+	if pair := value.Compared; pair != nil {
+		if pair.OnNaN == 0 {
+			return compareExpr(pair.Left, op, pair.Right), nil
+		}
+		// The branch is taken on NaN when what the fcmp/dcmp yields for it
+		// passes the test: no comparison is true then, but the negation of
+		// the flipped one is (`dcmpg; ifge` is `!(x < y)`).
+		less := op == "<" || op == "<="
+		if (less || op == ">" || op == ">=") && less == (pair.OnNaN < 0) {
+			return notExpr(unorderedCompare(pair.Left, flippedComparison[op], pair.Right)), nil
+		}
+		return unorderedCompare(pair.Left, op, pair.Right), nil
 	}
 	if value.Type == "boolean" && (op == "==" || op == "!=") {
 		if op == "!=" {
@@ -10556,7 +10799,14 @@ func (d *bodyDecompiler) step(
 		if err != nil {
 			return err
 		}
-		d.push(expr{Prec: precPrimary, Type: "int", Compared: &comparedPair{Left: left, Right: right}})
+		onNaN := 0
+		if mnemonic != "lcmp" {
+			onNaN = 1
+			if mnemonic[4] == 'l' {
+				onNaN = -1
+			}
+		}
+		d.push(expr{Prec: precPrimary, Type: "int", Compared: &comparedPair{Left: left, Right: right, OnNaN: onNaN}})
 		return nil
 	}
 

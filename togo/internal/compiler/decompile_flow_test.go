@@ -492,3 +492,391 @@ func TestDecompileClosesAResourceOutsideItsTry(t *testing.T) {
 `)
 	wantNoText(t, source, "cappu:")
 }
+
+// A conditional used as a test - `if (e == null ? end != null :
+// !e.equals(end))`, `o instanceof String s && (p && q ? a == b : p == q)` -
+// is a test that picks one of two others, which end in the same two places.
+// It was refused as a block entered a second time.
+func TestDecompileFoldsAConditionalUsedAsATest(t *testing.T) {
+	source := roundTrip(t, "Chooses", `public class Chooses {
+  static StringBuilder log = new StringBuilder();
+  static Integer end = null;
+  static boolean t(String s, int v) { log.append(s); return v > 0; }
+  static void setEnd(Integer e) {
+    if ((e == null) ? (end != null) : !e.equals(end)) {
+      end = e;
+      log.append("set;");
+    }
+  }
+  static boolean eq(boolean p1, boolean p2, int v1, int v2, Object o) {
+    return o instanceof String s && (p1 && p2 ? v1 == v2 : p1 == p2) && s.length() > 0;
+  }
+  static int orAfter(int a, int b, int c) {
+    if ((a > 0 ? t("x", b) : t("y", c)) || t("z", a + b + c - 5)) {
+      return 1;
+    }
+    return 2;
+  }
+  static int nested(int a, int b, int c) {
+    if (a > 0 ? (b > 0 ? t("p", c) : t("q", -c)) : t("r", b - c)) {
+      log.append("then;");
+      return 3;
+    } else {
+      log.append("else;");
+      return 4;
+    }
+  }
+  static int loop(int n, boolean up) {
+    int i = 0;
+    while (up ? i < n : i > -n) {
+      i += up ? 1 : -1;
+    }
+    return i;
+  }
+  static String neg(int a, int b) {
+    if (!(a > b ? t("g", a - 10) : t("l", b - 10))) {
+      return "no";
+    }
+    return "yes";
+  }
+  public static void main(String[] args) {
+    Integer[] ends = {null, 1, 2};
+    for (Integer x : ends) {
+      for (Integer y : ends) {
+        end = x;
+        log.setLength(0);
+        setEnd(y);
+        System.out.println("setEnd " + x + " " + y + " " + end + " " + log);
+      }
+    }
+    Object[] objs = {null, "", "a", 3};
+    for (int m = 0; m < 4; m++) {
+      for (Object o : objs) {
+        System.out.println("eq " + m + " " + o + " " + eq((m & 1) != 0, (m & 2) != 0, m, 1, o) + eq((m & 1) != 0, (m & 2) != 0, 1, 1, o));
+      }
+    }
+    for (int a = -1; a <= 1; a++) {
+      for (int b = -1; b <= 1; b++) {
+        for (int c = -1; c <= 6; c += 7) {
+          log.setLength(0);
+          int r1 = orAfter(a, b, c);
+          int r2 = nested(a, b, c);
+          System.out.println("abc " + a + b + c + " " + r1 + r2 + neg(a * 11, b * 11) + loop(a + 2, b > 0) + " " + log);
+        }
+      }
+    }
+  }
+}
+`)
+	wantNoText(t, source, "cappu:")
+	wantText(t, source, "if (arg0 == null ? end != null : !arg0.equals(end)) {")
+	wantText(t, source, "if ((arg0 > 0 ? t(\"x\", arg1) : t(\"y\", arg2)) || t(\"z\", arg0 + arg1 + arg2 - 5)) {")
+	wantText(t, source, "while (arg1 ? var2 < arg0 : var2 > -arg0) {")
+}
+
+// An arm of a conditional used as a test may be a `||` or `&&` of its own;
+// javac ends the first arm's chain at the `goto` over the second, and the
+// test that falls into it reaches the shared outcome only through it.
+func TestDecompileFoldsAShortCircuitInAnArmOfATest(t *testing.T) {
+	source := roundTrip(t, "Arms", `public class Arms {
+  static StringBuilder log = new StringBuilder();
+  static boolean t(String s, int v) { log.append(s); return v > 0; }
+  static String strs(String s, String u) {
+    if (s == null ? u == null || u.isEmpty() : s.equals(u) && !s.isEmpty()) {
+      return "match";
+    }
+    return "no";
+  }
+  static int both(int a, int b, int c) {
+    if (a > 0 ? t("a", b) && t("b", c) : t("c", b) || t("d", c)) {
+      log.append("then;");
+      return 1;
+    } else {
+      log.append("else;");
+    }
+    return 2;
+  }
+  static int loop(int n, boolean up) {
+    int i = 0;
+    while (up ? i < n && t("e", n - i) : i > -n || t("f", i)) {
+      i += up ? 1 : -1;
+      if (i > 5 || i < -5) {
+        break;
+      }
+    }
+    return i;
+  }
+  public static void main(String[] args) {
+    String[] vs = {null, "", "a", "b"};
+    for (String s : vs) {
+      for (String u : vs) {
+        System.out.println(s + " " + u + " " + strs(s, u));
+      }
+    }
+    for (int a = -1; a <= 1; a++) {
+      for (int b = -1; b <= 1; b++) {
+        for (int c = -1; c <= 1; c++) {
+          log.setLength(0);
+          System.out.println(a + " " + b + " " + c + " " + both(a, b, c) + " " + loop(a + 2, b > 0) + " | " + log);
+        }
+      }
+    }
+  }
+}
+`)
+	wantNoText(t, source, "cappu:")
+	wantText(t, source, "if (arg0 == null ? arg1 == null || arg1.isEmpty() : arg0.equals(arg1) && !arg0.isEmpty()) {")
+}
+
+// A float or double comparison is false when an operand is NaN, whichever
+// way round it is written, so `!(x < y)` is not `x >= y`. javac picks
+// fcmpl/dcmpl or fcmpg/dcmpg so that the branch it compiles goes the right
+// way on NaN, and a branch that NaN takes is the negation of a comparison.
+func TestDecompileKeepsAFloatComparisonFalseOnNaN(t *testing.T) {
+	source := roundTrip(t, "NaNs", `public class NaNs {
+  static String plain(double x, double y) { if (x < y) return "A"; return "B"; }
+  static String not(double x, double y) { if (!(x < y)) return "A"; return "B"; }
+  static String stored(double x, double y) { boolean b = !(x <= y); return b ? "A" : "B"; }
+  static String and(double x, double y, boolean p) { if (p && !(x > y)) return "A"; return "B"; }
+  static String or(float x, float y, boolean p) { while (!(x >= y) || p) { return "A"; } return "B"; }
+  static String value(double x, double y) { return !(x > y) ? "A" : "B"; }
+  static String equalsFalse(double x, double y) { if ((x < y) == false) return "A"; return "B"; }
+  static String orTrue(double x, double y, boolean c) { if (c ? true : x < y) return "A"; return "B"; }
+  static String loop(double x, double y) {
+    int i = 0;
+    while (true) {
+      if (i++ > 2) return "L" + i;
+      if (x <= y) break;
+    }
+    return "B" + i;
+  }
+  static String doWhile(double x, double y) { int i = 0; do { i++; } while (x > y && i < 3); return "n" + i; }
+  static String choice(boolean c, double x, double y) { if (!(c ? x <= y : x >= y)) return "A"; return "B"; }
+  static String arm(boolean c, double x, double y, boolean p) { if (!(c ? x < y && p : x > y)) return "A"; return "B"; }
+  static String floats(boolean c, float x, float y) { if (!(c ? x < y : x > y)) return "A"; return "B"; }
+  public static void main(String[] args) {
+    double[] ds = {Double.NaN, -1.0, 0.0, 2.0};
+    StringBuilder out = new StringBuilder();
+    for (double x : ds) {
+      for (double y : ds) {
+        for (int k = 0; k < 2; k++) {
+          boolean p = k == 1;
+          out.append(plain(x, y)).append(not(x, y)).append(stored(x, y)).append(and(x, y, p))
+              .append(or((float) x, (float) y, p)).append(value(x, y)).append(equalsFalse(x, y))
+              .append(orTrue(x, y, p)).append(loop(x, y)).append(doWhile(x, y)).append(choice(p, x, y))
+              .append(arm(p, x, y, !p)).append(arm(p, x, y, p)).append(floats(p, (float) x, (float) y))
+              .append('\n');
+        }
+      }
+    }
+    System.out.print(out);
+  }
+}
+`)
+	wantNoText(t, source, "cappu:")
+	wantText(t, source,
+		"if (arg0 < arg1) {",
+		"if (!(arg0 < arg1)) {",
+		"if (arg2 && !(arg0 > arg1)) {",
+		"} while (!(arg0 <= arg1));",
+		"if (arg0 ? !(arg1 <= arg2) : !(arg1 >= arg2)) {")
+}
+
+// A conditional used as a test may be the first operand of `&&` or `||`.
+// Once the first arm is folded, everything that reaches the test after the
+// conditional comes from folded tests, and the second arm must not take it
+// for a term of its own: it is where the first arm ends too.
+func TestDecompileFoldsAConditionalBeforeAShortCircuit(t *testing.T) {
+	source := roundTrip(t, "Before", `public class Before {
+  static StringBuilder log = new StringBuilder();
+  static boolean t(String s, int v) { log.append(s); return v > 0; }
+  static int and(int c, int x, int y, int z, int w) {
+    if ((t("c", c) ? t("x", x) || t("y", y) : t("z", z)) && t("w", w)) {
+      return 5;
+    }
+    return 6;
+  }
+  static int or(int c, int x, int y, int z, int w) {
+    if ((t("c", c) ? t("x", x) : t("z", z) && t("y", y)) || t("w", w)) {
+      log.append("then;");
+    } else {
+      log.append("else;");
+    }
+    return 7;
+  }
+  static int loop(int c, int x, int y, int z, int w) {
+    int n = 0;
+    while ((t("c", c - n) ? t("x", x - n) || t("y", y - n) : t("z", z - n)) && t("w", w - n)) {
+      n++;
+    }
+    return n;
+  }
+  public static void main(String[] args) {
+    int[] v = {-1, 1, 2};
+    for (int c : v) {
+      for (int x : v) {
+        for (int y : v) {
+          for (int z : v) {
+            for (int w : v) {
+              log.setLength(0);
+              String r = and(c, x, y, z, w) + " " + or(c, x, y, z, w) + " " + loop(c, x, y, z, w);
+              System.out.println(c + " " + x + " " + y + " " + z + " " + w + " " + r + " | " + log);
+            }
+          }
+        }
+      }
+    }
+  }
+}
+`)
+	wantNoText(t, source, "cappu:")
+	wantText(t, source, "if ((t(\"c\", arg0) ? t(\"x\", arg1) || t(\"y\", arg2) : t(\"z\", arg3)) && t(\"w\", arg4)) {")
+}
+
+// `for (..; i.hasNext(); ) { if (i.next() == o) { ..; return true; } }`:
+// the jump back to the test is the `if`'s, so the loop's one latch is a
+// branch whose other way returns. That way is the `if`'s body, not where
+// the loop ends: the test's way out is.
+func TestDecompileEndsAWhileWhereItsTestLeaves(t *testing.T) {
+	source := roundTrip(t, "Leaves", `import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+public class Leaves {
+  static boolean remove(List<Object> list, Object o) {
+    for (Iterator<Object> i = list.iterator(); i.hasNext(); ) {
+      if (i.next() == o) {
+        i.remove();
+        return true;
+      }
+    }
+    return false;
+  }
+  static boolean contains(List<Object> list, Object o) {
+    Iterator<Object> it = list.iterator();
+    if (o == null) {
+      while (it.hasNext())
+        if (it.next() == null)
+          return true;
+    } else {
+      while (it.hasNext())
+        if (o.equals(it.next()))
+          throw new IllegalStateException("found " + o);
+    }
+    return false;
+  }
+  public static void main(String[] args) {
+    List<Object> base = new ArrayList<>();
+    base.add("a");
+    base.add(null);
+    base.add("b");
+    for (Object o : new Object[] {"a", "b", null, "c"}) {
+      List<Object> copy = new ArrayList<>(base);
+      String found;
+      try {
+        found = "" + contains(base, o);
+      } catch (IllegalStateException e) {
+        found = e.getMessage();
+      }
+      System.out.println(o + " " + remove(copy, o) + " " + copy + " " + found + " " + contains(new ArrayList<>(), o));
+    }
+  }
+}
+`)
+	wantNoText(t, source, "cappu:")
+	wantText(t, source, "while (var2.hasNext()) {")
+}
+
+// `while (true) { if (a) { ..; } if (b) return x; ..; }`: the `if` at the
+// head of the body is not the loop's test. The test after it is where the
+// `if`'s body comes back too, so it is no part of a test at the header,
+// and the loop is a `while (true)` that the return or a `break` leaves.
+func TestDecompileKeepsAnIfAtTheHeadOfAForeverLoop(t *testing.T) {
+	source := roundTrip(t, "Head", `public class Head {
+  static StringBuilder log = new StringBuilder();
+  static boolean t(String s, int v) { log.append(s).append(v).append(';'); return v > 0; }
+  static int returns(int n) {
+    int i = 0;
+    while (true) {
+      if (i % 2 == 0) {
+        log.append("even;");
+      }
+      if (t("x", i - n)) {
+        return i;
+      }
+      i++;
+    }
+  }
+  static String breaks(int n) {
+    int i = 0;
+    while (true) {
+      if (i > 1) {
+        log.append("big;");
+      }
+      if (t("y", i - n)) {
+        break;
+      }
+      i++;
+    }
+    return "after" + i;
+  }
+  public static void main(String[] args) {
+    for (int n = -1; n < 6; n++) {
+      log.setLength(0);
+      String r = returns(n) + " " + breaks(n);
+      System.out.println(n + " " + r + " | " + log);
+    }
+  }
+}
+`)
+	wantNoText(t, source, "cappu:")
+	wantText(t, source, "while (true) {")
+}
+
+// The arms of a conditional used as a test are rendered when the `if` is
+// written, against the types their locals have then: a later use can show
+// that a local compared with 0 is a boolean - even while the conditional is
+// still being folded, from a test after it.
+func TestDecompileRendersTheArmsOfATestConditionalLate(t *testing.T) {
+	source := roundTrip(t, "Late", `public class Late {
+  static StringBuilder log = new StringBuilder();
+  static boolean t(String s, boolean v) { log.append(s).append(v).append(';'); return v; }
+  static int after(int a, boolean c) {
+    boolean flag = true;
+    if (a > 0) flag = false;
+    if (c ? flag : a < -1) {
+      return 1;
+    }
+    return t("x", flag) ? 2 : 3;
+  }
+  static int within(int a, boolean c) {
+    boolean flag = a > 0;
+    boolean other = true;
+    if (a == 0) other = false;
+    if ((c ? other : flag) && t("y", other)) return 1;
+    return 0;
+  }
+  static int loop(int a, boolean c) {
+    boolean flag = false;
+    for (int i = 0; i < a; i++) flag = !flag;
+    int r = 0;
+    while (c ? !flag : a > 3) {
+      r++;
+      if (r > 2) break;
+    }
+    log.append(flag);
+    return r;
+  }
+  public static void main(String[] args) {
+    for (int a = -2; a <= 5; a++) {
+      for (boolean c : new boolean[] {false, true}) {
+        log.setLength(0);
+        String r = after(a, c) + " " + within(a, c) + " " + loop(a, c);
+        System.out.println(a + " " + c + " " + r + " | " + log);
+      }
+    }
+  }
+}
+`)
+	wantNoText(t, source, "cappu:")
+	wantText(t, source, "if (arg1 ? var2 : arg0 < -1) {", "if ((arg1 ? var3 : var2 != 0) && t(\"y\", var3)) {")
+}

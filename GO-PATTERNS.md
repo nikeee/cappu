@@ -1087,10 +1087,25 @@ at the caller.
 A mutation the closures cannot take back - folding an assignment into a test
 hoists its declaration and records a write on the variable - is guarded by a
 counter instead: `bodyDecompiler.speculating` goes up around every speculative
-call (`chainFrom`'s deeper test, `tryTernary`, `trySwitchExpression`), and the
-irreversible step is not taken while it is above zero. Whoever adds a speculative
-path raises the counter around it; nothing else has to learn what the path
-might mutate.
+call (`chainFrom`'s deeper test, `tryTernary`, `trySwitchExpression`,
+`conditionTernary`), and the irreversible step is not taken while it is above
+zero. Whoever adds a speculative path raises the counter around it; nothing
+else has to learn what the path might mutate.
+
+One kind of mutation is neither undone nor guarded: what a speculative run
+learns about the type of a local (`retype`, `settle`, `usedAsNumber` and
+`usedAsArray`, the `Type`, `Open`, `Tentative`, `Asked`, `AskedObject`,
+`Numeric` and `Pinned` they set, the declaration and assignments `retype`
+rewrites, and the `Reads` count, which only errs high).
+It is a fact about the instructions themselves, and a fold only runs blocks
+that the condition alone reaches, with no store folded under the counter: the
+run that writes the block for good learns the same about the same variable.
+Journalling it back would mean every one of those writes and rewrites. What
+it does break is text built against the older type, so that text is rendered
+as late as it can be - `renderCondition` at the `if` and again on every
+retype, the arms of a conditional used as a test included - and refused where
+nothing can reach it any more (`frozenCondition`). New state a speculation
+mutates is still undone or guarded; this is the one exception.
 
 A TS `T | undefined` return that is not an error becomes `(T, bool, error)` in
 Go, since `error` is already spoken for by the bail path.
