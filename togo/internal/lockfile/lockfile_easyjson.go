@@ -377,7 +377,7 @@ func easyjsonAee5a8cfEncodeGithubComNikeeeCappuInternalLockfile1(out *jwriter.Wr
 	{
 		const prefix string = ",\"roots\":"
 		out.RawString(prefix)
-		easyjsonAee5a8cfEncodeGithubComNikeeeCappuInternalConfig(out, in.Roots)
+		out.Raw((in.Roots).MarshalJSON())
 	}
 	if len(in.PlatformOrder) != 0 {
 		const prefix string = ",\"platformOrder\":"

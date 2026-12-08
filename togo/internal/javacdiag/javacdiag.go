@@ -6,6 +6,7 @@ package javacdiag
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -28,6 +29,9 @@ var (
 	leadingSpace = regexp.MustCompile(`^\s`)
 	summaryRe    = regexp.MustCompile(`^\d+ (error|warning)s?$`)
 	caretRe      = regexp.MustCompile(`^[ \t]*\^\r?$`)
+	// cappedRe matches the line under a list javac capped (-Xmaxerrs,
+	// -Xmaxwarns; 100 each by default).
+	cappedRe = regexp.MustCompile(`^only showing the first \d+ (error|warning)s, of (\d+) total`)
 )
 
 // ParseJavacDiagnostics parses javac's stderr: located `file:line: error|warning:
@@ -39,9 +43,21 @@ var (
 // every other char, so the caret's index is the column in Java chars, whatever
 // the console did to the source line's own characters.
 func ParseJavacDiagnostics(stderr string) []CompileDiagnostic {
-	var diagnostics []CompileDiagnostic
-	var leftovers []string
+	diagnostics, leftovers := parse(stderr, nil)
+	if len(diagnostics) == 0 && len(leftovers) > 0 {
+		diagnostics = append(diagnostics, CompileDiagnostic{Severity: "error", Message: strings.Join(leftovers, " ")})
+	}
+	return diagnostics
+}
+
+// parse splits javac's stderr into the located diagnostics and the leftover
+// lines: neither located, nor the source line echoed above a caret, nor
+// indented continuations, nor the summary. unlocated, if not nil, may turn a
+// leftover line into a diagnostic, which joins the others where javac
+// printed it.
+func parse(stderr string, unlocated func(line string) (CompileDiagnostic, bool)) (diagnostics []CompileDiagnostic, leftovers []string) {
 	lines := strings.Split(stderr, "\n")
+	echo := -1 // the source line of the last located diagnostic
 	for i, line := range lines {
 		if m := locatedRe.FindStringSubmatch(line); m != nil {
 			sev := "error"
@@ -52,28 +68,86 @@ func ParseJavacDiagnostics(stderr string) []CompileDiagnostic {
 			column := 0
 			if i+2 < len(lines) && caretRe.MatchString(lines[i+2]) {
 				column = strings.IndexByte(lines[i+2], '^') + 1
+				echo = i + 1
 			}
 			diagnostics = append(diagnostics, CompileDiagnostic{Severity: sev, File: m[1], Line: ln, Column: column, Message: m[4]})
-		} else if strings.TrimSpace(line) != "" && !leadingSpace.MatchString(line) && !summaryRe.MatchString(line) {
+		} else if i != echo && strings.TrimSpace(line) != "" && !leadingSpace.MatchString(line) && !summaryRe.MatchString(line) {
+			if unlocated != nil {
+				if d, ok := unlocated(line); ok {
+					diagnostics = append(diagnostics, d)
+					continue
+				}
+			}
 			leftovers = append(leftovers, line)
 		}
 	}
-	if len(diagnostics) == 0 && len(leftovers) > 0 {
-		diagnostics = append(diagnostics, CompileDiagnostic{Severity: "error", Message: strings.Join(leftovers, " ")})
+	return diagnostics, leftovers
+}
+
+// unlocatedLine makes a diagnostic without a file of javac's unlocated
+// warnings ("warning: [options] source value 8 is obsolete ...") and of the
+// line under a list of errors or warnings it capped ("only showing the first
+// 100 warnings, of 153 total; ...", see Counts).
+func unlocatedLine(line string) (CompileDiagnostic, bool) {
+	line = strings.TrimRight(line, "\r")
+	if warning, ok := strings.CutPrefix(line, "warning: "); ok {
+		return CompileDiagnostic{Severity: "warning", Message: warning}, true
 	}
-	return diagnostics
+	if m := cappedRe.FindStringSubmatch(line); m != nil {
+		return CompileDiagnostic{Severity: m[1], Message: line}, true
+	}
+	return CompileDiagnostic{}, false
+}
+
+// Counts counts the errors and warnings among diagnostics; for a kind whose
+// list javac capped, it is the total javac names.
+func Counts(diagnostics []CompileDiagnostic) (errors, warnings int) {
+	shown := map[string]int{}
+	total := map[string]int{}
+	for _, d := range diagnostics {
+		if m := cappedRe.FindStringSubmatch(d.Message); m != nil && d.File == "" {
+			total[m[1]], _ = strconv.Atoi(m[2])
+			continue
+		}
+		shown[d.Severity]++
+	}
+	count := func(kind string) int {
+		if n, ok := total[kind]; ok {
+			return n
+		}
+		return shown[kind]
+	}
+	return count("error"), count("warning")
+}
+
+// ParseJavacFailure parses the stderr of a javac run that failed, which
+// always holds an error: javac also fails over warnings alone (-Werror
+// prints "error: warnings found and -Werror specified" unlocated). Its
+// warnings are those of ParseJavacWarnings. Without a located error the
+// leftover lines, notes left out, become one unlocated error, else fallback
+// does.
+func ParseJavacFailure(stderr, fallback string) []CompileDiagnostic {
+	diagnostics, leftovers := parse(stderr, unlocatedLine)
+	if slices.ContainsFunc(diagnostics, func(d CompileDiagnostic) bool { return d.Severity == "error" }) {
+		return diagnostics
+	}
+	var reason []string
+	for _, line := range leftovers {
+		if !strings.HasPrefix(line, "Note: ") {
+			reason = append(reason, strings.TrimPrefix(strings.TrimRight(line, "\r"), "error: "))
+		}
+	}
+	message := strings.Join(reason, " ")
+	if message == "" {
+		message = fallback
+	}
+	return append(diagnostics, CompileDiagnostic{Severity: "error", Message: message})
 }
 
 // ParseJavacWarnings parses the stderr of a javac run that succeeded: its
-// located diagnostics, the warnings. The unlocated lines ParseJavacDiagnostics
-// turns into an error for a failed run are notes here ("Note: Recompile with
-// -Xlint:deprecation for details.").
+// warnings, located or not (see unlocatedLine). The other unlocated lines
+// are notes then ("Note: Recompile with -Xlint:deprecation for details.").
 func ParseJavacWarnings(stderr string) []CompileDiagnostic {
-	var warnings []CompileDiagnostic
-	for _, d := range ParseJavacDiagnostics(stderr) {
-		if d.File != "" {
-			warnings = append(warnings, d)
-		}
-	}
+	warnings, _ := parse(stderr, unlocatedLine)
 	return warnings
 }

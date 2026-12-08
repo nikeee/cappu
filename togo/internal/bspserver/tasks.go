@@ -12,6 +12,7 @@ import (
 
 	"github.com/nikeee/cappu/internal/compile"
 	"github.com/nikeee/cappu/internal/config"
+	"github.com/nikeee/cappu/internal/javacdiag"
 	"github.com/nikeee/cappu/internal/lsp"
 	"github.com/nikeee/cappu/internal/testing"
 )
@@ -68,14 +69,7 @@ func (s *Server) startCompile(target, originID string, cancelled func() bool) fu
 			s.taskFinish(task, originID, "compiling "+target+" cancelled", statusCancelled, "", nil)
 			return
 		}
-		errors, warnings := 0, 0
-		for _, d := range diags {
-			if d.Severity == "error" {
-				errors++
-			} else {
-				warnings++
-			}
-		}
+		errors, warnings := javacdiag.Counts(diags)
 		status := statusOK
 		if !ok {
 			status = statusError

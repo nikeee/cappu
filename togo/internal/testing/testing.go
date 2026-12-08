@@ -105,11 +105,13 @@ func CompileTestsArgs(cfg *config.Config, sources []string) []string {
 	return append(args, sources...)
 }
 
-// CompileTests compiles src/test/java; the returned diagnostics hold an error
-// on failure, and javac's warnings on success. The test-classes dir is wiped
-// first so a since-deleted test cannot still be discovered by
-// --scan-class-path, and so is the generated test sources dir. The end of ctx kills javac, and whatever
-// it wrote is removed with the dirs. Port of compileTests.
+// CompileTests compiles src/test/java. The returned diagnostics hold an error
+// when the compile failed (also when javac failed over warnings, -Werror),
+// and only javac's warnings when it passed, so callers fail on an error. The
+// test-classes dir is wiped first so a since-deleted test cannot still be
+// discovered by --scan-class-path, and so is the generated test sources dir.
+// The end of ctx kills javac, and whatever it wrote is removed with the dirs.
+// Port of compileTests.
 func CompileTests(ctx context.Context, cfg *config.Config, testSources []string) []javacdiag.CompileDiagnostic {
 	dir, generated := TestClassesDir(cfg), GeneratedTestSourcesDir(cfg)
 	_ = os.RemoveAll(dir)
@@ -140,15 +142,11 @@ func CompileTests(ctx context.Context, cfg *config.Config, testSources []string)
 		return []javacdiag.CompileDiagnostic{{Severity: "error",
 			Message: fmt.Sprintf("compiling tests needs javac: '%s' could not run (%s)", javac, err)}}
 	}
-	diagnostics := javacdiag.ParseJavacDiagnostics(stderr.String())
-	if len(diagnostics) == 0 {
-		s := strings.TrimSpace(stderr.String())
-		if len(s) > 400 {
-			s = s[len(s)-400:]
-		}
-		diagnostics = []javacdiag.CompileDiagnostic{{Severity: "error", Message: "test compilation failed: " + s}}
+	s := strings.TrimSpace(stderr.String())
+	if len(s) > 400 {
+		s = s[len(s)-400:]
 	}
-	return diagnostics
+	return javacdiag.ParseJavacFailure(stderr.String(), "test compilation failed: "+s)
 }
 
 // consoleLauncher is the pinned JUnit Platform Console Launcher: a TOOL, never a

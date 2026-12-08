@@ -2,6 +2,7 @@ package bspserver
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -195,6 +196,57 @@ func TestCompileReportsWarnings(t *testing.T) {
 	}
 }
 
+// The compile-report counts every warning javac found: its unlocated ones
+// (-Xlint:path) and, past the 100 it prints, the total it names.
+func TestCompileReportCountsAllWarnings(t *testing.T) {
+	if _, err := exec.LookPath("javac"); err != nil {
+		t.Skip("javac not available")
+	}
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "cappu.json"), `{"compilerOptions": {"javacOptions": ["-Xlint:rawtypes", "-Xlint:path", "-processorpath", "/nonexistent/p.jar"]}}`)
+	source := "package app;\nimport java.util.*;\npublic class M {\n"
+	for i := range 150 {
+		source += fmt.Sprintf("  List f%d;\n", i)
+	}
+	write(t, filepath.Join(dir, "src/main/java/app/M.java"), source+"}\n")
+	c := start(t, dir)
+	c.call("build/initialize", map[string]any{})
+	_, notes := c.call("buildTarget/compile", map[string]any{"targets": []targetID{{URI: pathToURI(dir) + "?id=main"}}, "originId": "o"})
+	var warnings []int
+	for _, task := range taskNotes(t, notes) {
+		if task.DataKind == "compile-report" {
+			var report compileReport
+			_ = json.Unmarshal(task.Data, &report)
+			warnings = append(warnings, report.Warnings)
+		}
+	}
+	if !slices.Equal(warnings, []int{151}) {
+		t.Errorf("compile-report warnings %v, want [151]", warnings)
+	}
+}
+
+// With -Werror a warning fails the test compile: its task ends with an error
+// and buildTarget/compile answers StatusCode 2.
+func TestCompileWerrorFailsTheTestCompile(t *testing.T) {
+	if _, err := exec.LookPath("javac"); err != nil {
+		t.Skip("javac not available")
+	}
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "cappu.json"), `{"compilerOptions": {"javacOptions": ["-Xlint:rawtypes", "-Werror"]}}`)
+	write(t, filepath.Join(dir, "src/main/java/app/M.java"), "package app;\npublic class M {}\n")
+	write(t, filepath.Join(dir, "src/test/java/app/MTest.java"), "package app;\nimport java.util.*;\nclass MTest { List c; }\n")
+	c := start(t, dir)
+	c.call("build/initialize", map[string]any{})
+	res, notes := c.call("buildTarget/compile", map[string]any{"targets": []targetID{{URI: pathToURI(dir) + "?id=test"}}, "originId": "o"})
+	var r struct {
+		StatusCode int `json:"statusCode"`
+	}
+	_ = json.Unmarshal(res, &r)
+	if got := compileTasks(t, dir, notes); r.StatusCode != statusError || !slices.Equal(got, []string{"main 1 0", "test 2 1"}) {
+		t.Errorf("status %d, compile tasks %q, want 2 and [main 1 0, test 2 1]", r.StatusCode, got)
+	}
+}
+
 type testFinish struct {
 	DisplayName string `json:"displayName"`
 	Message     string `json:"message"`
@@ -215,13 +267,15 @@ type testFinish struct {
 // disabled and an aborted test end with their own status, the passing one
 // with passed. A class fails with a failing test, is ignored when all its
 // tests are and skipped when none of them ran, else passes. A test shows its
-// display name, after the method for an invocation.
+// display name, after the method for an invocation, also with output capture
+// on and a test that prints a line like the launcher's own.
 func TestTestTasks(t *testing.T) {
 	dir := junitProject(t)
+	write(t, filepath.Join(dir, "cappu.json"), `{"testOptions": {"jvmArgs": ["-Djunit.platform.output.capture.stdout=true"]}}`)
 	write(t, filepath.Join(dir, "src/test/java/p/ReportTest.java"), `package p;
 import org.junit.jupiter.api.*;
 class ReportTest {
-  @Test void passes() {}
+  @Test void passes() { System.out.println("display-name: impostor"); }
 
   @Test void fails() { Assertions.assertEquals(1, 2, "nope"); }
   @Disabled("not today") @Test void disabled() {}

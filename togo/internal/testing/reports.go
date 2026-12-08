@@ -45,16 +45,21 @@ type junitSuite struct {
 		Failure *junitProblem `xml:"failure"`
 		Error   *junitProblem `xml:"error"`
 		Skipped *junitProblem `xml:"skipped"`
-		// SystemOut starts with the launcher's "unique-id: ..." and
-		// "display-name: ..." lines, then what the test printed when
-		// output capture is on.
-		SystemOut string `xml:"system-out"`
+		// SystemOut's first element holds the launcher's "unique-id: ..."
+		// and "display-name: ..." lines; with output capture on, more
+		// elements follow with what the test printed.
+		SystemOut []string `xml:"system-out"`
 	} `xml:"testcase"`
 }
 
-// displayName is the display-name line of a testcase's <system-out>.
-func displayName(systemOut string) string {
-	for line := range strings.Lines(systemOut) {
+// displayName is the display-name line of a testcase's first <system-out>,
+// the launcher's own: a later one holds the test's output, which may print
+// such a line too.
+func displayName(systemOut []string) string {
+	if len(systemOut) == 0 {
+		return ""
+	}
+	for line := range strings.Lines(systemOut[0]) {
 		if name, ok := strings.CutPrefix(line, "display-name: "); ok {
 			return strings.TrimRight(name, "\r\n")
 		}

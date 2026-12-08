@@ -127,6 +127,12 @@ generated `MarshalJSON`/`UnmarshalJSON` satisfy the stdlib interfaces, so
 `json.Marshal`/`json.Unmarshal`/`MarshalIndent` pick them up transparently - no
 call-site changes, byte-identical output.
 
+easyjson writes a map in Go's random map order, so a map on disk would make
+the output differ from run to run. A type holding maps gets a `MarshalJSON`
+that runs encoding/json (which sorts map keys) over a method-less copy of
+itself, and the generated code calls it instead of encoding the maps inline:
+`config.Dependencies`, the lock's `roots`, does that.
+
 Rules:
 - **Commit the generated file** (Go never auto-runs `go generate`; uncommitted
   generators break `go build`/`go get`). golangci-lint and vet skip it via its
@@ -849,8 +855,10 @@ console output is meant for people. So test-start / test-finish arrive
 together once the run ends, and the XML decides what BSP can tell apart: a
 `<skipped>` with a stack trace is an aborted test (TestStatus skipped),
 without one a disabled test (ignored), and a test's display name is the
-`display-name:` line the launcher writes into each testcase's
-`<system-out>` (the `name` attribute is the legacy `param(int)[2]`). A
+`display-name:` line the launcher writes into each testcase's first
+`<system-out>` (the `name` attribute is the legacy `param(int)[2]`; with
+output capture on, later `<system-out>` elements hold what the test
+printed). A
 cancelled task finishes with
 StatusCode 3 and no report (the killed launcher writes none), and a test
 run takes its status once, before reading the reports, for both the

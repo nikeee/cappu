@@ -30,7 +30,12 @@ UTF-16 units like javac counts, and left out (`file:line: ...`) when javac
 prints no caret for the diagnostic. javac's warnings (`-Xlint` ones and those
 javac shows by default) come out the same way as `file:line:col: warning:
 message` when the build passes too (exit 0), from `compile`, `run`, `test` and
-`publish`; javac's `Note:` lines are not shown.
+`publish`; one without a source position (`[options]`, `[path]`) as `warning:
+message`. javac prints only the first 100 warnings (`-Xmaxwarns` raises
+that), and its `only showing the first 100 warnings, of N total` line comes
+out as a warning too. javac's `Note:` lines are not shown. When javac fails
+over warnings (`-Werror`), the build fails with `error: warnings found and
+-Werror specified`.
 
 `cappu clean` checks every target before deleting any: an existing one that is
 or is reached through a symlink or junction (a `dist` on a ramdisk, a linked
@@ -124,7 +129,9 @@ supported. Test results and `jacoco.exec` land in `testOptions.reportsDir`.
 With `GITHUB_ACTIONS=true`, `FORGEJO_ACTIONS=true` or `GITEA_ACTIONS=true`,
 diagnostics and unformatted files are additionally printed as
 `::error file=...,line=...,col=...::message` (`col` only when the column is
-known) so the platform annotates the diff. A bare
+known) so the platform annotates the diff. GitHub shows only 10 warning and
+10 error annotations per step, so a command emits at most 10 of each; the
+rest are still in the log. A bare
 `CI=true` does not trigger this. The `ci-release` skill has the full pipeline.
 
 ## Gotchas checklist

@@ -218,6 +218,15 @@ type Dependencies struct {
 	TestAnnotationProcessor map[string]Dependency `json:"testAnnotationProcessor"`
 }
 
+// MarshalJSON writes the dependencies as encoding/json does by default: every
+// map with sorted keys. cappu-lock.json's generated easyjson marshaler calls
+// it for the lock's roots, since easyjson itself writes a map in Go's random
+// map order and the lock must come out byte-identical.
+func (d Dependencies) MarshalJSON() ([]byte, error) {
+	type plain Dependencies // without this method
+	return json.Marshal(plain(d))
+}
+
 // PlatformKeys are the platform keys in precedence order: declaration order
 // first, then any key PlatformOrder does not list, sorted.
 func (d Dependencies) PlatformKeys() []string {
