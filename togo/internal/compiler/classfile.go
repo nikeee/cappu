@@ -121,9 +121,11 @@ type ClassFile struct {
 	// outline is set by DecompileOutline: every body is left out, so that the
 	// text is the declarations only.
 	outline bool
-	// markLines is set by DecompileMarked: every statement carries the source
-	// lines it was compiled from, for a line mapping.
-	markLines bool
+	// marks is set by DecompileMarked: every statement carries the source
+	// lines it was compiled from, for a line mapping, and this numbers the
+	// methods they are of - one table for the class and every class written
+	// inside it.
+	marks *lineMethods
 	// written are the classes whose bodies the file being written holds: the
 	// class at its top, the ones it declares and the anonymous ones read back
 	// where they were created. All of them share the list.

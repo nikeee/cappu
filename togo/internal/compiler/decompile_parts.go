@@ -99,10 +99,10 @@ func (d *bodyDecompiler) cutAt(at, stop int, kind, reason string) (int, error) {
 	}
 	// Every line of the part is where it throws.
 	d.pc = at + 1
-	var lines []int
+	var lines []methodLine
 	for _, entry := range d.lineTable {
 		if pcs[entry.StartPc] {
-			lines = append(lines, entry.Line)
+			lines = append(lines, methodLine{d.lineMethod, entry.Line})
 		}
 	}
 	if len(lines) > 0 {

@@ -3476,7 +3476,10 @@ type bodyDecompiler struct {
 	// written into this body, by one more than the pc of the instruction that
 	// creates each: their code is not this method's, and the line its
 	// creation is written on is the one they map to.
-	writtenLines map[int][]int
+	writtenLines map[int][]methodLine
+	// lineMethod is the number of the method being written, in
+	// ClassFile.marks.
+	lineMethod int
 	// lineTable is the method's LineNumberTable, when its lines are marked.
 	lineTable []lineEntry
 	// cuts are the statements an earlier pass over the body refused, with the
@@ -4735,17 +4738,17 @@ func (d *bodyDecompiler) inlineLambda(body Member, captures, passed []string, yi
 			return "", bail("a lambda that assigns to its parameter")
 		}
 	}
-	written := []int{}
-	for _, entry := range readLineNumbers(code) {
-		written = append(written, entry.Line)
+	if marks := d.classFile.marks; marks != nil {
+		written := methodLines(body, d.classFile, marks)
+		for _, more := range nested.writtenLines {
+			written = append(written, more...)
+		}
+		d.noteWritten(written)
 	}
-	for _, more := range nested.writtenLines {
-		written = append(written, more...)
-	}
-	d.noteWritten(written)
 	lines := withHoisted(flattenStatements(nested.hoisted), flattenStatements(nested.statements), "")
+	pcs, uptos := linePcs(lines, nested.statements)
 	if len(lines) > 0 && lines[len(lines)-1] == "return;" {
-		lines = lines[:len(lines)-1]
+		lines, pcs, uptos = lines[:len(lines)-1], pcs[:len(lines)-1], uptos[:len(lines)-1]
 	}
 	// One expression is the form source wrote; anything else needs the block.
 	if len(lines) == 1 {
@@ -4757,7 +4760,19 @@ func (d *bodyDecompiler) inlineLambda(body Member, captures, passed []string, yi
 			return strings.TrimSuffix(only, ";"), nil
 		}
 	}
-	return "{ " + strings.Join(lines, " ") + " }", nil
+	// A block carries the lines of its own statements, as a method's body does.
+	closing := "}"
+	if marks := d.classFile.marks; marks != nil {
+		id := marks.id(MethodKey{d.classFile.ThisClass, body.Name, body.Descriptor})
+		perLine, after := attributeLines(readLineNumbers(code),
+			bodyLines{method: id, pcs: pcs, uptos: uptos, written: nested.writtenLines, instructions: instructions})
+		lines = slices.Clone(lines)
+		for i, marked := range perLine {
+			lines[i] = lineMarker(marked) + lines[i]
+		}
+		closing = lineMarker(after) + closing
+	}
+	return "{ " + strings.Join(lines, " ") + " " + closing, nil
 }
 
 var (
@@ -5156,6 +5171,10 @@ func (d *bodyDecompiler) anonymousBody(
 	if err != nil {
 		return "", "", nil, err
 	}
+	// Its methods carry the lines of their own statements; its constructor is
+	// read for what it captures and initializes, which the text of a marked
+	// statement does not say the same way.
+	anonymous.marks = d.classFile.marks
 	lines, err := anonymousMembers(anonymous, block, reserved)
 	if err != nil {
 		return "", "", nil, err
@@ -5211,7 +5230,9 @@ func (d *bodyDecompiler) anonymousBody(
 	if last > 0 {
 		body = rewritten.String() + body[last:]
 	}
-	d.noteWritten(classLines(anonymous))
+	if marks := d.classFile.marks; marks != nil {
+		d.noteWritten(classLines(anonymous, marks))
+	}
 	return body, named, kept, nil
 }
 
@@ -11581,8 +11602,8 @@ func methodParts(method Member, classFile *ClassFile, reserved map[string]bool) 
 		return nil, nil, false, err
 	}
 	var marks *bodyLines
-	if classFile.markLines {
-		marks = &bodyLines{}
+	if classFile.marks != nil {
+		marks = &bodyLines{method: classFile.marks.id(MethodKey{classFile.ThisClass, method.Name, method.Descriptor})}
 	}
 	body, reached, chainCall, err := decompileBody(classFile, code, instructions, locals, localTable, method, isStatic, marks, nil)
 	reconstructed = true
@@ -11627,11 +11648,11 @@ func methodParts(method Member, classFile *ClassFile, reserved map[string]bool) 
 		}
 		// Every line of a body not written is where it throws.
 		if marks != nil {
-			var all []int
+			var all []methodLine
 			for _, entry := range readLineNumbers(code) {
-				all = append(all, entry.Line)
+				all = append(all, methodLine{marks.method, entry.Line})
 			}
-			slices.Sort(all)
+			slices.SortFunc(all, compareMethodLines)
 			thrown = lineMarker(slices.Compact(all)) + thrown
 		}
 		body = append(body, thrown)
@@ -11685,6 +11706,9 @@ func decompileBody(
 		cuts: cuts,
 	}
 	if lines != nil {
+		d.lineMethod = lines.method
+	}
+	if lines != nil {
 		d.lineTable = readLineNumbers(code)
 	}
 	d.current = &d.statements
@@ -11733,7 +11757,7 @@ func decompileBody(
 	body = withHoisted(flattenStatements(d.hoisted), flattenStatements(d.statements), d.chained)
 	if lines != nil {
 		pcs, uptos := linePcs(body, d.statements)
-		*lines = bodyLines{pcs: pcs, uptos: uptos, written: d.writtenLines, instructions: instructions}
+		*lines = bodyLines{method: lines.method, pcs: pcs, uptos: uptos, written: d.writtenLines, instructions: instructions}
 	}
 	// Every void method ends in a `return` javac inserted; source does not.
 	if len(body) > 0 && body[len(body)-1] == "return;" {
@@ -12256,10 +12280,6 @@ func decompileClassAt(classFile *ClassFile, depth int) (string, int, error) {
 	components := recordComponents(classFile)
 	var bodies [][]string
 	staticInitializerLost := false
-	// The lines of a method this leaves out - a bridge, a lambda's body, what
-	// javac generates - map to the head of the class, unless the method they
-	// are written in holds them as well.
-	var leftOut []int
 	for i := range classFile.Methods {
 		method := classFile.Methods[i]
 		if method.Flags&(accSynthetic|accBridge) != 0 || isGeneratedEnumMember(method, classFile) ||
@@ -12267,9 +12287,6 @@ func decompileClassAt(classFile *ClassFile, depth int) (string, int, error) {
 			// A record's accessors, its canonical constructor and the three
 			// members `ObjectMethods` builds are the header, written out.
 			components != nil && isGeneratedRecordMember(method, classFile, components) {
-			if classFile.markLines {
-				leftOut = append(leftOut, methodLines(method, classFile)...)
-			}
 			continue
 		}
 		// An outline is of what a class declares; a static initializer has no
@@ -12293,10 +12310,6 @@ func decompileClassAt(classFile *ClassFile, depth int) (string, int, error) {
 	}
 
 	head := classHead(classFile, components, notes)
-	if len(leftOut) > 0 {
-		slices.Sort(leftOut)
-		head = weakLineMarker(slices.Compact(leftOut)) + head
-	}
 	front := notes.front()
 	lines = append(append(lines, front...), head)
 	if isEnumDeclaration(classFile) {
@@ -12345,7 +12358,7 @@ func decompileClassAt(classFile *ClassFile, depth int) (string, int, error) {
 				continue
 			}
 			nested.Siblings, nested.DeclaredNested, nested.outline = classFile.Siblings, true, classFile.outline
-			nested.markLines = classFile.markLines
+			nested.marks = classFile.marks
 			classFile.writes(nested)
 			nested.DeclaredInner = InnerClassFlags(classFile)[name]&accStatic == 0
 			// A class file cannot say `private` or `protected` of itself: the

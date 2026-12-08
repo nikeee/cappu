@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"maps"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -8,7 +9,8 @@ import (
 
 // linesSource is a class whose lines a debugger would stop on: statements,
 // branches and loops, a lambda, an anonymous class, the `return` javac adds
-// to a void method, and a bridge method javac generates.
+// to a void method, a bridge method javac generates, a field initializer
+// javac copies into both constructors, and a lambda with a block.
 const linesSource = `import java.util.function.IntSupplier;
 public class Lines {
   int field = 3;
@@ -43,35 +45,61 @@ public class Lines {
       return 7;
     }
   }
+  int other;
+  Lines() {
+  }
+  Lines(int o) {
+    other = o;
+  }
+  static IntSupplier block(int a) {
+    return () -> {
+      int b = a * 3;
+      return b + 1;
+    };
+  }
 }
 `
 
-// linesWanted is what the line of the text a source line maps to holds.
-var linesWanted = map[int]string{
-	2:  "this.field = 3;", // the constructor's super(), which is not written
-	3:  "this.field = 3;",
-	5:  "= arg0 * 2;",
-	6:  "if (",
-	7:  "+ 1;",
-	9:  "= 0;",
-	10: "var1 = var1 + ",
-	12: "->",
-	13: "String.valueOf(",
-	14: "String.valueOf(",
-	15: "while (",
-	16: "-= 7;",
-	18: "return ",
-	21: "println",
-	22: "}", // the return javac adds
-	24: "return new Object() {",
-	26: "return new Object() {", // the anonymous class is written where it is created
-	30: "class Inner",           // the bridge compareTo(Object)
-	32: "return 7;",
+// linesWanted is, per method (class and name), what the line of the text a
+// source line maps to holds.
+var linesWanted = map[[2]string]map[int]string{
+	{"Lines", "<init>"}: {
+		3:  "this.field = 3;", // in both constructors: see below
+		36: "this.field = 3;", // the super(), which is not written
+		37: "}",
+		38: "this.field = 3;",
+		39: "this.other = arg0;",
+	},
+	{"Lines", "f"}: {
+		5:  "= arg0 * 2;",
+		6:  "if (",
+		7:  "+ 1;",
+		9:  "= 0;",
+		10: "var1 = var1 + ",
+		12: "->",
+		13: "String.valueOf(",
+		14: "String.valueOf(",
+		15: "while (",
+		16: "-= 7;",
+		18: "return ",
+	},
+	// The lambda's own method, written where it is created.
+	{"Lines", "lambda$f$0"}: {12: "->"},
+	{"Lines", "v"}:          {21: "println", 22: "}"}, // 22: the return javac adds
+	{"Lines", "anonymous"}:  {24: "return new Object() {"},
+	// The anonymous class's own methods, written inside the expression that
+	// creates it.
+	{"Lines$1", "toString"}:      {26: `return "x" + `},
+	{"Lines$Inner", "compareTo"}: {32: "return 7;"},
+	// A lambda's block carries the lines of its own statements.
+	{"Lines", "block"}:          {42: "return () -> {"},
+	{"Lines", "lambda$block$1"}: {43: "* 3;", 44: "+ 1;"},
 }
 
-// A debugger stops on a line of the class file's LineNumberTable and shows
-// the decompiled text: the text says which of its lines each source line went
-// to, and is the text Decompile writes.
+// A debugger stops on a line of a method's LineNumberTable and shows the
+// decompiled text: the text says which of its lines each source line of each
+// method went to, and is the text Decompile writes. A method the text leaves
+// out - the bridge javac generates - has no lines in it.
 func TestDecompileMapsTheSourceLines(t *testing.T) {
 	classes := compileJava(t, map[string]string{"Lines.java": linesSource})
 	b := readClass(t, classes, "Lines")
@@ -87,10 +115,43 @@ func TestDecompileMapsTheSourceLines(t *testing.T) {
 	if text != plain {
 		t.Errorf("the mapped text is not Decompile's:\n%s\nvs\n%s", text, plain)
 	}
-	wantMappedLines(t, text, lines, linesWanted)
+	for method, wanted := range linesWanted {
+		wantMappedLines(t, text, methodMap(lines, method[0], method[1]), wanted)
+	}
+	// Each constructor runs the field initializer and maps it to its own copy.
+	first := lines[MethodKey{"Lines", "<init>", "()V"}][3]
+	second := lines[MethodKey{"Lines", "<init>", "(I)V"}][3]
+	if first == 0 || second == 0 || first == second {
+		t.Errorf("the field initializer maps to %d and %d, want one line per constructor:\n%s", first, second, text)
+	}
+	if bridge, ok := lines[MethodKey{"Lines$Inner", "compareTo", "(Ljava/lang/Object;)I"}]; ok {
+		t.Errorf("the bridge the text leaves out has lines: %v", bridge)
+	}
 }
 
-func wantMappedLines(t *testing.T, text string, lines LineMap, wanted map[int]string) {
+// methodMap is what lines maps for the methods of class called name.
+func methodMap(lines LineMap, class, name string) map[int]int {
+	out := map[int]int{}
+	for key, of := range lines {
+		if key.Class == class && key.Name == name {
+			maps.Copy(out, of)
+		}
+	}
+	return out
+}
+
+// classMap is what lines maps for every method of class.
+func classMap(lines LineMap, class string) map[int]int {
+	out := map[int]int{}
+	for key, of := range lines {
+		if key.Class == class {
+			maps.Copy(out, of)
+		}
+	}
+	return out
+}
+
+func wantMappedLines(t *testing.T, text string, lines map[int]int, wanted map[int]string) {
 	t.Helper()
 	output := strings.Split(text, "\n")
 	for line, want := range wanted {
@@ -165,7 +226,7 @@ func TestDecompileMapsAJumpToItsStatement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantMappedLines(t, text, lines, map[int]string{
+	wantMappedLines(t, text, classMap(lines, "Jumps"), map[int]string{
 		// `continue outer` from the last statement of the outer loop is the
 		// inner loop's `break`.
 		8:  "break;",
@@ -210,7 +271,7 @@ func TestDecompileMapsAConditionToItsStatement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantMappedLines(t, text, lines, map[int]string{
+	wantMappedLines(t, text, classMap(lines, "Tests"), map[int]string{
 		4: "if (", 5: "if (", 6: "++",
 		8: "while (", 9: "while (", 10: "+= 2",
 		// The `do` keeps only the last test; the first is an `if` in its body.
@@ -219,26 +280,28 @@ func TestDecompileMapsAConditionToItsStatement(t *testing.T) {
 }
 
 // The markers survive a formatter that moves them around: one left alone on
-// a line marks the line after it, one that maps only where no other does
-// gives way, and what is left is the text without them.
+// a line marks the line after it, one behind a `case` label the line after
+// that, a line one method names twice goes to the later marker, and what is
+// left is the text without them.
 func TestExtractLineMarkers(t *testing.T) {
+	f, g := MethodKey{"A", "f", "()V"}, MethodKey{"A", "s", "(I)V"}
 	text, lines := ExtractLineMarkers(strings.Join([]string{
-		"/*@~1,4*/class A {",
+		"class A {",
 		"  void f() {",
-		"    /*@2*/ g();",
-		"    /*@3*/",
+		"    /*@0:2*/ g();",
+		"    /*@0:3*/",
 		"  }",
-		"  /*@4*/ /*@5*/int x;",
+		"  /*@0:4*/ /*@0:5;1:5*/int x;",
 		"  void s(int k) {",
 		"    switch (k) {",
-		"      case 1: /*@6*/",
+		"      case 1: /*@1:6*/",
 		"        g();",
-		"      case 2: /*@7*/ h();",
+		"      case 2: /*@1:7,5*/ h();",
 		"    }",
-		"    /*@8*/ String t = \"/*@9*/\";",
+		"    /*@1:8*/ String t = \"/*@1:9*/\";",
 		"  }",
 		"}",
-	}, "\n"))
+	}, "\n"), []MethodKey{f, g})
 	want := strings.Join([]string{
 		"class A {",
 		"  void f() {",
@@ -251,19 +314,24 @@ func TestExtractLineMarkers(t *testing.T) {
 		"        g();",
 		"      case 2: h();",
 		"    }",
-		"    String t = \"/*@9*/\";",
+		"    String t = \"/*@1:9*/\";",
 		"  }",
 		"}",
 	}, "\n")
 	if text != want {
 		t.Errorf("text %q, want %q", text, want)
 	}
-	if _, ok := lines[9]; ok {
+	if _, ok := lines[g][9]; ok {
 		t.Errorf("a marker in a string literal maps line 9 (%v)", lines)
 	}
-	for line, at := range map[int]int{1: 1, 2: 3, 3: 4, 4: 5, 5: 5, 6: 9, 7: 10, 8: 12} {
-		if lines[line] != at {
-			t.Errorf("line %d maps to %d, want %d (%v)", line, lines[line], at, lines)
+	for key, wanted := range map[MethodKey]map[int]int{
+		f: {2: 3, 3: 4, 4: 5, 5: 5},
+		g: {5: 10, 6: 9, 7: 10, 8: 12},
+	} {
+		for line, at := range wanted {
+			if lines[key][line] != at {
+				t.Errorf("line %d of %s maps to %d, want %d (%v)", line, key.Name, lines[key][line], at, lines)
+			}
 		}
 	}
 }

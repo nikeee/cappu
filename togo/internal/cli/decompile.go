@@ -56,19 +56,19 @@ func DecompileToSourceWith(b []byte, siblings compiler.Siblings) (string, error)
 }
 
 // DecompileToSourceMapped is DecompileToSourceWith with the line of the text
-// that each line of the class's LineNumberTable ended up on - its own, and
-// those of the classes written inside it: a debugger shows the text at the
+// that each line of a method's LineNumberTable ended up on - the methods of
+// the class and of those written inside it: a debugger shows the text at the
 // lines its stack frames, breakpoints and steps speak.
 //
 // The text is DecompileToSourceWith's. The markers the lines are read from
 // are comments, which the formatter counts where it wraps a line, so the
 // marked text is laid out on its own and its lines carried over.
 func DecompileToSourceMapped(b []byte, siblings compiler.Siblings) (string, compiler.LineMap, error) {
-	marked, err := compiler.DecompileMarked(b, siblings)
+	marked, keys, err := compiler.DecompileMarked(b, siblings)
 	if err != nil {
 		return "", nil, err
 	}
-	source, lines := compiler.ExtractLineMarkers(marked)
+	source, lines := compiler.ExtractLineMarkers(marked, keys)
 	formatted, err := format.FormatSource(source, format.FormatOptions{}, "")
 	if err != nil {
 		return source, lines, nil
@@ -77,7 +77,7 @@ func DecompileToSourceMapped(b []byte, siblings compiler.Siblings) (string, comp
 	if err != nil {
 		return source, lines, nil
 	}
-	laidOut, laidOutLines := compiler.ExtractLineMarkers(formattedMarked)
+	laidOut, laidOutLines := compiler.ExtractLineMarkers(formattedMarked, keys)
 	if carried, ok := carryLines(laidOut, formatted, laidOutLines); ok {
 		return formatted, carried, nil
 	}
@@ -94,9 +94,12 @@ func carryLines(from, to string, lines compiler.LineMap) (compiler.LineMap, bool
 		return nil, false
 	}
 	carried := compiler.LineMap{}
-	for line, at := range lines {
-		first := fromStarts[at-1]
-		carried[line] = sort.Search(len(toStarts), func(i int) bool { return toStarts[i] > first })
+	for method, ofMethod := range lines {
+		carried[method] = map[int]int{}
+		for line, at := range ofMethod {
+			first := fromStarts[at-1]
+			carried[method][line] = sort.Search(len(toStarts), func(i int) bool { return toStarts[i] > first })
+		}
 	}
 	return carried, true
 }

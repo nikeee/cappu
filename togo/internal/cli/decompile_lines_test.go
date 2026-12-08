@@ -16,6 +16,8 @@ import (
 // to its line, though the formatter moves the marker in front of it onto the
 // label. The marker in front of a line can push a string literal on it past
 // the column limit, which the formatter then cuts where the text has none.
+// The statements of a lambda's block, which the formatter puts on lines of
+// their own, map to those.
 func TestDecompileToSourceMappedFollowsTheFormatter(t *testing.T) {
 	classes := compileFixture(t, map[string]string{"Wrapped.java": `public class Wrapped {
   static String f(String first, String second, String third) {
@@ -42,6 +44,12 @@ func TestDecompileToSourceMappedFollowsTheFormatter(t *testing.T) {
   static String lit() {
     return "a long string literal that a marker in front of it pushes past the column limit, ok";
   }
+  static java.util.function.IntSupplier block(int a) {
+    return () -> {
+      int b = a * 3;
+      return b + 1;
+    };
+  }
 }
 `})
 	path := filepath.Join(classes, "Wrapped.class")
@@ -65,8 +73,14 @@ func TestDecompileToSourceMappedFollowsTheFormatter(t *testing.T) {
 	for line, want := range map[int]string{
 		3: "String var3 =", 4: "if (", 5: "trim()", 7: "return ", 10: "}",
 		12: "= 0;", 13: "switch (", 15: "= 10;", 18: "= 20;", 21: "return ", 24: "return ",
+		27: "return () -> {", 28: "* 3;", 29: "+ 1;",
 	} {
-		at, ok := lines[line]
+		at, ok := 0, false
+		for _, of := range lines {
+			if one, found := of[line]; found {
+				at, ok = one, true
+			}
+		}
 		if !ok || at < 1 || at > len(output) || !strings.Contains(output[at-1], want) {
 			t.Errorf("line %d maps to %d (%v), which does not hold %q:\n%s", line, at, ok, want, text)
 		}
