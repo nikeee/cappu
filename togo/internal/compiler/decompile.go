@@ -1304,6 +1304,10 @@ type stmt struct {
 	// Pc is one more than the pc of the instruction the statement was written
 	// at - its last, mostly - and zero for one no instruction wrote.
 	Pc int
+	// Upto is one more than the pc of the last test of the condition the
+	// statement holds, where that runs past Pc: javac lays a condition out as
+	// a branch per test, and the statement is written at the first.
+	Upto int
 }
 
 // withHoisted puts the hoisted declarations in front of the body - except in a
@@ -3771,11 +3775,19 @@ type emittedCondition struct {
 }
 
 // emitCondition writes a condition as a line, kept re-renderable for as long as
-// a local can retype.
-func (d *bodyDecompiler) emitCondition(condition expr, wrap func(text string) string) {
+// a local can retype. taken are the blocks of the tests folded into it.
+func (d *bodyDecompiler) emitCondition(condition expr, taken []int, wrap func(text string) string) {
 	d.conditions = append(d.conditions,
 		emittedCondition{List: d.current, Index: len(*d.current), Condition: condition, Wrap: wrap})
-	*d.current = append(*d.current, stmt{Text: wrap(d.renderCondition(condition).Text), Pc: d.pc})
+	upto := 0
+	for _, start := range taken {
+		// A test, not a jump the condition lands on: that is a `break` or a
+		// `continue` of its own.
+		if b := d.blocks[start]; b != nil && b.Kind == blockConditional {
+			upto = max(upto, b.Instructions[len(b.Instructions)-1].Pc+1)
+		}
+	}
+	*d.current = append(*d.current, stmt{Text: wrap(d.renderCondition(condition).Text), Pc: d.pc, Upto: upto})
 }
 
 func ifWrap(text string) string { return "if (" + text + ") {" }
@@ -7532,9 +7544,9 @@ func (d *bodyDecompiler) whileLoop(l *loop, header *block) (int, error) {
 	if clause == "" {
 		// A `continue` target with nothing in it: the jump back to the test, on
 		// its own. There is no update to write, so this stays a `while`.
-		d.emitCondition(condition, func(text string) string { return label + whileWrap(text) })
+		d.emitCondition(condition, taken, func(text string) string { return label + whileWrap(text) })
 	} else {
-		d.emitCondition(condition, func(text string) string {
+		d.emitCondition(condition, taken, func(text string) string {
 			return label + "for (; " + text + "; " + clause + ") {"
 		})
 	}
@@ -7617,6 +7629,7 @@ func (d *bodyDecompiler) doWhileLoop(l *loop, latch *block) (int, error) {
 	d.active = append(d.active, activeLoop{Loop: l, ContinueTarget: latch.Start, Continues: isPureBlock(latch)})
 	defer func() { d.active = d.active[:len(d.active)-1] }()
 	var condition expr
+	var taken []int
 	last := latch.Instructions[len(latch.Instructions)-1]
 	statements, err := d.capture(func() error {
 		if err := d.structure(l.Header, latch.Start); err != nil {
@@ -7631,7 +7644,6 @@ func (d *bodyDecompiler) doWhileLoop(l *loop, latch *block) (int, error) {
 		if err := d.runInstructions(latch.Instructions[:len(latch.Instructions)-1], last.Pc, latch.Start); err != nil {
 			return err
 		}
-		var taken []int
 		jump, err := d.jumpConditionOf(latch, &taken, nil)
 		if err != nil {
 			return err
@@ -7651,7 +7663,7 @@ func (d *bodyDecompiler) doWhileLoop(l *loop, latch *block) (int, error) {
 	d.emit(labelPrefix(d.active[len(d.active)-1].Label) + "do {")
 	*d.current = append(*d.current, stmt{Nested: &statements})
 	d.pc = last.Pc + 1
-	d.emitCondition(condition, doWhileWrap)
+	d.emitCondition(condition, taken, doWhileWrap)
 	return l.Follow, nil
 }
 
@@ -8782,7 +8794,7 @@ func (d *bodyDecompiler) conditional(b *block, stop int) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		d.pushIf(b, condition, exiting, nil)
+		d.pushIf(b, taken, condition, exiting, nil)
 		return whenFalse, nil
 	}
 	thenStatements, err := d.capture(func() error { return d.structure(whenTrue, follow) })
@@ -8794,27 +8806,28 @@ func (d *bodyDecompiler) conditional(b *block, stop int) (int, error) {
 		return 0, err
 	}
 	if len(thenStatements) == 0 && len(elseStatements) > 0 {
-		d.pushIf(b, negate(condition), elseStatements, nil)
+		d.pushIf(b, taken, negate(condition), elseStatements, nil)
 		return follow, nil
 	}
-	d.pushIf(b, condition, thenStatements, elseStatements)
+	d.pushIf(b, taken, condition, thenStatements, elseStatements)
 	return follow, nil
 }
 
-// pushIf writes an `if` after its arms, at the branch that ends b.
-func (d *bodyDecompiler) pushIf(b *block, condition expr, thenStatements, elseStatements []stmt) {
+// pushIf writes an `if` after its arms, at the branch that ends b; taken are
+// the blocks of the tests folded into its condition.
+func (d *bodyDecompiler) pushIf(b *block, taken []int, condition expr, thenStatements, elseStatements []stmt) {
 	d.pc = b.Instructions[len(b.Instructions)-1].Pc + 1
 	if asserted, message, ok := assertFromIf(condition, thenStatements); ok {
 		// Registered like any other condition, not rendered on the spot: a
 		// variable in it can still be retyped, and then the statement is
 		// written again from the expression.
-		d.emitCondition(asserted, func(text string) string { return "assert " + text + message + ";" })
+		d.emitCondition(asserted, taken, func(text string) string { return "assert " + text + message + ";" })
 		// The arm that threw is gone, so what the `else` held is simply what
 		// follows the assert.
 		*d.current = append(*d.current, elseStatements...)
 		return
 	}
-	d.emitCondition(condition, ifWrap)
+	d.emitCondition(condition, taken, ifWrap)
 	*d.current = append(*d.current, stmt{Nested: &thenStatements})
 	if len(elseStatements) > 0 {
 		d.emit("} else {")
@@ -11719,13 +11732,14 @@ func decompileBody(
 	}
 	body = withHoisted(flattenStatements(d.hoisted), flattenStatements(d.statements), d.chained)
 	if lines != nil {
-		*lines = bodyLines{pcs: linePcs(body, d.statements), written: d.writtenLines, instructions: instructions}
+		pcs, uptos := linePcs(body, d.statements)
+		*lines = bodyLines{pcs: pcs, uptos: uptos, written: d.writtenLines, instructions: instructions}
 	}
 	// Every void method ends in a `return` javac inserted; source does not.
 	if len(body) > 0 && body[len(body)-1] == "return;" {
 		body = body[:len(body)-1]
 		if lines != nil {
-			lines.pcs = lines.pcs[:len(body)]
+			lines.pcs, lines.uptos = lines.pcs[:len(body)], lines.uptos[:len(body)]
 		}
 	}
 	// A body that read javac's assertion flag and still names it is a shape the

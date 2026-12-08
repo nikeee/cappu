@@ -80,53 +80,56 @@ func (d *bodyDecompiler) noteWritten(lines []int) {
 }
 
 // bodyLines is where the lines of a decompiled body came from: the stmt.Pc
-// of each (zero for one no instruction wrote), the lines of the code written
-// into the body (bodyDecompiler.writtenLines), and the instructions of the
-// method.
+// and stmt.Upto of each (zero for one no instruction wrote), the lines of the
+// code written into the body (bodyDecompiler.writtenLines), and the
+// instructions of the method.
 type bodyLines struct {
 	pcs          []int
+	uptos        []int
 	written      map[int][]int
 	instructions []Instruction
 }
 
-// linePcs is the stmt.Pc of every line of body, which withHoisted built from
-// hoisted declarations (no pc) and statements: it ends in all of the
-// statements but the first, and the first - a chained constructor call that
-// declarations may follow - stands at the end of the declarations or among
-// them.
-func linePcs(body []string, statements []stmt) []int {
-	texts, pcs := flattenStatementPcs(statements)
-	out := make([]int, len(body))
-	if len(texts) == 0 {
-		return out
+// linePcs is the stmt.Pc and stmt.Upto of every line of body, which
+// withHoisted built from hoisted declarations (no pc) and statements: it ends
+// in all of the statements but the first, and the first - a chained
+// constructor call that declarations may follow - stands at the end of the
+// declarations or among them.
+func linePcs(body []string, statements []stmt) ([]int, []int) {
+	flat := flattenStatementPcs(statements)
+	pcs, uptos := make([]int, len(body)), make([]int, len(body))
+	if len(flat) == 0 {
+		return pcs, uptos
 	}
-	copy(out[len(body)-len(texts)+1:], pcs[1:])
-	for i := range len(body) - len(texts) + 1 {
-		if body[i] == texts[0] {
-			out[i] = pcs[0]
+	at := len(body) - len(flat) + 1
+	for i, statement := range flat[1:] {
+		pcs[at+i], uptos[at+i] = statement.Pc, statement.Upto
+	}
+	for i := range at {
+		if body[i] == flat[0].Text {
+			pcs[i], uptos[i] = flat[0].Pc, flat[0].Upto
 			break
 		}
+	}
+	return pcs, uptos
+}
+
+func flattenStatementPcs(statements []stmt) []stmt {
+	var out []stmt
+	for _, statement := range statements {
+		if statement.Nested != nil {
+			out = append(out, flattenStatementPcs(*statement.Nested)...)
+			continue
+		}
+		out = append(out, statement)
 	}
 	return out
 }
 
-func flattenStatementPcs(statements []stmt) ([]string, []int) {
-	var texts []string
-	var pcs []int
-	for _, statement := range statements {
-		if statement.Nested != nil {
-			nestedTexts, nestedPcs := flattenStatementPcs(*statement.Nested)
-			texts, pcs = append(texts, nestedTexts...), append(pcs, nestedPcs...)
-			continue
-		}
-		texts, pcs = append(texts, statement.Text), append(pcs, statement.Pc)
-	}
-	return texts, pcs
-}
-
 // attributeLines says which source lines map to each line of a body, and which
 // to the `}` that closes it. A line goes to the first statement written at an
-// instruction on it. One no statement was written on - part of an expression
+// instruction on it, a condition's statement written at each of its tests.
+// One no statement was written on - part of an expression
 // a later statement holds, a lambda's body - goes to the first statement
 // written at or after the code it starts at, and failing that to the `}`,
 // which is where javac puts the `return` it adds to a void method. A line
@@ -144,6 +147,13 @@ func attributeLines(table []lineEntry, lines bodyLines) ([][]int, []int) {
 		if line, ok := lineAt(table, pc-1); ok && !assigned[line] {
 			perLine[i] = append(perLine[i], line)
 			assigned[line] = true
+		}
+		for _, entry := range table {
+			if entry.StartPc >= pc && entry.StartPc < lines.uptos[i] && !assigned[entry.Line] &&
+				!onlyJumps(table, entry, lines.instructions) {
+				perLine[i] = append(perLine[i], entry.Line)
+				assigned[entry.Line] = true
+			}
 		}
 	}
 	rest := append([]lineEntry(nil), table...)

@@ -179,6 +179,45 @@ func TestDecompileMapsAJumpToItsStatement(t *testing.T) {
 	})
 }
 
+// A condition that goes on over several lines maps every line of it to the
+// `if`, the `while` or the `do`'s `while` that holds it, not to the first
+// statement of what it guards.
+func TestDecompileMapsAConditionToItsStatement(t *testing.T) {
+	classes := compileJava(t, map[string]string{"Tests.java": `public class Tests {
+  static int conditions(String s, boolean c) {
+    int r = 0;
+    if (c
+        && check(s)) {
+      r++;
+    }
+    while (r < 10
+        && check(s)) {
+      r += 2;
+    }
+    do {
+      r--;
+    } while (r > 3
+        && check(s));
+    return r;
+  }
+  static boolean check(String s) {
+    return s.length() > 1;
+  }
+}
+`})
+	b := readClass(t, classes, "Tests")
+	text, lines, err := DecompileMapped(b, SiblingsBeside(filepath.Join(classes, "Tests.class"), "Tests"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantMappedLines(t, text, lines, map[int]string{
+		4: "if (", 5: "if (", 6: "++",
+		8: "while (", 9: "while (", 10: "+= 2",
+		// The `do` keeps only the last test; the first is an `if` in its body.
+		13: "--", 14: "if (", 15: "} while (",
+	})
+}
+
 // The markers survive a formatter that moves them around: one left alone on
 // a line marks the line after it, one that maps only where no other does
 // gives way, and what is left is the text without them.
