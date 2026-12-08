@@ -127,6 +127,12 @@ generated `MarshalJSON`/`UnmarshalJSON` satisfy the stdlib interfaces, so
 `json.Marshal`/`json.Unmarshal`/`MarshalIndent` pick them up transparently - no
 call-site changes, byte-identical output.
 
+easyjson writes a map in Go's random map order, so a map on disk would make
+the output differ from run to run. A type holding maps gets a `MarshalJSON`
+that runs encoding/json (which sorts map keys) over a method-less copy of
+itself, and the generated code calls it instead of encoding the maps inline:
+`config.Dependencies`, the lock's `roots`, does that.
+
 Rules:
 - **Commit the generated file** (Go never auto-runs `go generate`; uncommitted
   generators break `go build`/`go get`). golangci-lint and vet skip it via its
