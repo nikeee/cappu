@@ -1135,7 +1135,10 @@ for UnsupportedOperationException or a supertype, the catch-all of a
 `finally` that cannot complete normally, or a `finally` that calls
 System.exit, Runtime.exit or Runtime.halt before its rethrow): the program
 would go on in the handler, where the original never went, and compute a wrong
-value with no word of it. `caughtAround` sees only the method itself: a caller
+value with no word of it. A `finally` exits through a method of this class or
+one nested with it as well: `exitsTheProgram` follows those calls a few levels
+deep, and one past that counts as exiting (loud); a call into any other class
+is taken to return. `caughtAround` sees only the method itself: a caller
 that catches RuntimeException around a call of a body refused whole or in part
 swallows the throw just the same, so there the refusal is silent too. When the
 answer is no, the refusal is raised again for

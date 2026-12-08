@@ -276,13 +276,34 @@ public class Caught {
       System.exit(code);
     }
   }
+  static void shutdown(int c) {
+    System.out.println("down " + c);
+    Runtime.getRuntime().halt(c);
+  }
+  static void stop(int c) { shutdown(c); }
+  static void exitsThrough(int k) {
+    if (k < 0) return;
+    int r = 0;
+    try {
+      if (k > 1) {
+        class F { int f() { return 5; } }
+        r = new F().f();
+      }
+      r += 1;
+      System.out.println("t " + r);
+      code = 0;
+    } finally {
+      stop(code);
+    }
+  }
   public static void main(String[] args) {
     exits(-1);
+    exitsThrough(-1);
     System.out.println(runtime(null) + exception(null) + throwable(0) + unsupported(null) + returns(-1) + continues(null));
   }
 }
 `)
-	for _, caught := range []string{"-101;", `"failed"`, "103;", "104;", "1005;", `"@"`, `"exit "`} {
+	for _, caught := range []string{"-101;", `"failed"`, "103;", "104;", "1005;", `"@"`, `"exit "`, `"t "`} {
 		if strings.Contains(source, caught) {
 			t.Errorf("a handler that catches the part is written (%s):\n%s", caught, source)
 		}
