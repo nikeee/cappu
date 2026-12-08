@@ -116,9 +116,11 @@ type Session struct {
 	// the session began (RunLaunch), nil otherwise.
 	launch *dap.LaunchArguments
 	// tree is the session's build tree (sessionConfig), which its end
-	// removes; empty for none. cmdDone is closed once cmd has exited.
-	tree    string
-	cmdDone chan struct{}
+	// removes; empty for none. cmdDone is closed once cmd has exited;
+	// cmdOutput are the read ends of its stdout and stderr pipes.
+	tree      string
+	cmdDone   chan struct{}
+	cmdOutput []io.Closer
 	// attached is set for a VM the session attached to instead of starting
 	// it: a disconnect leaves it running unless asked to end it. attachLocal
 	// is set when that VM runs on this machine, so its paths are ours.
@@ -430,6 +432,7 @@ func (s *Session) onLaunch(raw json.RawMessage) (_ any, err error) {
 	s.cmd = launched.Cmd
 	done := make(chan struct{})
 	s.cmdDone = done
+	s.cmdOutput = []io.Closer{launched.stdoutPipe, launched.Stderr}
 
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -1416,6 +1419,12 @@ func (s *Session) end(terminate bool) (any, error) {
 	}
 	if s.cmd != nil && s.cmd.Process != nil {
 		_ = s.cmd.Process.Kill()
+		// A process the program started with its output (inheritIO) holds
+		// the pipes open: closed here, the pumps end, and the wait for the
+		// program behind them ends once it is gone.
+		for _, pipe := range s.cmdOutput {
+			_ = pipe.Close()
+		}
 		select {
 		case <-s.cmdDone:
 		case <-time.After(programEndTimeout):
@@ -1429,9 +1438,7 @@ func (s *Session) end(terminate bool) (any, error) {
 	return struct{}{}, nil
 }
 
-// programEndTimeout bounds the wait of end for a killed program to be gone:
-// that is known after the end of its output, which a process it started can
-// keep open.
+// programEndTimeout bounds the wait of end for a killed program to be gone.
 var programEndTimeout = 10 * time.Second
 
 // enqueueEvent is the JDWP event callback; it runs on the JDWP read goroutine

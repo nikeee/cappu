@@ -109,8 +109,8 @@ var linesWanted = map[[2]string]map[int]string{
 	{"Lines$1", "toString"}:      {26: `return "x" + `},
 	{"Lines$Inner", "compareTo"}: {32: "return 7;"},
 	// A lambda's block carries the lines of its own statements.
-	{"Lines", "block"}:          {42: "return () -> {"},
-	{"Lines", "lambda$block$1"}: {43: "* 3;", 44: "+ 1;"},
+	{"Lines", "block"}:         {42: "return () -> {"},
+	{"Lines", "lambda$block$"}: {43: "* 3;", 44: "+ 1;"},
 	// The constants are built in the enum's static initializer.
 	{"Lines$Color", "<clinit>"}: {48: "RED(1)", 49: "GREEN(2)", 54: "BLUE(3)"},
 	{"Lines$Color$1", "weight"}: {51: "return 20;"},
@@ -151,11 +151,14 @@ func TestDecompileMapsTheSourceLines(t *testing.T) {
 	}
 }
 
-// methodMap is what lines maps for the methods of class called name.
+// methodMap is what lines maps for the methods of class called name. A name
+// ending in "$" stands for the lambda methods it begins: javac 21 numbers them
+// across the class (lambda$block$1), javac 25 per method (lambda$block$0).
 func methodMap(lines LineMap, class, name string) map[int]int {
 	out := map[int]int{}
 	for key, of := range lines {
-		if key.Class == class && key.Name == name {
+		named := key.Name == name || strings.HasSuffix(name, "$") && strings.HasPrefix(key.Name, name)
+		if key.Class == class && named {
 			maps.Copy(out, of)
 		}
 	}
