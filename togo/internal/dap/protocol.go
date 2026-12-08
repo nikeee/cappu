@@ -97,11 +97,15 @@ type RunInTerminalArguments struct {
 }
 
 // Source is a source file. One without a path but with a SourceReference has
-// its text served by the source request.
+// its text served by the source request. PresentationHint "deemphasize" greys
+// out its frames (code that is not the project's); Origin says where a text
+// comes from ("decompiled").
 type Source struct {
-	Name            string `json:"name,omitempty"`
-	Path            string `json:"path,omitempty"`
-	SourceReference int    `json:"sourceReference,omitempty"`
+	Name             string `json:"name,omitempty"`
+	Path             string `json:"path,omitempty"`
+	SourceReference  int    `json:"sourceReference,omitempty"`
+	PresentationHint string `json:"presentationHint,omitempty"`
+	Origin           string `json:"origin,omitempty"`
 }
 
 // SourceArguments is the source request: Source's reference wins over

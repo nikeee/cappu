@@ -138,12 +138,20 @@ func TestDebugLibrarySourcesLive(t *testing.T) {
 	if source["name"] != "Lib.java" || text != libSource {
 		t.Errorf("Lib source %v with text %q, want the sources jar's", source, text)
 	}
+	// Not the project's code: VS Code greys such frames out. Only a decompiled
+	// text says where it comes from.
+	if source["presentationHint"] != "deemphasize" || source["origin"] != nil {
+		t.Errorf("Lib source %v, want it deemphasized without an origin", source)
+	}
 
 	d.request(t, "continue", map[string]any{"threadId": threadID})
 	d.stoppedTop(t)
 	source, text = d.stepIntoSource(t, threadID, "other.Other.thrice")
 	if source["name"] != "Other.java" || !strings.Contains(text, "class Other") || !strings.Contains(text, "thrice(") {
 		t.Errorf("Other source %v with text %q, want the decompiled class", source, text)
+	}
+	if source["presentationHint"] != "deemphasize" || source["origin"] != "decompiled" {
+		t.Errorf("Other source %v, want it deemphasized and decompiled", source)
 	}
 
 	d.request(t, "continue", map[string]any{"threadId": threadID})
@@ -170,6 +178,9 @@ func TestDebugLibrarySourcesLive(t *testing.T) {
 		text := d.sourceText(t, source)
 		if !strings.Contains(text, "package java.util;") {
 			t.Errorf("JDK frame %v: source text %q", jdkFrame["name"], text)
+		}
+		if source["presentationHint"] != "deemphasize" {
+			t.Errorf("JDK frame %v: source %v, want it deemphasized", jdkFrame["name"], source)
 		}
 		if name, _ := source["name"].(string); fileExists(srcZip) && text != srcZipEntry(t, srcZip, name) {
 			t.Errorf("JDK frame %v: source text is not src.zip's", jdkFrame["name"])

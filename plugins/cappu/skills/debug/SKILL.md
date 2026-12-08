@@ -220,8 +220,10 @@ drops it.
 ## Library sources
 
 A frame whose class is not in the project's `sourcePaths` or `src/test/java`
-(a dependency, the JDK) has `source { name, sourceReference }` and no `path`.
-`source { sourceReference }` answers `content` (and `mimeType: "text/x-java"`):
+(a dependency, the JDK) has `source { name, sourceReference, presentationHint:
+"deemphasize" }` and no `path`; a decompiled one also has `origin:
+"decompiled"`. `source { sourceReference }` answers `content` (and
+`mimeType: "text/x-java"`):
 
 - a dependency's `-sources.jar` when the package store already holds it (the
   debugger does not download it);

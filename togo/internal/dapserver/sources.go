@@ -59,7 +59,11 @@ func (s *Session) librarySourceOf(classID uint64, fqcn string) *dap.Source {
 	if ref == 0 {
 		return nil
 	}
-	return &dap.Source{Name: s.sourceRefs[ref-1].name, SourceReference: ref}
+	src := &dap.Source{Name: s.sourceRefs[ref-1].name, SourceReference: ref, PresentationHint: "deemphasize"}
+	if s.sourceRefs[ref-1].class != nil {
+		src.Origin = "decompiled" // its lines are not the frame's (#78)
+	}
+	return src
 }
 
 // findLibrarySource finds the text of the top-level class binary, whose
