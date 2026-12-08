@@ -782,8 +782,11 @@ func (s *Server) handleToolsList(req mcpRequest) {
 			"inputSchema": t.inputSchema,
 			// The server never writes or runs anything, so every tool is
 			// read-only; openWorldHint defaults to true and is spelled out.
-			// The title is repeated where a 2025-03-26 client looks for it.
-			"annotations": map[string]any{"title": meta.title, "readOnlyHint": true, "openWorldHint": meta.openWorld},
+			// destructiveHint and idempotentHint mean something only next to
+			// readOnlyHint false and default to true and false, the wrong way
+			// round for a client that reads them anyway. The title is
+			// repeated where a 2025-03-26 client looks for it.
+			"annotations": map[string]any{"title": meta.title, "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": meta.openWorld},
 		}
 		if s.structured.Load() {
 			tool["outputSchema"] = schemaOf(reflect.TypeOf(meta.output), nil)

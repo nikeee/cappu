@@ -64,8 +64,8 @@ func TestMcpToolTitlesAndAnnotations(t *testing.T) {
 		if annotations["title"] != tool["title"] {
 			t.Errorf("%s annotations.title = %v, want the title", name, annotations["title"])
 		}
-		if annotations["readOnlyHint"] != true {
-			t.Errorf("%s annotations = %v, want readOnlyHint", name, annotations)
+		if annotations["readOnlyHint"] != true || annotations["destructiveHint"] != false || annotations["idempotentHint"] != true {
+			t.Errorf("%s annotations = %v, want readOnlyHint and idempotentHint, not destructiveHint", name, annotations)
 		}
 		if annotations["openWorldHint"] != slices.Contains(networkTools, name) {
 			t.Errorf("%s openWorldHint = %v", name, annotations["openWorldHint"])
