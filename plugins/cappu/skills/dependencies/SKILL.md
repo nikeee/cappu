@@ -47,8 +47,11 @@ resolves nearest-wins and conflicts are reported as warnings. `api`,
 dependency also requests that artifact (so `compileOnly servlet-api:6` beats a
 transitive `servlet-api:4` and lands in `lib/compile-only`, not in
 `lib/classes`), and whatever only such a root reaches follows it into
-`lib/compile-only` / `lib/runtime-only`. Coming from Maven or Gradle? Use the
-`migrate` skill.
+`lib/compile-only` / `lib/runtime-only`. `testImplementation` and
+`testRuntimeOnly` resolve as a second graph the same way (into
+`lib/test-classes` / `lib/test-runtime-only`), so a JUnit engine and the API
+it implements agree on their shared dependencies. Coming from Maven or Gradle?
+Use the `migrate` skill.
 
 ## Procedure
 
@@ -71,10 +74,12 @@ transitive `servlet-api:4` and lands in `lib/compile-only`, not in
    | `compileOnly` | needed to compile, present at runtime from elsewhere (servlet API, Lombok, an SPI the container provides): on javac's classpath, never in a fat jar, a `run` or a debuggee; published as Maven `provided` |
    | `runtimeOnly` | loaded by name, never referenced in code (JDBC drivers, logging backends): off javac's classpath, in the fat jar, `run`, tests and the debuggee; published as Maven `runtime` |
    | `annotationProcessor` | the processor artifact; its API library still goes under `implementation` |
-   | `testImplementation` | test-only libraries |
+   | `testImplementation` | test-only libraries the tests compile against; published as Maven `test` |
+   | `testRuntimeOnly` | needed only while tests run, never referenced by them (a JUnit engine, `junit-platform-launcher`, a test logging backend): on the launcher's classpath, off the test compile's; published as Maven `test` |
+   | `testAnnotationProcessor` | a processor for the test compile only (its generated sources go to `.cappu/test-build/generated-sources`); not published |
    | `platform` | a BOM (`spring-boot-dependencies`, `junit-bom`, `jackson-bom`, ...); not a classpath entry, published as a `scope=import` entry in `<dependencyManagement>` |
 
-   Aliases: `a`, `i`, `co`, `ro`, `ap`, `ti`, `p`. `add` edits `cappu.json` (comments
+   Aliases: `a`, `i`, `co`, `ro`, `ap`, `ti`, `tro`, `tap`, `p`. `add` edits `cappu.json` (comments
    preserved; an existing entry keeps its classifier and exclusions unless
    the flags replace them, so `cappu add i g:a:1.1` is a version bump),
    re-resolves, downloads into `.cappu/lib/`, and rewrites `cappu-lock.json`.

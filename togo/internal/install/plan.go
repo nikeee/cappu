@@ -145,13 +145,20 @@ func PlanUpdates(cfg *config.Config, srcs []packages.PackageSource) ([]Dependenc
 		}
 		return roots
 	}
+	// testRoots is the one graph the test classpath resolves as (see
+	// sources.TestGraphRoots), from the working maps.
+	testRoots := func() []packages.DependencyDeclaration {
+		return append(sources.RootsOf(working["testImplementation"]), sources.RootsOf(working["testRuntimeOnly"])...)
+	}
 	// graphRoots is the graph a configuration's entries are checked in: the
-	// main graph for the four classpath configurations, their own for
-	// processors and tests.
+	// main graph for the four classpath configurations, the test graph for
+	// the two test classpath ones, their own for the processors.
 	graphRoots := func(configuration string) []packages.DependencyDeclaration {
 		switch configuration {
-		case "annotationProcessor", "testImplementation":
+		case "annotationProcessor", "testAnnotationProcessor":
 			return sources.RootsOf(working[configuration])
+		case "testImplementation", "testRuntimeOnly":
+			return testRoots()
 		default:
 			return mainRoots()
 		}
@@ -160,8 +167,8 @@ func PlanUpdates(cfg *config.Config, srcs []packages.PackageSource) ([]Dependenc
 	// a managed set. A root the trial platform no longer manages rejects the
 	// trial; any other resolve error propagates.
 	allClean := func(managed map[packages.PackageKey]string) (bool, error) {
-		graphs := [][]packages.DependencyDeclaration{mainRoots()}
-		for _, name := range []string{"annotationProcessor", "testImplementation"} {
+		graphs := [][]packages.DependencyDeclaration{mainRoots(), testRoots()}
+		for _, name := range []string{"annotationProcessor", "testAnnotationProcessor"} {
 			if len(working[name]) > 0 {
 				graphs = append(graphs, graphRoots(name))
 			}

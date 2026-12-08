@@ -44,6 +44,8 @@ error; one no platform manages fails at resolve time.
 | `runtimeOnly` | `.cappu/lib/runtime-only` | no, runtime (fat jar, `run`, tests, debuggee) only | Maven `runtime`: drivers, logging backends; published with Maven `runtime` scope |
 | `annotationProcessor` | `.cappu/lib/processors` | no, processor path only | the processor artifact itself; not published in the POM |
 | `testImplementation` | `.cappu/lib/test-classes` | tests only | JUnit, Mockito, ...; published with Maven `test` scope |
+| `testRuntimeOnly` | `.cappu/lib/test-runtime-only` | no, test run only | JUnit engines, `junit-platform-launcher`: on the launcher's classpath, never on the test compile's; resolved as one graph with `testImplementation`; published with Maven `test` scope |
+| `testAnnotationProcessor` | `.cappu/lib/test-processors` | no, test processor path only | processors for the test compile; generated sources go to `.cappu/test-build/generated-sources`; not published in the POM |
 | `platform` | nothing (metadata only) | no | BOMs; published as `<type>pom</type><scope>import</scope>` entries of `<dependencyManagement>` |
 
 ## compilerOptions

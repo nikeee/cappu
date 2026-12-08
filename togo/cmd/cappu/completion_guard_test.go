@@ -4,8 +4,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/nikeee/cappu/internal/config"
 )
 
 // The completion scripts are checked-in assets the binary embeds, so nothing
@@ -90,4 +94,30 @@ func commandsOffered(script string) []string {
 		}
 	}
 	return names
+}
+
+// The configurations `add` and `remove` complete are the dependency
+// configurations plus platform, in both scripts: bash lists them as the
+// `first` words of the two commands, zsh as their `1:configuration:(...)`.
+func TestCompletionScriptsListEveryConfiguration(t *testing.T) {
+	want := append(slices.Clone(config.Configurations), config.PlatformConfiguration)
+	lists := map[string]*regexp.Regexp{
+		"cappu.bash": regexp.MustCompile(`(?m)^\s*(?:add|remove)\) first="([^"]*)"`),
+		"cappu.zsh":  regexp.MustCompile(`'1:configuration:\(([^)]*)\)'`),
+	}
+	for shell, list := range lists {
+		b, err := os.ReadFile(filepath.Join("..", "..", "internal", "cli", "completion", shell))
+		if err != nil {
+			t.Fatalf("read %s: %v", shell, err)
+		}
+		matches := list.FindAllStringSubmatch(string(b), -1)
+		if len(matches) != 2 {
+			t.Fatalf("%s: %d configuration lists, want 2 (add, remove)", shell, len(matches))
+		}
+		for _, m := range matches {
+			if got := strings.Fields(m[1]); !slices.Equal(got, want) {
+				t.Errorf("%s offers %v, want %v", shell, got, want)
+			}
+		}
+	}
 }

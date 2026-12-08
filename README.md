@@ -46,6 +46,12 @@ cappu add implementation com.google.code.gson:gson:2.14.0
 cappu add platform org.springframework.boot:spring-boot-dependencies:4.1.0
 cappu add implementation org.springframework.boot:spring-boot-starter-web
 
+# test-only scopes: testImplementation for what tests compile against,
+# testRuntimeOnly for what only the test run needs (a JUnit engine),
+# testAnnotationProcessor for processors of the test compile
+cappu add testImplementation org.junit.jupiter:junit-jupiter-api:5.12.2
+cappu add testRuntimeOnly org.junit.jupiter:junit-jupiter-engine:5.12.2
+
 # install dependencies from the lockfile (similar to npm ci)
 cappu install
 

@@ -36,8 +36,10 @@ func sourcesJar(t *testing.T, path, class string) {
 
 // dependencyProject is a project with an installed lockfile over a local
 // package source ./repo: lib 1.0 (compile, with sources), tool 2.0
-// (compileOnly, no sources jar anywhere), rt 3.0 (runtimeOnly, with sources)
-// and junit-ish x 5.0 (test, with sources). The package store is a fresh dir.
+// (compileOnly, no sources jar anywhere), rt 3.0 (runtimeOnly, with sources),
+// junit-ish x 5.0 (test, with sources), engine 6.0 (testRuntimeOnly, no
+// sources jar) and proc 7.0 (testAnnotationProcessor, on no classpath). The
+// package store is a fresh dir.
 func dependencyProject(t *testing.T) (dir, store string) {
 	dir, store = t.TempDir(), t.TempDir()
 	t.Setenv("CAPPU_PACKAGE_STORE", store)
@@ -49,9 +51,12 @@ func dependencyProject(t *testing.T) (dir, store string) {
   "packages": [{ "coordinates": { "groupId": "com.example", "artifactId": "lib", "version": "1.0" }, "source": "./repo", "sha256": "" }],
   "compileOnlyPackages": [{ "coordinates": { "groupId": "com.example", "artifactId": "tool", "version": "2.0" }, "source": "./repo", "sha256": "" }],
   "runtimeOnlyPackages": [{ "coordinates": { "groupId": "com.example", "artifactId": "rt", "version": "3.0" }, "source": "./repo", "sha256": "" }],
-  "testPackages": [{ "coordinates": { "groupId": "org.example", "artifactId": "x", "version": "5.0" }, "source": "./repo", "sha256": "" }]
+  "testPackages": [{ "coordinates": { "groupId": "org.example", "artifactId": "x", "version": "5.0" }, "source": "./repo", "sha256": "" }],
+  "testRuntimeOnlyPackages": [{ "coordinates": { "groupId": "org.example", "artifactId": "engine", "version": "6.0" }, "source": "./repo", "sha256": "" }],
+  "testProcessorPackages": [{ "coordinates": { "groupId": "org.example", "artifactId": "proc", "version": "7.0" }, "source": "./repo", "sha256": "" }]
 }`)
-	for jar, lib := range map[string]string{"lib-1.0.jar": "classes", "tool-2.0.jar": "compile-only", "rt-3.0.jar": "runtime-only", "x-5.0.jar": "test-classes"} {
+	for jar, lib := range map[string]string{"lib-1.0.jar": "classes", "tool-2.0.jar": "compile-only", "rt-3.0.jar": "runtime-only", "x-5.0.jar": "test-classes",
+		"engine-6.0.jar": "test-runtime-only", "proc-7.0.jar": "test-processors"} {
 		emptyJar(t, filepath.Join(dir, ".cappu/lib", lib, jar))
 	}
 	sourcesJar(t, filepath.Join(dir, "repo/com/example/lib/1.0/lib-1.0-sources.jar"), "com/example/Lib")
@@ -110,7 +115,9 @@ func TestDependencyModules(t *testing.T) {
 	if g := flatten(got[0].Modules); !reflect.DeepEqual(g, wantMain) || got[0].Target != main {
 		t.Errorf("main modules:\n got %+v\nwant %+v", g, wantMain)
 	}
-	wantTest := append(slices.Clone(wantMain), flat{"org.example:x", "5.0", "maven", "org.example", "x:5.0", "test", lib("test-classes", "x-5.0.jar")})
+	wantTest := append(slices.Clone(wantMain),
+		flat{"org.example:x", "5.0", "maven", "org.example", "x:5.0", "test", lib("test-classes", "x-5.0.jar")},
+		flat{"org.example:engine", "6.0", "maven", "org.example", "engine:6.0", "test", lib("test-runtime-only", "engine-6.0.jar")})
 	if g := flatten(got[1].Modules); !reflect.DeepEqual(g, wantTest) {
 		t.Errorf("test modules:\n got %+v\nwant %+v", g, wantTest)
 	}

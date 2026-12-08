@@ -62,7 +62,7 @@ multi-module reactor, Kotlin or WAR support. `cappu config-schema` prints the sc
 |------|------|---------|
 | `cappu.json` | project config, JSONC (comments and trailing commas allowed) | yes |
 | `cappu-lock.json` | resolved dependency set with a SHA-256 per jar | yes |
-| `.cappu/` | installed jars (`lib/classes`, `lib/compile-only`, `lib/runtime-only`, `lib/test-classes`, `lib/processors`), provisioned JDK, local state | no, gitignore and dockerignore it |
+| `.cappu/` | installed jars (`lib/classes`, `lib/compile-only`, `lib/runtime-only`, `lib/test-classes`, `lib/test-runtime-only`, `lib/processors`, `lib/test-processors`), provisioned JDK, local state | no, gitignore and dockerignore it |
 | `dist/` | every build output: classes, jars, POM, test reports, coverage | no |
 | `src/main/java`, `src/generated/java` | sources (`compilerOptions.sourcePaths`) | yes |
 | `src/main/resources` | copied verbatim into the classes tree or jar | yes |
@@ -80,7 +80,13 @@ multi-module reactor, Kotlin or WAR support. `cappu config-schema` prints the sc
   (installed to `.cappu/lib/processors`, never on the compile classpath) and
   their API library under `implementation`. MapStruct: `org.mapstruct:mapstruct`
   in `implementation`, `org.mapstruct:mapstruct-processor` in
-  `annotationProcessor`. Immutables: `org.immutables:value` in both.
+  `annotationProcessor`. Immutables: `org.immutables:value` in both. A
+  processor only the tests need goes under `testAnnotationProcessor`
+  (`.cappu/lib/test-processors`, the test compile's processor path only).
+- **JUnit engines** and other jars only the test run needs (never referenced
+  by test code) go under `dependencies.testRuntimeOnly`
+  (`.cappu/lib/test-runtime-only`): on the launcher's classpath, off the test
+  compile's.
 - **Extra javac flags** (`-parameters` for Spring and Jackson, `-Xlint:all`,
   `-Werror`, `-A<key>=<value>` processor options): `compilerOptions.javacOptions`,
   a string array every javac run gets. It never reaches `java`, so

@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -444,6 +445,39 @@ func TestDependencyStringOrObject(t *testing.T) {
 	}
 	if !reflect.DeepEqual(cfg.Dependencies.Configuration("implementation"), want) || cfg.Dependencies.Configuration("platform") != nil {
 		t.Error("Configuration() should name the classpath configurations only")
+	}
+}
+
+// Every configuration name is a dependencies key: Configuration reads what
+// cappu.json wrote under that key, and SetConfiguration writes it back there.
+func TestConfigurationsAreTheDependencyKeys(t *testing.T) {
+	var body strings.Builder
+	body.WriteString(`{"dependencies":{`)
+	for i, name := range Configurations {
+		if i > 0 {
+			body.WriteString(",")
+		}
+		fmt.Fprintf(&body, `%q:{"g:%s":"1"}`, name, name)
+	}
+	body.WriteString(`}}`)
+	path := filepath.Join(t.TempDir(), DefaultConfigName)
+	if err := os.WriteFile(path, []byte(body.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range Configurations {
+		if got := cfg.Dependencies.Configuration(name); !reflect.DeepEqual(got, map[string]Dependency{"g:" + name: {Version: "1"}}) {
+			t.Errorf("Configuration(%q) = %v", name, got)
+		}
+		var d Dependencies
+		d.SetConfiguration(name, map[string]Dependency{"g:x": {Version: "2"}})
+		b, _ := json.Marshal(d)
+		if want := fmt.Sprintf(`%q:{"g:x":"2"}`, name); !strings.Contains(string(b), want) {
+			t.Errorf("SetConfiguration(%q) wrote %s", name, b)
+		}
 	}
 }
 

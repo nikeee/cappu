@@ -175,6 +175,31 @@ func TestPlanUpdatesNoneWhenCurrent(t *testing.T) {
 	}
 }
 
+// A testRuntimeOnly entry moves only as far as the test graph it shares with
+// testImplementation stays clean: engine 1.1 wants commons 2 where api has
+// commons 1, so it stays at 1.0.
+func TestPlanUpdatesChecksTestRuntimeOnlyInTheTestGraph(t *testing.T) {
+	cfg := project(t, `{"dependencies":{"testImplementation":{"org.j:api":"1.0"},"testRuntimeOnly":{"org.j:engine":"1.0"}}}`)
+	src := &fakeSource{
+		name: "test",
+		meta: map[packages.CoordinateString]packages.PackageMetadata{
+			"org.j:api:1.0":    meta("org.j:api:1.0", "org.j:commons:1"),
+			"org.j:engine:1.0": meta("org.j:engine:1.0", "org.j:commons:1"),
+			"org.j:engine:1.1": meta("org.j:engine:1.1", "org.j:commons:2"),
+			"org.j:commons:1":  meta("org.j:commons:1"),
+			"org.j:commons:2":  meta("org.j:commons:2"),
+		},
+		versions: map[string][]string{"org.j:api": {"1.0"}, "org.j:engine": {"1.0", "1.1"}},
+	}
+	bumps, err := PlanUpdates(cfg, []packages.PackageSource{src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bumps) != 0 {
+		t.Errorf("bumps = %+v, want none (engine 1.1 conflicts with api in the test graph)", bumps)
+	}
+}
+
 func TestPlanOutdatedReportsWantedAndLatest(t *testing.T) {
 	cfg := project(t, `{"dependencies":{"implementation":{"org.x:lib":"1.0","org.x:up":"3.0"}}}`)
 	src := &fakeSource{

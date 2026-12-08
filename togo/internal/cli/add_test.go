@@ -29,17 +29,21 @@ func TestParseAddCoordinate(t *testing.T) {
 
 func TestResolveConfiguration(t *testing.T) {
 	cases := map[string]string{
-		"implementation": "implementation",
-		"i":              "implementation",
-		"a":              "api",
-		"ap":             "annotationProcessor",
-		"ti":             "testImplementation",
-		"co":             "compileOnly",
-		"ro":             "runtimeOnly",
-		"platform":       "platform",
-		"p":              "platform",
-		"nope":           "",
-		"":               "",
+		"implementation":          "implementation",
+		"i":                       "implementation",
+		"a":                       "api",
+		"ap":                      "annotationProcessor",
+		"ti":                      "testImplementation",
+		"co":                      "compileOnly",
+		"ro":                      "runtimeOnly",
+		"tro":                     "testRuntimeOnly",
+		"tap":                     "testAnnotationProcessor",
+		"testRuntimeOnly":         "testRuntimeOnly",
+		"testAnnotationProcessor": "testAnnotationProcessor",
+		"platform":                "platform",
+		"p":                       "platform",
+		"nope":                    "",
+		"":                        "",
 	}
 	for arg, want := range cases {
 		if got := resolveConfiguration(arg); got != want {

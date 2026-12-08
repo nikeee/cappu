@@ -25,10 +25,15 @@ const (
 	// runtime classpath can differ.
 	DefaultCompileOnlyPath = "./.cappu/lib/compile-only"
 	DefaultRuntimeOnlyPath = "./.cappu/lib/runtime-only"
+	// DefaultTestRuntimeOnlyPath holds the testRuntimeOnly jars, kept apart
+	// from lib/test-classes so the test compile does not see them.
+	DefaultTestRuntimeOnlyPath = "./.cappu/lib/test-runtime-only"
 	// DefaultTestReportsDir is where `cappu test` writes junit-XML reports when
 	// testOptions.outputFormat is "junit".
 	DefaultTestReportsDir = "./dist/test-results"
 	DefaultProcessorPath  = "./.cappu/lib/processors"
+	// DefaultTestProcessorPath holds the testAnnotationProcessor jars.
+	DefaultTestProcessorPath = "./.cappu/lib/test-processors"
 
 	// DefaultOutputDir is what `cappu compile` produces its output in; the build
 	// output is always this.
@@ -70,7 +75,7 @@ var DefaultPackageSources = []string{MavenCentralMirror, MavenCentral, GoogleMav
 
 // Configurations are the classpath dependency configurations, in resolution
 // order. The keys of the dependencies section mirror these names.
-var Configurations = []string{"api", "implementation", "compileOnly", "runtimeOnly", "annotationProcessor", "testImplementation"}
+var Configurations = []string{"api", "implementation", "compileOnly", "runtimeOnly", "annotationProcessor", "testImplementation", "testRuntimeOnly", "testAnnotationProcessor"}
 
 // PlatformConfiguration is the dependencies key holding the BOMs
 // (`cappu add platform ...`); it is not a classpath configuration.

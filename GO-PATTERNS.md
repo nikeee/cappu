@@ -135,6 +135,10 @@ Rules:
   struct change without a matching regenerate cannot land.
 - This is reserved for fixed schemas we own. cappu.json stays on stdlib +
   tidwall/jsonc (it needs comment-tolerant reading and sjson edits, not speed).
+- A nil slice in a field without `omitempty` encodes as `null`, like the
+  stdlib. `Lockfile.Packages` must never be nil when written: `lockfile.Read`
+  takes `"packages": null` for no lock at all (a project with test
+  dependencies only once wrote one and re-resolved on every install).
 
 Considered and deferred: codegen for the POM parser. There is no easyjson-style
 codegen marshaler for XML in common use (`encoding/xml` is reflection-based; the

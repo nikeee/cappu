@@ -4,7 +4,7 @@ package cli
 //
 // `cappu tree`: resolve each dependency configuration's transitive graph and
 // print it as an indented tree (npm-ls / cargo-tree style), one section per
-// configuration (api, implementation, annotationProcessor, testImplementation).
+// configuration (api, implementation, ..., testAnnotationProcessor).
 // --json emits the same forest machine-readable. Builds purely on the
 // RequestedBy edges that ResolveTransitive records - no new graph code.
 
@@ -135,6 +135,39 @@ func FormatTree(sections []treeSection, paint paintFunc) string {
 	return strings.Join(blocks, "\n") + "\n"
 }
 
+// treeSections resolves the forest of each configuration. The four main
+// classpath configurations are one graph (what install resolves, see
+// sources.MainRoots), testImplementation and testRuntimeOnly another (see
+// sources.TestGraphRoots), each shown as one forest per configuration's
+// roots; the processors are their own graphs.
+func treeSections(cfg *config.Config, srcs []packages.PackageSource, resolveOpts packages.ResolveOptions) ([]treeSection, error) {
+	main, err := packages.ResolveTransitive(sources.MainRoots(cfg), srcs, resolveOpts)
+	if err != nil {
+		return nil, err
+	}
+	tests, err := packages.ResolveTransitive(sources.TestGraphRoots(cfg), srcs, resolveOpts)
+	if err != nil {
+		return nil, err
+	}
+	sections := make([]treeSection, 0, len(config.Configurations))
+	for _, configuration := range config.Configurations {
+		roots := configRoots(cfg, configuration)
+		switch configuration {
+		case "annotationProcessor", "testAnnotationProcessor":
+			res, err := packages.ResolveTransitive(roots, srcs, resolveOpts)
+			if err != nil {
+				return nil, err
+			}
+			sections = append(sections, treeSection{Configuration: configuration, Tree: buildForest(res, nil)})
+		case "testImplementation", "testRuntimeOnly":
+			sections = append(sections, treeSection{Configuration: configuration, Tree: buildForest(tests, rootKeysOf(roots))})
+		default:
+			sections = append(sections, treeSection{Configuration: configuration, Tree: buildForest(main, rootKeysOf(roots))})
+		}
+	}
+	return sections, nil
+}
+
 // RunTree handles `cappu tree`. Port of runTree in src/cli/tree.ts.
 func RunTree(cfg *config.Config, jsonOut bool) int {
 	resolving := 0
@@ -152,37 +185,13 @@ func RunTree(cfg *config.Config, jsonOut bool) int {
 		fmt.Fprintf(os.Stderr, "cappu: %s\n", err)
 		return 1
 	}
-	// The four classpath configurations are one graph (what install resolves,
-	// see sources.MainRoots), shown as one forest per configuration's roots;
-	// processors and tests are their own graphs.
-	resolveOpts := packages.ResolveOptions{Managed: managed, OnResolve: onResolve}
-	fail := func(err error) int {
-		if resolving > 0 {
-			fmt.Fprint(os.Stderr, "\r\x1b[2K")
-		}
-		fmt.Fprintf(os.Stderr, "cappu: %s\n", err)
-		return 1
-	}
-	main, err := packages.ResolveTransitive(sources.MainRoots(cfg), srcs, resolveOpts)
-	if err != nil {
-		return fail(err)
-	}
-	sections := make([]treeSection, 0, len(config.Configurations))
-	for _, configuration := range config.Configurations {
-		roots := configRoots(cfg, configuration)
-		switch configuration {
-		case "annotationProcessor", "testImplementation":
-			res, err := packages.ResolveTransitive(roots, srcs, resolveOpts)
-			if err != nil {
-				return fail(err)
-			}
-			sections = append(sections, treeSection{Configuration: configuration, Tree: buildForest(res, nil)})
-		default:
-			sections = append(sections, treeSection{Configuration: configuration, Tree: buildForest(main, rootKeysOf(roots))})
-		}
-	}
+	sections, err := treeSections(cfg, srcs, packages.ResolveOptions{Managed: managed, OnResolve: onResolve})
 	if resolving > 0 {
 		fmt.Fprint(os.Stderr, "\r\x1b[2K")
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "cappu: %s\n", err)
+		return 1
 	}
 
 	if jsonOut {

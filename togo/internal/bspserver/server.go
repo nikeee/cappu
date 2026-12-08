@@ -227,7 +227,8 @@ type sourceRoot struct {
 }
 
 // sourceRoots are a target's source directories: for main the sourcePaths,
-// then the annotation processors' output (generated), for test src/test/java.
+// then the annotation processors' output (generated), for test src/test/java,
+// then the test annotation processors' output (generated).
 func (s *Server) sourceRoots(name string) []sourceRoot {
 	switch name {
 	case "main":
@@ -237,7 +238,7 @@ func (s *Server) sourceRoots(name string) []sourceRoot {
 		}
 		return append(roots, sourceRoot{processors.GeneratedSourcesDir(s.cfg), true})
 	case "test":
-		return []sourceRoot{{s.cfg.ResolvePath(config.DefaultTestSourcePath), false}}
+		return []sourceRoot{{s.cfg.ResolvePath(config.DefaultTestSourcePath), false}, {testing.GeneratedTestSourcesDir(s.cfg), true}}
 	}
 	return nil
 }

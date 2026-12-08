@@ -40,7 +40,8 @@ func MissingCoordinates(cfg *config.Config) []string {
 
 // GeneratePom renders the project's pom.xml. It errors when the coordinates are
 // missing (the CLI validates first; this is a clear-message safety net).
-// annotationProcessor is a build-time tool, so it is left out of the POM.
+// annotationProcessor and testAnnotationProcessor are build-time tools, so
+// they are left out of the POM.
 func GeneratePom(cfg *config.Config) (string, error) {
 	if missing := MissingCoordinates(cfg); len(missing) > 0 {
 		return "", fmt.Errorf("cannot generate a POM: cappu.json is missing %s", strings.Join(missing, ", "))
@@ -52,6 +53,7 @@ func GeneratePom(cfg *config.Config) (string, error) {
 		{cfg.Dependencies.CompileOnly, "provided"},
 		{cfg.Dependencies.RuntimeOnly, "runtime"},
 		{cfg.Dependencies.TestImplementation, "test"},
+		{cfg.Dependencies.TestRuntimeOnly, "test"},
 	}
 	var deps []string
 	for _, sc := range scoped {

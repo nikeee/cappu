@@ -18,19 +18,21 @@ var configurations = config.Configurations
 
 // configurationAliases maps short aliases to the full configuration name.
 var configurationAliases = map[string]string{
-	"a":  "api",
-	"i":  "implementation",
-	"co": "compileOnly",
-	"ro": "runtimeOnly",
-	"ap": "annotationProcessor",
-	"ti": "testImplementation",
-	"p":  config.PlatformConfiguration,
+	"a":   "api",
+	"i":   "implementation",
+	"co":  "compileOnly",
+	"ro":  "runtimeOnly",
+	"ap":  "annotationProcessor",
+	"ti":  "testImplementation",
+	"tro": "testRuntimeOnly",
+	"tap": "testAnnotationProcessor",
+	"p":   config.PlatformConfiguration,
 }
 
 // usageConfigurations is the <configuration> placeholder of add/remove.
 var usageConfigurations = strings.Join(append(append([]string(nil), configurations...), config.PlatformConfiguration), "|")
 
-const usageAliases = "aliases: a=api, i=implementation, co=compileOnly, ro=runtimeOnly, ap=annotationProcessor, ti=testImplementation, p=platform"
+const usageAliases = "aliases: a=api, i=implementation, co=compileOnly, ro=runtimeOnly, ap=annotationProcessor, ti=testImplementation, tro=testRuntimeOnly, tap=testAnnotationProcessor, p=platform"
 
 // resolveConfiguration resolves a configuration name or short alias to its
 // canonical form, or "" if it matches neither. platform (the BOM list) is

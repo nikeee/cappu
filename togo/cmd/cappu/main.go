@@ -202,7 +202,7 @@ func (c *licensesCmd) Run(a *appState) error {
 type addCmd struct {
 	// No kong enum/required: RunAdd resolves aliases (a, i, ap, ti, p) and exits
 	// 2 with the same usage text as the TS build (kong would reject aliases).
-	Configuration string   `arg:"" optional:"" help:"api|implementation|compileOnly|runtimeOnly|annotationProcessor|testImplementation|platform"`
+	Configuration string   `arg:"" optional:"" help:"api|implementation|compileOnly|runtimeOnly|annotationProcessor|testImplementation|testRuntimeOnly|testAnnotationProcessor|platform"`
 	Coordinates   []string `arg:"" optional:"" name:"coord" help:"group:artifact[:version] ... (no version: the platform's, else the newest conflict-free)"`
 	Classifier    string   `help:"Artifact classifier of the added entries, e.g. linux-x86_64"`
 	Exclude       []string `help:"Transitive group:artifact to exclude below the added entries (repeatable; either side may be *)"`
@@ -219,7 +219,7 @@ func (c *addCmd) Run(a *appState) error {
 type removeCmd struct {
 	// No kong enum/required: RunRemove resolves aliases (a, i, ap, ti, p) and
 	// exits 2 with the same usage text as the TS build.
-	Configuration string   `arg:"" optional:"" help:"api|implementation|compileOnly|runtimeOnly|annotationProcessor|testImplementation|platform"`
+	Configuration string   `arg:"" optional:"" help:"api|implementation|compileOnly|runtimeOnly|annotationProcessor|testImplementation|testRuntimeOnly|testAnnotationProcessor|platform"`
 	Coordinates   []string `arg:"" optional:"" name:"coord" help:"group:artifact ..."`
 }
 

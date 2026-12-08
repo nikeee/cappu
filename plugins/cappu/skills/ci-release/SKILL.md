@@ -101,8 +101,9 @@ mount. `--artifact app` avoids guessing the `<artifactId>-<version>.jar` name.
 
 **Gotcha - POM scopes follow Gradle's published-POM rules.** `api` becomes
 Maven `compile`, `implementation` and `runtimeOnly` become `runtime`,
-`compileOnly` becomes `provided`, `testImplementation` becomes `test`,
-`annotationProcessor` is left out. Each `platform` entry is published as a
+`compileOnly` becomes `provided`, `testImplementation` and `testRuntimeOnly`
+become `test`, `annotationProcessor` and `testAnnotationProcessor` are left
+out. Each `platform` entry is published as a
 `<type>pom</type><scope>import</scope>` entry of `<dependencyManagement>`, and
 a dependency declared with version `""` is published without `<version>` (the
 imported platform supplies it to consumers). Classifiers and `exclude` patterns

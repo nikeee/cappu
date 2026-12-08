@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nikeee/cappu/internal/compiler"
 	"github.com/nikeee/cappu/internal/config"
 	"github.com/nikeee/cappu/internal/install"
 )
@@ -110,6 +111,134 @@ func TestCompileTestsArgsPassJavacOptions(t *testing.T) {
 	args := CompileTestsArgs(cfg, []string{"T.java"})
 	if got := args[len(args)-3:]; got[0] != "-parameters" || got[1] != "-Xlint:all" || got[2] != "T.java" {
 		t.Errorf("args = %v", args)
+	}
+}
+
+// testRuntimeOnly jars are on the launcher's classpath and on no compile's:
+// a test cannot reference an engine, the run finds it.
+func TestTestRuntimeOnlyIsOnTheRunClasspathOnly(t *testing.T) {
+	cfg := project(t)
+	api := filepath.Join(cfg.ResolvePath(config.DefaultTestClassPath), "api.jar")
+	engine := filepath.Join(cfg.ResolvePath(config.DefaultTestRuntimeOnlyPath), "engine.jar")
+	for _, jar := range []string{api, engine} {
+		if err := os.MkdirAll(filepath.Dir(jar), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(jar, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := CompileTestsArgs(cfg, nil)
+	compileCP := filepath.SplitList(args[indexOf(args, "-cp")+1])
+	if !slices.Contains(compileCP, api) || slices.Contains(compileCP, engine) {
+		t.Errorf("test compile classpath = %v", compileCP)
+	}
+	if cp := TestCompileClassPath(cfg); !slices.Contains(cp, api) || slices.Contains(cp, engine) {
+		t.Errorf("TestCompileClassPath = %v", cp)
+	}
+	runCP := TestRuntimeClassPath(cfg)
+	if i, j := indexOf(runCP, api), indexOf(runCP, engine); i < 0 || j < i {
+		t.Errorf("test runtime classpath = %v, want the engine after the API", runCP)
+	}
+}
+
+// testAnnotationProcessor jars are the test compile's processor path, and
+// their sources go to a directory of their own; without any the test compile
+// gets neither.
+func TestCompileTestsArgsTestProcessors(t *testing.T) {
+	cfg := project(t)
+	if args := CompileTestsArgs(cfg, nil); slices.Contains(args, "-processorpath") || slices.Contains(args, "-s") {
+		t.Errorf("no test processors: %v", args)
+	}
+	dir := cfg.ResolvePath(config.DefaultTestProcessorPath)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"b.jar", "a.jar"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := CompileTestsArgs(cfg, nil)
+	i := indexOf(args, "-processorpath")
+	if want := filepath.Join(dir, "a.jar") + string(os.PathListSeparator) + filepath.Join(dir, "b.jar"); i < 0 || args[i+1] != want {
+		t.Errorf("-processorpath in %v, want %q", args, want)
+	}
+	if i := indexOf(args, "-s"); i < 0 || args[i+1] != GeneratedTestSourcesDir(cfg) {
+		t.Errorf("-s in %v, want %q", args, GeneratedTestSourcesDir(cfg))
+	}
+}
+
+const testProcessorSource = `
+import java.io.Writer;
+import java.util.Set;
+import javax.annotation.processing.*;
+import javax.lang.model.SourceVersion;
+import javax.lang.model.element.TypeElement;
+
+@SupportedAnnotationTypes("*")
+public class GenProcessor extends AbstractProcessor {
+  private boolean done;
+  @Override
+  public SourceVersion getSupportedSourceVersion() { return SourceVersion.latestSupported(); }
+  @Override
+  public boolean process(Set<? extends TypeElement> annotations, RoundEnvironment env) {
+    if (done) return false;
+    done = true;
+    try (Writer w = processingEnv.getFiler().createSourceFile("gen.Fixture").openWriter()) {
+      w.write("package gen; public class Fixture { public static int value() { return 42; } }");
+    } catch (Exception e) {
+      throw new RuntimeException(e);
+    }
+    return false;
+  }
+}
+`
+
+// A testAnnotationProcessor runs in the test compile: the test uses the class
+// it generates, and the generated source lands in GeneratedTestSourcesDir.
+func TestCompileTestsRunsTestProcessors(t *testing.T) {
+	if exec.Command("javac", "-version").Run() != nil {
+		t.Skip("javac not on PATH")
+	}
+	cfg := project(t)
+	work := t.TempDir()
+	src := filepath.Join(work, "GenProcessor.java")
+	if err := os.WriteFile(src, []byte(testProcessorSource), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("javac", "-proc:none", "-d", work, src).CombinedOutput(); err != nil {
+		t.Fatalf("compile processor: %v\n%s", err, out)
+	}
+	class, err := os.ReadFile(filepath.Join(work, "GenProcessor.class"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	jar := filepath.Join(cfg.ResolvePath(config.DefaultTestProcessorPath), "gen.jar")
+	if err := os.MkdirAll(filepath.Dir(jar), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(jar, compiler.WriteZip([]compiler.ZipEntryInput{
+		{Name: "META-INF/services/javax.annotation.processing.Processor", Bytes: []byte("GenProcessor\n")},
+		{Name: "GenProcessor.class", Bytes: class},
+	}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	test := filepath.Join(cfg.ResolvePath(config.DefaultTestSourcePath), "app", "UsesFixture.java")
+	if err := os.MkdirAll(filepath.Dir(test), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(test, []byte("package app; class UsesFixture { int v = gen.Fixture.value(); }"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if diags := CompileTests(context.Background(), cfg, FindTestSources(cfg)); len(diags) != 0 {
+		t.Fatalf("test compile: %+v", diags)
+	}
+	if _, err := os.Stat(filepath.Join(GeneratedTestSourcesDir(cfg), "gen", "Fixture.java")); err != nil {
+		t.Errorf("generated source: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(TestClassesDir(cfg), "gen", "Fixture.class")); err != nil {
+		t.Errorf("generated class: %v", err)
 	}
 }
 
