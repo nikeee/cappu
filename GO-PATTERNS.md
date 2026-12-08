@@ -1192,7 +1192,8 @@ statement that writes a lambda or an anonymous class claims their lines
 coarsely, and the markers inside put them on their own lines. Block lambdas
 and the methods of an anonymous class are marked inside; its constructor and
 initializer blocks are not, since the heuristics that read them back would see
-the markers. Enum constants carry the lines of `<clinit>` that build them. A
+the markers. Enum constants carry the lines of `<clinit>` that build them (a
+line several are built on, the first's). A
 body refused whole maps every line to its throw, a refused part its lines to
 the part's throw. A method the text leaves out (a bridge, one of an anonymous
 class too, `values`, a record accessor, an implicit constructor) has no lines

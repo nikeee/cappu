@@ -405,6 +405,24 @@ func TestDecompileMapsTheEndOfASynchronizedBlockToItsBrace(t *testing.T) {
 	}
 }
 
+// Enum constants declared on one line map it to the first of them, as any
+// other line goes to the first statement written on it - also where the
+// text puts them on lines of their own, as a body in between does.
+func TestDecompileMapsEnumConstantsOnOneLineToTheFirst(t *testing.T) {
+	classes := compileJava(t, map[string]string{"Hue.java": `public enum Hue {
+  RED, GREEN { int w() { return 2; } }, BLUE;
+  int w() { return 1; }
+}
+`})
+	b := readClass(t, classes, "Hue")
+	text, lines, err := DecompileMapped(b, SiblingsBeside(filepath.Join(classes, "Hue.class"), "Hue"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantMappedLines(t, text, methodMap(lines, "Hue", "<clinit>"), map[int]string{2: "RED"})
+	wantMappedLines(t, text, methodMap(lines, "Hue$1", "w"), map[int]string{2: "return 2;"})
+}
+
 // The markers survive a formatter that moves them around: one left alone on
 // a line marks the line after it, one behind a `case` label the line after
 // that, a line one method names twice goes to the later marker, and what is

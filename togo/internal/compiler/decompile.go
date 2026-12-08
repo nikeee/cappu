@@ -12153,6 +12153,9 @@ func enumConstants(classFile *ClassFile) []string {
 		built[one.Name] = one
 	}
 	var out []string
+	// A line several constants are built on is the first one's: a later marker
+	// would take it over.
+	taken := map[methodLine]bool{}
 	for _, field := range classFile.Fields {
 		if field.Flags&accEnum == 0 || field.Descriptor != self {
 			continue
@@ -12166,7 +12169,14 @@ func enumConstants(classFile *ClassFile) []string {
 			text += " {\n" + constant.Body + "}"
 		}
 		if ok && classFile.marks != nil {
-			text = lineMarker(constant.Lines) + text
+			var own []methodLine
+			for _, line := range constant.Lines {
+				if !taken[line] {
+					own = append(own, line)
+					taken[line] = true
+				}
+			}
+			text = lineMarker(own) + text
 		}
 		out = append(out, text)
 	}
