@@ -288,3 +288,37 @@ public class Caught {
 		}
 	}
 }
+
+// Two tries that begin at one pc are two statements: the inner one that
+// catches the part is left out, and the outer one, which does not, is written
+// around it.
+func TestDecompileCutsOnlyTheInnerOfTwoTriesAtOnePc(t *testing.T) {
+	source := roundTrip(t, "Same", `public class Same {
+  static int same(int k) {
+    if (k < 0) return -1;
+    int r = 0;
+    try {
+      try {
+        if (k > 1) {
+          class L { int g() { return 5; } }
+          r = new L().g();
+        }
+        r += 1;
+      } catch (RuntimeException e) {
+        r = -100;
+      }
+    } catch (Error e) {
+      r = -200;
+    }
+    return r;
+  }
+  public static void main(String[] args) {
+    System.out.println(same(-1));
+  }
+}
+`)
+	wantText(t, source, "-200;", "part not decompiled")
+	if strings.Contains(source, "-100;") {
+		t.Errorf("the handler that catches the part is written:\n%s", source)
+	}
+}

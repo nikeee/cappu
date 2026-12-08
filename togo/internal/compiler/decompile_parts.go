@@ -9,9 +9,9 @@ import (
 )
 
 // regionCut names a statement of a body by the block it begins at and its
-// kind: "loop", "try", "finally", "synchronized", "switch" or "if". Several
-// may begin at one block - a loop and the `try` at the top of its body - and
-// the kind tells them apart.
+// kind: "loop", "try <end pc>", "finally", "synchronized", "switch" or "if".
+// Several may begin at one block - a loop and the `try` at the top of its
+// body, a `try` and one inside it - and the kind tells them apart.
 type regionCut struct {
 	Start int
 	Kind  string

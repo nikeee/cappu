@@ -6299,7 +6299,9 @@ func (d *bodyDecompiler) structureFrom(entry, stop int, opening bool) error {
 			continue
 		}
 		if region := d.regionAt(at); region != nil {
-			next, err := d.statementAt(at, stop, "try", func() (int, error) { return d.tryStatement(region) })
+			// A `try` inside another may begin at the same pc; it ends sooner.
+			kind := "try " + strconv.Itoa(region.EndPc)
+			next, err := d.statementAt(at, stop, kind, func() (int, error) { return d.tryStatement(region) })
 			if err != nil {
 				return err
 			}
