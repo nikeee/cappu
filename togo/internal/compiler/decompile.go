@@ -162,8 +162,9 @@ type expr struct {
 	// Arms are a conditional's two values: a variable with an open type read
 	// in one is typed by what the conditional is asked for.
 	Arms *[2]expr
-	// Choice is the condition of a conditional whose arms are tests, which is
-	// negated in its arms: `!(c ? a : b)` is `c ? !a : !b`.
+	// Choice is the condition of a conditional, kept to render it again when a
+	// local in it retypes. A boolean one is negated in its arms: `!(c ? a : b)`
+	// is `c ? !a : !b`.
 	Choice *expr
 	// Untyped is set on a conditional whose reference arms are of different
 	// types: the type is their least upper bound, which needs a class hierarchy
@@ -309,7 +310,7 @@ var flippedComparison = map[string]string{
 // operator and a `&&`/`||` goes through De Morgan, because the bytecode always
 // carries the negated form of what was written.
 func negate(e expr) expr {
-	if e.Choice != nil && e.Arms != nil {
+	if e.Choice != nil && e.Arms != nil && e.Type == "boolean" {
 		if flipped, ok := ternaryExpr(*e.Choice, negate(e.Arms[0]), negate(e.Arms[1])); ok && flipped.Arms != nil {
 			flipped.Choice = e.Choice
 			return flipped
@@ -3573,25 +3574,15 @@ func (d *bodyDecompiler) retype(entry *local, target string) error {
 	if declaration != nil && !declaration.Inline {
 		(*declaration.List)[declaration.Index] = stmt{Text: target + " " + entry.Name + ";"}
 	}
-	for i, write := range entry.Writes {
-		// An assignment inside an expression is part of that expression's
-		// text, which reads the same for any reference type.
-		if write.InValue || write.Frozen {
-			continue
+	d.rewriteWrites(entry, false)
+	// A condition stored in another variable may read this one, `v = c ? w :
+	// x`, and was rendered against the old type too.
+	if target == "boolean" {
+		for _, other := range d.byName {
+			if other != entry {
+				d.rewriteWrites(other, true)
+			}
 		}
-		// A condition stored is rendered against the types its locals have now,
-		// like one that was branched on: `w = !w` reads `w` on both sides. Only
-		// for a boolean: a char or byte keeps the int form the value carries.
-		value := write.Value
-		if target == "boolean" && value.Logic != nil {
-			value = d.renderCondition(value)
-		}
-		assigned := coerce(value, target)
-		text := entry.Name + " = " + assigned + ";"
-		if i == 0 && declaration != nil && declaration.Inline {
-			text = target + " " + entry.Name + " = " + assigned + ";"
-		}
-		(*write.List)[write.Index] = stmt{Text: text}
 	}
 	for _, emitted := range d.conditions {
 		(*emitted.List)[emitted.Index] = stmt{Text: emitted.Wrap(d.renderCondition(emitted.Condition).Text)}
@@ -3604,6 +3595,47 @@ func (d *bodyDecompiler) retype(entry *local, target string) error {
 		return bail("a retyped variable in a condition already written")
 	}
 	return nil
+}
+
+// rewriteWrites writes every assignment to entry again for the type it has now.
+// With changedConditions, only a stored condition whose text a retype of
+// another variable changed.
+func (d *bodyDecompiler) rewriteWrites(entry *local, changedConditions bool) {
+	declaration := entry.Declaration
+	for i, write := range entry.Writes {
+		// An assignment inside an expression is part of that expression's
+		// text, which reads the same for any reference type.
+		if write.InValue || write.Frozen {
+			continue
+		}
+		value := write.Value
+		condition := value.Logic != nil || value.Choice != nil
+		if changedConditions && !condition {
+			continue
+		}
+		// A condition stored is rendered against the types its locals have now,
+		// like one that was branched on: `w = !w` reads `w` on both sides. Only
+		// for a boolean, or where another variable's retype changed it: a char
+		// or byte keeps the int form the value carries.
+		if condition && (entry.Type == "boolean" || changedConditions) {
+			value = d.renderCondition(value)
+		}
+		if changedConditions {
+			if value.Text == write.Value.Text {
+				continue
+			}
+			// The int form is then the condition's as it reads now.
+			if value.Type == "boolean" && write.Value.AsInt != "" && value.AsInt == "" {
+				value.AsInt = at(value, precTernary+1) + " ? 1 : 0"
+			}
+		}
+		assigned := coerce(value, entry.Type)
+		text := entry.Name + " = " + assigned + ";"
+		if i == 0 && declaration != nil && declaration.Inline {
+			text = entry.Type + " " + entry.Name + " = " + assigned + ";"
+		}
+		(*write.List)[write.Index] = stmt{Text: text}
+	}
 }
 
 // declareAtTheWrite moves the declaration of a local written once from the top
@@ -3806,10 +3838,10 @@ func doWhileWrap(text string) string { return "} while (" + text + ");" }
 // compiled, so the comparison is written against an int until something proves
 // the variable is a boolean - and then this rewrites it.
 func (d *bodyDecompiler) renderCondition(condition expr) expr {
-	// A conditional used as a test has no Logic of its own, but its choice and
-	// its arms have: a local in an arm may have turned out a boolean while the
-	// conditional was folded, from a test after it. Both arms are tests, so the
-	// conditional over them can always be written.
+	// A conditional has no Logic of its own, but its choice and its arms may
+	// have: a local in one may have turned out a boolean after the conditional
+	// was folded, from a test after it. Rendering keeps the type of every arm,
+	// so the conditional over them can always be written again.
 	if condition.Choice != nil && condition.Arms != nil {
 		choice := d.renderCondition(*condition.Choice)
 		if value, ok := ternaryExpr(choice, d.renderCondition(condition.Arms[0]), d.renderCondition(condition.Arms[1])); ok {
@@ -9408,7 +9440,27 @@ func (d *bodyDecompiler) armValues(
 		return materializedBoolean(negate(condition), condition, "0"), true, nil
 	}
 	value, ok := ternaryExpr(condition, thenValue, elseValue)
-	return value, ok, nil
+	if !ok {
+		return expr{}, false, nil
+	}
+	// `c ? x : (a < b ? 1 : 0)`: a boolean arm beside an int one is written as
+	// the int javac made of it, so a variable in the other arm is read as a
+	// number. Found a boolean later, it would need the conditional over
+	// booleans, which its retype cannot write.
+	if (thenValue.Type == "boolean") != (elseValue.Type == "boolean") {
+		for _, arm := range []expr{thenValue, elseValue} {
+			if arm.Type != "boolean" {
+				if err := d.usedAsNumber(arm); err != nil {
+					return expr{}, false, err
+				}
+			}
+		}
+	}
+	// The condition is kept for a retype to render the conditional again.
+	if value.Arms != nil {
+		value.Choice = &condition
+	}
+	return value, true, nil
 }
 
 // valueOfRegion reports the blocks from start to follow as a single value:

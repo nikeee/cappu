@@ -1,6 +1,9 @@
 package compiler
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // A test after the first one of a condition may assign as it tests - `data
 // == null || (info = data.get()) == null`, the JDK's caches and HashMap are
@@ -879,4 +882,63 @@ func TestDecompileRendersTheArmsOfATestConditionalLate(t *testing.T) {
 `)
 	wantNoText(t, source, "cappu:")
 	wantText(t, source, "if (arg1 ? var2 : arg0 < -1) {", "if ((arg1 ? var3 : var2 != 0) && t(\"y\", var3)) {")
+}
+
+// A condition stored in a variable, or a conditional over one, is rendered
+// again when a local in it turns out a boolean after the store. A local read
+// as an arm beside a materialized boolean was written as a number there, and
+// a boolean found in it later is refused rather than written into an int.
+func TestDecompileRendersAStoredConditionLate(t *testing.T) {
+	source := roundTrip(t, "Stored", `public class Stored {
+  static StringBuilder log = new StringBuilder();
+  static boolean t(String s, boolean v) { log.append(s).append(v).append(';'); return v; }
+  static int negated(int a, boolean c) {
+    boolean f1 = true;
+    if (a > 0) f1 = false;
+    boolean v = !(c ? !f1 : a < -1);
+    return t("u", f1) == v ? 1 : 0;
+  }
+  static int and(int a, boolean c) {
+    boolean f1 = true;
+    if (a > 0) f1 = false;
+    boolean v = (c ? f1 : a < -1) && a != 1;
+    return t("u", f1) == v ? 1 : 0;
+  }
+  static int chosen(int a, boolean c) {
+    boolean f1 = true;
+    if (a > 0) f1 = false;
+    int r = (c ? f1 : a < -1) ? 5 : 6;
+    return t("u", f1) ? r : -r;
+  }
+  static int counted(int a, boolean c) {
+    boolean f1 = true;
+    if (a > 0) f1 = false;
+    int n = (c ? f1 : a < -1) ? 1 : 0;
+    return n + (t("u", f1) ? 2 : 4);
+  }
+  static int arm(int a, boolean c) {
+    boolean f1 = true;
+    if (a > 0) f1 = false;
+    boolean r = c ? f1 : a < -1;
+    return (r ? 1 : 0) + (t("s", f1) ? 2 : 4);
+  }
+  public static void main(String[] args) {
+    for (int a = -2; a <= 3; a++) {
+      for (boolean c : new boolean[] {false, true}) {
+        log.setLength(0);
+        String r = negated(a, c) + " " + and(a, c) + " " + chosen(a, c) + " " + counted(a, c);
+        System.out.println(a + " " + c + " " + r + " | " + log);
+      }
+    }
+  }
+}
+`)
+	wantText(t, source,
+		"boolean var3 = arg1 ? var2 : arg0 >= -1;",
+		"boolean var3 = (arg1 ? var2 : arg0 < -1) && arg0 != 1;",
+		"int var3 = (arg1 ? var2 : arg0 < -1) ? 5 : 6;",
+		"cappu: a variable used as both a number and a boolean")
+	if strings.Count(source, "cappu: ") != 2 {
+		t.Errorf("expected arm alone refused:\n%s", source)
+	}
 }
