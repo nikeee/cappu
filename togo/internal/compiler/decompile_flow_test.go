@@ -785,3 +785,49 @@ public class Leaves {
 	wantNoText(t, source, "cappu:")
 	wantText(t, source, "while (var2.hasNext()) {")
 }
+
+// `while (true) { if (a) { ..; } if (b) return x; ..; }`: the `if` at the
+// head of the body is not the loop's test. The test after it is where the
+// `if`'s body comes back too, so it is no part of a test at the header,
+// and the loop is a `while (true)` that the return or a `break` leaves.
+func TestDecompileKeepsAnIfAtTheHeadOfAForeverLoop(t *testing.T) {
+	source := roundTrip(t, "Head", `public class Head {
+  static StringBuilder log = new StringBuilder();
+  static boolean t(String s, int v) { log.append(s).append(v).append(';'); return v > 0; }
+  static int returns(int n) {
+    int i = 0;
+    while (true) {
+      if (i % 2 == 0) {
+        log.append("even;");
+      }
+      if (t("x", i - n)) {
+        return i;
+      }
+      i++;
+    }
+  }
+  static String breaks(int n) {
+    int i = 0;
+    while (true) {
+      if (i > 1) {
+        log.append("big;");
+      }
+      if (t("y", i - n)) {
+        break;
+      }
+      i++;
+    }
+    return "after" + i;
+  }
+  public static void main(String[] args) {
+    for (int n = -1; n < 6; n++) {
+      log.setLength(0);
+      String r = returns(n) + " " + breaks(n);
+      System.out.println(n + " " + r + " | " + log);
+    }
+  }
+}
+`)
+	wantNoText(t, source, "cappu:")
+	wantText(t, source, "while (true) {")
+}

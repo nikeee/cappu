@@ -3014,30 +3014,56 @@ func findLoops(blocks map[int]*block, entry int, regions []*tryRegion, monitors 
 // it - the `while (c)` shape, which javac writes with the test at the bottom and
 // a `goto` into it. Only condition-only blocks count on the way there:
 // `while (a && b)` is two of them, while a loop that leaves from inside its body
-// is a `do` or a `for (;;)`.
+// is a `do` or a `for (;;)`. And only those the test alone reaches - through
+// the `goto` that ends the first arm of a conditional in it, at most: one the
+// body of an `if` at the head of the loop comes back to is the body's.
 func headerExits(blocks map[int]*block, l *loop) bool {
-	seen := map[int]bool{}
-	queue := []int{l.Header}
-	for len(queue) > 0 {
-		at := queue[len(queue)-1]
-		queue = queue[:len(queue)-1]
-		if seen[at] {
-			continue
-		}
-		seen[at] = true
-		b := blocks[at]
-		if b == nil || b.Kind != blockConditional || !isConditionBlock(b) {
-			continue
-		}
-		for _, successor := range b.Successors {
-			if successor == l.Follow {
-				return true
+	isTest := func(start int) bool {
+		b := blocks[start]
+		return b != nil && b.Kind == blockConditional && isConditionBlock(b)
+	}
+	if !isTest(l.Header) {
+		return false
+	}
+	from := map[int][]int{}
+	for start := range l.Body {
+		if b := blocks[start]; b != nil {
+			for _, successor := range b.Successors {
+				from[successor] = append(from[successor], start)
 			}
 		}
-		for _, successor := range b.Successors {
-			if l.Body[successor] {
-				queue = append(queue, successor)
+	}
+	test := map[int]bool{l.Header: true}
+	only := func(start int) bool {
+		for _, pred := range from[start] {
+			if !test[pred] {
+				return false
 			}
+		}
+		return len(from[start]) > 0
+	}
+	ofTest := func(pred int) bool {
+		b := blocks[pred]
+		return test[pred] || b != nil && b.Kind == blockGoto && len(b.Instructions) == 1 && only(pred)
+	}
+	for grown := true; grown; {
+		grown = false
+		for start := range l.Body {
+			if test[start] || !isTest(start) || len(from[start]) == 0 {
+				continue
+			}
+			all := true
+			for _, pred := range from[start] {
+				all = all && ofTest(pred)
+			}
+			if all {
+				test[start], grown = true, true
+			}
+		}
+	}
+	for start := range test {
+		if containsInt(blocks[start].Successors, l.Follow) {
+			return true
 		}
 	}
 	return false
