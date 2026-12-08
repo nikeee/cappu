@@ -1149,26 +1149,45 @@ passes a lambda or method reference without its interface.
 
 ## Line mapping: markers in comments, carried over the formatter
 
-A debugger speaks the lines of the LineNumberTable; the decompiled text has
-others. Every `stmt` notes the pc it was written at (`stmt.Pc`, one more than
-the pc, zero for a brace), a statement written after its body - an `if`, a loop
-test, a `switch` - at the branch that opens it, and `bodyDecompiler.pc` goes
-back with the stack wherever a speculation is undone. `attributeLines` gives
-each table line to the first statement written at an instruction of that line.
-In mark mode (`ClassFile.markLines`, only `DecompileMarked` sets it) the lines
-go into the text as comments, `/*@3,4*/` in front of the statement (`/*@~5*/`
-for a weak claim: a left-out bridge or generated method on the class head), so
-they survive everything that moves text around after the body is written -
+A debugger speaks the lines of the LineNumberTable of one method; the
+decompiled text has others. The map is per method (`LineMap`, keyed by
+`MethodKey`: class, name, descriptor), since a lambda, an anonymous class's
+method and the outer method share a source line but not a table. Every `stmt`
+notes the pc it was written at (`stmt.Pc`, one more than the pc, zero for a
+brace), a statement written after its body - an `if`, a loop test, a `switch` -
+at the branch that opens it, a `break` or `continue` at its `goto`, and
+`bodyDecompiler.pc` goes back with the stack wherever a speculation is undone.
+`stmt.Upto` ends the tests folded into a condition, so every line of a
+condition that goes on over several lines is the `if` or loop that holds it.
+`attributeLines` gives each table line to the statement written at an
+instruction of it; a line whose only code is a jump (`goto`, `athrow`) goes to
+the statement before it, never to one that runs later in another branch.
+
+In mark mode (`ClassFile.marks`, only `DecompileMarked` sets it; one registry
+shared by the nested classes) the lines go into the text as comments,
+`/*@2:3,4*/` (method 2, lines 3 and 4) in front of the statement, so they
+survive everything that moves text around after the body is written -
 hoisting, retyping, nesting a class into its outer one - and
 `ExtractLineMarkers` takes them out again: the text that is left is exactly the
-unmarked one.
+unmarked one. A marker counts wherever it stands on a line outside a string
+literal, and where two claim the same line of a method the later one wins: a
+statement that writes a lambda or an anonymous class claims their lines
+coarsely, and the markers inside put them on their own lines. Block lambdas
+and the methods of an anonymous class are marked inside; its constructor and
+initializer blocks are not, since the heuristics that read them back would see
+the markers. Enum constants carry the lines of `<clinit>` that build them. A
+body refused whole maps every line to its throw, a refused part its lines to
+the part's throw. A method the text leaves out (a bridge, `values`, a record
+accessor, an implicit constructor) has no lines rather than a guess.
 
 The formatter counts a comment where it wraps a line, so formatting the marked
-text gives other line breaks than formatting the plain one. `cli.DecompileToSourceMapped`
-formats both and carries the lines over by the offset of each line's first
-non-blank character in the text without whitespace (`carryLines`): the result
-is DecompileToSourceWith's text, line for line. Any whitespace-only rewrite can
-be followed the same way; a rewrite that changes tokens cannot.
+text gives other line breaks, and reflows string literals at other `" + "`
+cuts, than formatting the plain one. `cli.DecompileToSourceMapped` formats both
+and carries the lines over by the offset of each line's first non-blank
+character in the text without whitespace and without those literal cuts
+(`carryLines`): the result is DecompileToSourceWith's text. When the texts
+differ in anything else, or the marked one does not format, the map is empty -
+no lines is better than wrong ones.
 
 ## `Set` iteration order (TS) -> sorted slices (Go)
 
