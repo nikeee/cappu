@@ -74,6 +74,13 @@ func symlinkOrSkip(t *testing.T, target, link string) {
 // with CI annotations off (cappu's own CI sets GITHUB_ACTIONS=true).
 func runCleanCaptured(t *testing.T, cfg *config.Config) (code int, stdout, stderr string) {
 	t.Helper()
+	return runCaptured(t, func() int { return RunClean(cfg) })
+}
+
+// runCaptured runs a command and returns its exit code, stdout and stderr,
+// with CI annotations off.
+func runCaptured(t *testing.T, run func() int) (code int, stdout, stderr string) {
+	t.Helper()
 	for _, v := range []string{"GITHUB_ACTIONS", "FORGEJO_ACTIONS", "GITEA_ACTIONS"} {
 		t.Setenv(v, "")
 	}
@@ -97,7 +104,7 @@ func runCleanCaptured(t *testing.T, cfg *config.Config) (code int, stdout, stder
 	oldOut, oldErr := os.Stdout, os.Stderr
 	defer func() { os.Stdout, os.Stderr = oldOut, oldErr }()
 	os.Stdout, os.Stderr = outW, errW
-	code = RunClean(cfg)
+	code = run()
 	os.Stdout, os.Stderr = oldOut, oldErr
 	_ = outW.Close()
 	_ = errW.Close()

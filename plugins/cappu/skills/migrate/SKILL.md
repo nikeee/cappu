@@ -38,6 +38,8 @@ feature gaps behind these steps.
 | `maven.compiler.release` / `source` / `target` / `java.version` | `compilerOptions.release` (integer) |
 | dependency scope `compile` | `dependencies.implementation` (use `api` only if the type leaks into your public API) |
 | dependency scope `test` | `dependencies.testImplementation` |
+| Gradle `testRuntimeOnly` (JUnit engines, `junit-platform-launcher`) | `dependencies.testRuntimeOnly` |
+| Gradle `testAnnotationProcessor` | `dependencies.testAnnotationProcessor` |
 | `<dependencyManagement>` entry with `<scope>import</scope>` (a BOM), Gradle `platform()` / `enforcedPlatform()` | `dependencies.platform` (`"group:artifact": "version"`); dependencies it manages are declared with version `""` |
 | `<exclusions>` on a dependency, Gradle `exclude(group:, module:)` | object form: `"g:a": { "version": "1.0", "exclude": ["x:y", "x:*"] }` |
 | `<classifier>` on a dependency | object form: `"g:a": { "version": "1.0", "classifier": "linux-x86_64" }` |

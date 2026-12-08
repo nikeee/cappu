@@ -181,7 +181,8 @@ func cleanProtected(cfg *config.Config) []protectedPath {
 	add("test resources", config.DefaultTestResourcePath)
 	add("classPath", cfg.CompilerOptions.ClassPath...)
 	add("installed dependencies", config.DefaultCompileOnlyPath, config.DefaultRuntimeOnlyPath,
-		config.DefaultTestClassPath, config.DefaultProcessorPath)
+		config.DefaultTestClassPath, config.DefaultProcessorPath,
+		config.DefaultTestRuntimeOnlyPath, config.DefaultTestProcessorPath)
 	for _, s := range cfg.PackageSources {
 		if s.IsLocal() {
 			add("packageSources", s.LocalDir(cfg))

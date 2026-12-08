@@ -741,5 +741,8 @@ func runJavacCompile(ctx context.Context, files []string, outDir, output string,
 			written = append(written, jar)
 		}
 	}
-	return Result{Success: true, Written: written, Warnings: warnings, MainClass: mainClass}
+	// javac's own warnings (-Xlint) do not fail the build; like the
+	// experimental compiler's, the CLI prints them.
+	diagnostics := javacdiag.ParseJavacWarnings(stderr.String())
+	return Result{Success: true, Written: written, Warnings: warnings, MainClass: mainClass, Diagnostics: diagnostics}
 }

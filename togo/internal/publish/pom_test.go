@@ -124,6 +124,22 @@ func TestGeneratePomScopesCompileOnlyAndRuntimeOnly(t *testing.T) {
 	}
 }
 
+// testRuntimeOnly is published with test scope like testImplementation;
+// testAnnotationProcessor, a build-time tool, is not published at all.
+func TestGeneratePomScopesTestRuntimeOnly(t *testing.T) {
+	pom, err := GeneratePom(cfgFrom(t, `{"groupId":"g","artifactId":"a","version":"1.0.0",
+		"dependencies":{"testRuntimeOnly":{"org.junit.platform:junit-platform-launcher":"1.12.2"},"testAnnotationProcessor":{"org.p:proc":"1"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "      <artifactId>junit-platform-launcher</artifactId>\n      <version>1.12.2</version>\n      <scope>test</scope>"; !strings.Contains(pom, want) {
+		t.Errorf("pom lacks:\n%s\n--- pom:\n%s", want, pom)
+	}
+	if strings.Contains(pom, "<artifactId>proc</artifactId>") {
+		t.Errorf("a test annotation processor must not be published:\n%s", pom)
+	}
+}
+
 func TestGeneratePomImportsPlatformsInDeclarationOrder(t *testing.T) {
 	pom, err := GeneratePom(cfgFrom(t, `{"groupId":"g","artifactId":"a","version":"1.0.0",
 		"dependencies":{"platform":{"org.z:zbom":"1","org.a:abom":"1"}}}`))

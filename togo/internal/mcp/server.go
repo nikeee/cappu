@@ -596,25 +596,23 @@ func mainClassPath(cfg *config.Config) []string {
 }
 
 // classPath are the entries s.program is loaded from: the main classpath and,
-// with test sources, what `cappu test` adds for them (the runtimeOnly and test
-// dependencies), so JUnit types resolve too. The class output directories are
-// left out, as the sources themselves are loaded; so are the test resources,
-// which LoadClassPath would search for fixture jars and classes that no
-// compile sees, and a jar under a directory entry, which it walks anyway.
+// with test sources, what `cappu test` compiles them against (the runtimeOnly
+// and testImplementation dependencies), so JUnit types resolve too. Like that
+// compile it leaves out the testRuntimeOnly dependencies and the test
+// resources, which LoadClassPath would search for fixture jars and classes
+// that no compile sees. The main class output directory is left out, as the
+// sources themselves are loaded, and so is a jar under a directory entry,
+// which LoadClassPath walks anyway.
 func (s *Server) classPath() []string {
 	entries := mainClassPath(s.config)
 	if s.mainProgram == nil {
 		return entries
 	}
-	covered := map[string]bool{
-		jtest.TestClassesDir(s.config):                       true,
-		jtest.MainClassesDir(s.config):                       true,
-		s.config.ResolvePath(config.DefaultTestResourcePath): true,
-	}
+	covered := map[string]bool{jtest.MainClassesDir(s.config): true}
 	for _, entry := range entries {
 		covered[entry] = true
 	}
-	for _, entry := range jtest.TestRuntimeClassPath(s.config) {
+	for _, entry := range jtest.TestCompileClassPath(s.config) {
 		if covered[entry] || (strings.HasSuffix(entry, ".jar") && covered[filepath.Dir(entry)]) {
 			continue
 		}

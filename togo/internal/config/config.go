@@ -211,6 +211,11 @@ type Dependencies struct {
 	RuntimeOnly         map[string]Dependency `json:"runtimeOnly"`
 	AnnotationProcessor map[string]Dependency `json:"annotationProcessor"`
 	TestImplementation  map[string]Dependency `json:"testImplementation"`
+	// TestRuntimeOnly is on the test runtime classpath only, never on a
+	// compile classpath (JUnit engines); published with Maven test scope.
+	TestRuntimeOnly map[string]Dependency `json:"testRuntimeOnly"`
+	// TestAnnotationProcessor runs in the test compile only.
+	TestAnnotationProcessor map[string]Dependency `json:"testAnnotationProcessor"`
 }
 
 // PlatformKeys are the platform keys in precedence order: declaration order
@@ -251,6 +256,10 @@ func (d *Dependencies) SetConfiguration(name string, entries map[string]Dependen
 		d.AnnotationProcessor = entries
 	case "testImplementation":
 		d.TestImplementation = entries
+	case "testRuntimeOnly":
+		d.TestRuntimeOnly = entries
+	case "testAnnotationProcessor":
+		d.TestAnnotationProcessor = entries
 	}
 }
 
@@ -270,6 +279,10 @@ func (d Dependencies) Configuration(name string) map[string]Dependency {
 		return d.AnnotationProcessor
 	case "testImplementation":
 		return d.TestImplementation
+	case "testRuntimeOnly":
+		return d.TestRuntimeOnly
+	case "testAnnotationProcessor":
+		return d.TestAnnotationProcessor
 	}
 	return nil
 }
@@ -557,6 +570,12 @@ func (c *Config) applyDefaults() {
 	}
 	if d.TestImplementation == nil {
 		d.TestImplementation = map[string]Dependency{}
+	}
+	if d.TestRuntimeOnly == nil {
+		d.TestRuntimeOnly = map[string]Dependency{}
+	}
+	if d.TestAnnotationProcessor == nil {
+		d.TestAnnotationProcessor = map[string]Dependency{}
 	}
 }
 

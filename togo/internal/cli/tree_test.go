@@ -85,6 +85,45 @@ func TestFormatTreeRendersIndentedSections(t *testing.T) {
 	}
 }
 
+// testImplementation and testRuntimeOnly are one graph, shown as one forest
+// per configuration's roots like the main configurations; the test
+// processors are their own graph.
+func TestTreeSectionsSplitTheTestGraph(t *testing.T) {
+	pkg := func(spec string, deps ...string) packages.PackageMetadata {
+		decls := make([]packages.DependencyDeclaration, 0, len(deps))
+		for _, d := range deps {
+			decls = append(decls, packages.DependencyDeclaration{Coordinates: treeCoord(d)})
+		}
+		return packages.PackageMetadata{Coordinates: treeCoord(spec), Dependencies: decls}
+	}
+	src := packages.NewInMemoryPackageSource("registry", []packages.PackageMetadata{
+		pkg("org.j:api:1", "org.j:commons:1"),
+		pkg("org.j:commons:1"),
+		pkg("org.j:engine:1", "org.j:api:1", "org.j:launcher:1"),
+		pkg("org.j:launcher:1"),
+		pkg("org.p:proc:1"),
+	})
+	cfg := showConfig(t, `{"dependencies":{"testImplementation":{"org.j:api":"1"},"testRuntimeOnly":{"org.j:engine":"1"},"testAnnotationProcessor":{"org.p:proc":"1"}}}`)
+	sections, err := treeSections(cfg, []packages.PackageSource{src}, packages.ResolveOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, s := range sections {
+		if len(s.Tree) > 0 {
+			got[s.Configuration] = FormatTree([]treeSection{s}, plainPaint)
+		}
+	}
+	want := map[string]string{
+		"testImplementation":      "testImplementation\n└── org.j:api:1\n    └── org.j:commons:1\n",
+		"testRuntimeOnly":         "testRuntimeOnly\n└── org.j:engine:1\n    └── org.j:launcher:1\n",
+		"testAnnotationProcessor": "testAnnotationProcessor\n└── org.p:proc:1\n",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("sections = %q", got)
+	}
+}
+
 func TestFormatTreeNothingDeclared(t *testing.T) {
 	got := FormatTree([]treeSection{{Configuration: "api", Tree: []treeNode{}}}, plainPaint)
 	if got != "no dependencies declared\n" {

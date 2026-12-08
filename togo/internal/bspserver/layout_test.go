@@ -29,8 +29,9 @@ func items[T any](t *testing.T, c *client, method string, targets ...targetID) [
 	return r.Items
 }
 
-// buildTarget/sources lists the annotation-processor output of main as a
-// generated root (#54), so the IDE resolves the types processors generate.
+// buildTarget/sources lists the annotation-processor output of main, and
+// that of the test processors for test, as a generated root (#54, #80), so the
+// IDE resolves the types processors generate.
 func TestSourcesListGeneratedSources(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "cappu.json"), "{}")
@@ -48,7 +49,11 @@ func TestSourcesListGeneratedSources(t *testing.T) {
 	if !slices.Equal(got[0].Sources, wantMain) {
 		t.Errorf("main sources: %+v", got[0].Sources)
 	}
-	if !slices.Equal(got[1].Sources, []sourceItem{{dirURI(filepath.Join(dir, "src/test/java")), 2, false}}) {
+	wantTest := []sourceItem{
+		{dirURI(filepath.Join(dir, "src/test/java")), 2, false},
+		{dirURI(filepath.Join(dir, ".cappu/test-build/generated-sources")), 2, true},
+	}
+	if !slices.Equal(got[1].Sources, wantTest) {
 		t.Errorf("test sources: %+v", got[1].Sources)
 	}
 }
@@ -101,13 +106,14 @@ func TestResourcesOutputPathsInverseSources(t *testing.T) {
 	}
 
 	for file, want := range map[string][]targetID{
-		"src/main/java/app/M.java":                    {main},
-		"src/generated/java/app/G.java":               {main},
-		".cappu/generated-sources/sources/app/P.java": {main},
-		"src/test/java/app/T.java":                    {test},
-		"src/test/resources/x.txt":                    {},
-		"src/main/javax/A.java":                       {},
-		"README.md":                                   {},
+		"src/main/java/app/M.java":                       {main},
+		"src/generated/java/app/G.java":                  {main},
+		".cappu/generated-sources/sources/app/P.java":    {main},
+		"src/test/java/app/T.java":                       {test},
+		".cappu/test-build/generated-sources/app/Q.java": {test},
+		"src/test/resources/x.txt":                       {},
+		"src/main/javax/A.java":                          {},
+		"README.md":                                      {},
 	} {
 		res, _ := c.call("buildTarget/inverseSources", map[string]any{"textDocument": map[string]string{"uri": pathToURI(filepath.Join(dir, file))}})
 		var r struct {

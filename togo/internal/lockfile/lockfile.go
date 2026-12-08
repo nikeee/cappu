@@ -83,6 +83,10 @@ type Lockfile struct {
 	RuntimeOnlyPackages []LockedPackage `json:"runtimeOnlyPackages,omitempty"`
 	ProcessorPackages   []LockedPackage `json:"processorPackages,omitempty"`
 	TestPackages        []LockedPackage `json:"testPackages,omitempty"`
+	// TestRuntimeOnlyPackages and TestProcessorPackages are the
+	// testRuntimeOnly and testAnnotationProcessor configurations.
+	TestRuntimeOnlyPackages []LockedPackage `json:"testRuntimeOnlyPackages,omitempty"`
+	TestProcessorPackages   []LockedPackage `json:"testProcessorPackages,omitempty"`
 }
 
 // lockTarget maps each locked configuration to the lib directory it installs
@@ -98,6 +102,8 @@ var lockTargets = []lockTarget{
 	{config.DefaultRuntimeOnlyPath, func(l *Lockfile) []LockedPackage { return l.RuntimeOnlyPackages }},
 	{config.DefaultProcessorPath, func(l *Lockfile) []LockedPackage { return l.ProcessorPackages }},
 	{config.DefaultTestClassPath, func(l *Lockfile) []LockedPackage { return l.TestPackages }},
+	{config.DefaultTestRuntimeOnlyPath, func(l *Lockfile) []LockedPackage { return l.TestRuntimeOnlyPackages }},
+	{config.DefaultTestProcessorPath, func(l *Lockfile) []LockedPackage { return l.TestProcessorPackages }},
 }
 
 // VerifyResult reports the outcome of checking installed jars against the lock.

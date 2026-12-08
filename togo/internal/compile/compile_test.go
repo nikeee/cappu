@@ -850,3 +850,30 @@ func TestRunCompileCancelDoesNotWaitForAWrapperChild(t *testing.T) {
 		t.Errorf("RunCompile took %v: %+v", elapsed, r)
 	}
 }
+
+// A javac build that succeeds returns javac's warnings as diagnostics (the
+// CLI prints them, the build server publishes them); its notes are none.
+func TestRunCompileJavacWarnings(t *testing.T) {
+	if !hasJDK() {
+		t.Skip("no JDK")
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "M.java")
+	if err := os.WriteFile(src, []byte("import java.util.*;\nclass M {\n  List l;\n  @Deprecated void old() {}\n  void f() { new M().old(); }\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "cappu.json"), []byte(`{"compilerOptions":{"javacOptions":["-Xlint:rawtypes"]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load("", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := RunCompile(context.Background(), []string{src}, Options{OutDir: filepath.Join(dir, "out"), Output: "classes", Config: cfg})
+	if !result.Success {
+		t.Fatalf("compile failed: %+v", result.Diagnostics)
+	}
+	if len(result.Diagnostics) != 1 || result.Diagnostics[0].Severity != "warning" || result.Diagnostics[0].Line != 3 || !strings.Contains(result.Diagnostics[0].Message, "raw type") {
+		t.Errorf("diagnostics %+v, want the raw type warning on line 3", result.Diagnostics)
+	}
+}

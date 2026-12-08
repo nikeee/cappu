@@ -63,3 +63,17 @@ func ParseJavacDiagnostics(stderr string) []CompileDiagnostic {
 	}
 	return diagnostics
 }
+
+// ParseJavacWarnings parses the stderr of a javac run that succeeded: its
+// located diagnostics, the warnings. The unlocated lines ParseJavacDiagnostics
+// turns into an error for a failed run are notes here ("Note: Recompile with
+// -Xlint:deprecation for details.").
+func ParseJavacWarnings(stderr string) []CompileDiagnostic {
+	var warnings []CompileDiagnostic
+	for _, d := range ParseJavacDiagnostics(stderr) {
+		if d.File != "" {
+			warnings = append(warnings, d)
+		}
+	}
+	return warnings
+}

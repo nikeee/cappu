@@ -47,11 +47,13 @@ type Result struct {
 
 // Categories splits the written jar paths by configuration.
 type Categories struct {
-	Compile     []string
-	CompileOnly []string
-	RuntimeOnly []string
-	Processor   []string
-	Test        []string
+	Compile         []string
+	CompileOnly     []string
+	RuntimeOnly     []string
+	Processor       []string
+	Test            []string
+	TestRuntimeOnly []string
+	TestProcessor   []string
 }
 
 // pending is a package queued for download (sha256/licenses known when locked).
@@ -84,7 +86,8 @@ func CheckLocked(cfg *config.Config) (ok bool, reason string) {
 		d := cfg.Dependencies
 		if len(d.Platform) > 0 || len(d.API) > 0 || len(d.Implementation) > 0 ||
 			len(d.CompileOnly) > 0 || len(d.RuntimeOnly) > 0 ||
-			len(d.AnnotationProcessor) > 0 || len(d.TestImplementation) > 0 {
+			len(d.AnnotationProcessor) > 0 || len(d.TestImplementation) > 0 ||
+			len(d.TestRuntimeOnly) > 0 || len(d.TestAnnotationProcessor) > 0 {
 			return false, "no cappu-lock.json found; run `cappu install` to create it"
 		}
 		return true, ""
@@ -111,13 +114,15 @@ func Dependencies(cfg *config.Config, srcs []packages.PackageSource, opts Option
 	lockStale := lock != nil && !lock.Matches(cfg)
 
 	var resolution packages.Resolution
-	var toInstall, compileOnlyInstall, runtimeOnlyInstall, processorInstall, testInstall []pending
+	var toInstall, compileOnlyInstall, runtimeOnlyInstall, processorInstall, testInstall, testRuntimeOnlyInstall, testProcessorInstall []pending
 	if lock != nil {
 		toInstall = fromLocked(lock.Packages)
 		compileOnlyInstall = fromLocked(lock.CompileOnlyPackages)
 		runtimeOnlyInstall = fromLocked(lock.RuntimeOnlyPackages)
 		processorInstall = fromLocked(lock.ProcessorPackages)
 		testInstall = fromLocked(lock.TestPackages)
+		testRuntimeOnlyInstall = fromLocked(lock.TestRuntimeOnlyPackages)
+		testProcessorInstall = fromLocked(lock.TestProcessorPackages)
 	} else {
 		managed, err := sources.ManagedVersions(cfg, srcs)
 		if err != nil {
@@ -140,24 +145,33 @@ func Dependencies(cfg *config.Config, srcs []packages.PackageSource, opts Option
 		if err != nil {
 			return Result{}, err
 		}
-		tests, err := resolveIfAny(sources.TestRoots(cfg), srcs, resolveOpts)
+		// testImplementation and testRuntimeOnly are one graph the same way.
+		tests, err := resolveIfAny(sources.TestGraphRoots(cfg), srcs, resolveOpts)
+		if err != nil {
+			return Result{}, err
+		}
+		testClasses, _, testRuntimeOnly := partitionScopes(tests, sources.TestRoots(cfg), nil, sources.TestRuntimeOnlyRoots(cfg))
+		testProcessors, err := resolveIfAny(sources.TestProcessorRoots(cfg), srcs, resolveOpts)
 		if err != nil {
 			return Result{}, err
 		}
 		resolution = packages.Resolution{
-			Packages:  concat(main.Packages, processors.Packages, tests.Packages),
-			Conflicts: concat(main.Conflicts, processors.Conflicts, tests.Conflicts),
-			Missing:   concat(main.Missing, processors.Missing, tests.Missing),
+			Packages:  concat(main.Packages, processors.Packages, tests.Packages, testProcessors.Packages),
+			Conflicts: concat(main.Conflicts, processors.Conflicts, tests.Conflicts, testProcessors.Conflicts),
+			Missing:   concat(main.Missing, processors.Missing, tests.Missing, testProcessors.Missing),
 		}
 		toInstall = fromResolved(classes)
 		compileOnlyInstall = fromResolved(compileOnly)
 		runtimeOnlyInstall = fromResolved(runtimeOnly)
 		processorInstall = fromResolved(processors.Packages)
-		testInstall = fromResolved(tests.Packages)
+		testInstall = fromResolved(testClasses)
+		testRuntimeOnlyInstall = fromResolved(testRuntimeOnly)
+		testProcessorInstall = fromResolved(testProcessors.Packages)
 	}
 
 	targetDir := cfg.ResolvePath(config.DefaultClassPath)
-	total := len(toInstall) + len(compileOnlyInstall) + len(runtimeOnlyInstall) + len(processorInstall) + len(testInstall)
+	total := len(toInstall) + len(compileOnlyInstall) + len(runtimeOnlyInstall) + len(processorInstall) + len(testInstall) +
+		len(testRuntimeOnlyInstall) + len(testProcessorInstall)
 
 	result := Result{TargetDir: targetDir, FromLock: fromLock, LockStale: lockStale}
 	progressed := 0
@@ -262,31 +276,48 @@ func Dependencies(cfg *config.Config, srcs []packages.PackageSource, opts Option
 	if err != nil {
 		return Result{}, err
 	}
+	testRuntimeOnlyOut, err := materialize(testRuntimeOnlyInstall, cfg.ResolvePath(config.DefaultTestRuntimeOnlyPath))
+	if err != nil {
+		return Result{}, err
+	}
+	testProcOut, err := materialize(testProcessorInstall, cfg.ResolvePath(config.DefaultTestProcessorPath))
+	if err != nil {
+		return Result{}, err
+	}
 
 	mainLocked := result.assemble(mainOut, &result.InstalledByCategory.Compile)
 	compileOnlyLocked := result.assemble(compileOnlyOut, &result.InstalledByCategory.CompileOnly)
 	runtimeOnlyLocked := result.assemble(runtimeOnlyOut, &result.InstalledByCategory.RuntimeOnly)
 	procLocked := result.assemble(procOut, &result.InstalledByCategory.Processor)
 	testLocked := result.assemble(testOut, &result.InstalledByCategory.Test)
+	testRuntimeOnlyLocked := result.assemble(testRuntimeOnlyOut, &result.InstalledByCategory.TestRuntimeOnly)
+	testProcLocked := result.assemble(testProcOut, &result.InstalledByCategory.TestProcessor)
 
 	// Sort each set by coordinate so the lock is deterministic regardless of
 	// install/download order, keeping diffs minimal across runs.
-	for _, set := range [][]lockfile.LockedPackage{mainLocked, compileOnlyLocked, runtimeOnlyLocked, procLocked, testLocked} {
+	for _, set := range [][]lockfile.LockedPackage{mainLocked, compileOnlyLocked, runtimeOnlyLocked, procLocked, testLocked, testRuntimeOnlyLocked, testProcLocked} {
 		sortLocked(set)
 	}
 
 	// The lock pins what was VERIFIABLY materialized: written only when the
 	// whole set arrived and resolution was complete.
 	if !fromLock && cfg.FromFile && len(resolution.Missing) == 0 && len(result.NoArtifact) == 0 {
+		if mainLocked == nil {
+			// "packages": null reads back as no lock (lockfile.Read), which a
+			// project with test dependencies only would otherwise write.
+			mainLocked = []lockfile.LockedPackage{}
+		}
 		newLock := &lockfile.Lockfile{
-			Version:             2,
-			Roots:               cfg.Dependencies,
-			PlatformOrder:       cfg.Dependencies.PlatformKeys(),
-			Packages:            mainLocked,
-			CompileOnlyPackages: compileOnlyLocked,
-			RuntimeOnlyPackages: runtimeOnlyLocked,
-			ProcessorPackages:   procLocked,
-			TestPackages:        testLocked,
+			Version:                 2,
+			Roots:                   cfg.Dependencies,
+			PlatformOrder:           cfg.Dependencies.PlatformKeys(),
+			Packages:                mainLocked,
+			CompileOnlyPackages:     compileOnlyLocked,
+			RuntimeOnlyPackages:     runtimeOnlyLocked,
+			ProcessorPackages:       procLocked,
+			TestPackages:            testLocked,
+			TestRuntimeOnlyPackages: testRuntimeOnlyLocked,
+			TestProcessorPackages:   testProcLocked,
 		}
 		if err := lockfile.Write(cfg, newLock); err != nil {
 			return Result{}, err

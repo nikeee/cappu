@@ -118,7 +118,8 @@ func MainRoots(cfg *config.Config) []packages.DependencyDeclaration {
 func AllRoots(cfg *config.Config) []packages.DependencyDeclaration {
 	roots := MainRoots(cfg)
 	roots = append(roots, ProcessorRoots(cfg)...)
-	return append(roots, TestRoots(cfg)...)
+	roots = append(roots, TestGraphRoots(cfg)...)
+	return append(roots, TestProcessorRoots(cfg)...)
 }
 
 // ProcessorRoots are the annotationProcessor configuration's roots.
@@ -129,6 +130,24 @@ func ProcessorRoots(cfg *config.Config) []packages.DependencyDeclaration {
 // TestRoots are the testImplementation configuration's roots.
 func TestRoots(cfg *config.Config) []packages.DependencyDeclaration {
 	return RootsOf(cfg.Dependencies.TestImplementation)
+}
+
+// TestRuntimeOnlyRoots are the testRuntimeOnly configuration's roots.
+func TestRuntimeOnlyRoots(cfg *config.Config) []packages.DependencyDeclaration {
+	return RootsOf(cfg.Dependencies.TestRuntimeOnly)
+}
+
+// TestGraphRoots are the roots of the one graph the test classpath resolves
+// as: testImplementation and testRuntimeOnly, so an engine and the API it
+// implements agree on their shared dependencies. Install partitions the
+// result like the main graph.
+func TestGraphRoots(cfg *config.Config) []packages.DependencyDeclaration {
+	return append(TestRoots(cfg), TestRuntimeOnlyRoots(cfg)...)
+}
+
+// TestProcessorRoots are the testAnnotationProcessor configuration's roots.
+func TestProcessorRoots(cfg *config.Config) []packages.DependencyDeclaration {
+	return RootsOf(cfg.Dependencies.TestAnnotationProcessor)
 }
 
 // ManagedVersions is what the config's platform entries manage: each BOM's

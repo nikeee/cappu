@@ -301,6 +301,60 @@ func easyjsonAee5a8cfDecodeGithubComNikeeeCappuInternalLockfile1(in *jlexer.Lexe
 				}
 				in.Delim(']')
 			}
+		case "testRuntimeOnlyPackages":
+			if in.IsNull() {
+				in.Skip()
+				out.TestRuntimeOnlyPackages = nil
+			} else {
+				in.Delim('[')
+				if out.TestRuntimeOnlyPackages == nil {
+					if !in.IsDelim(']') {
+						out.TestRuntimeOnlyPackages = make([]LockedPackage, 0, 0)
+					} else {
+						out.TestRuntimeOnlyPackages = []LockedPackage{}
+					}
+				} else {
+					out.TestRuntimeOnlyPackages = (out.TestRuntimeOnlyPackages)[:0]
+				}
+				for !in.IsDelim(']') {
+					var v7 LockedPackage
+					if in.IsNull() {
+						in.Skip()
+					} else {
+						(v7).UnmarshalEasyJSON(in)
+					}
+					out.TestRuntimeOnlyPackages = append(out.TestRuntimeOnlyPackages, v7)
+					in.WantComma()
+				}
+				in.Delim(']')
+			}
+		case "testProcessorPackages":
+			if in.IsNull() {
+				in.Skip()
+				out.TestProcessorPackages = nil
+			} else {
+				in.Delim('[')
+				if out.TestProcessorPackages == nil {
+					if !in.IsDelim(']') {
+						out.TestProcessorPackages = make([]LockedPackage, 0, 0)
+					} else {
+						out.TestProcessorPackages = []LockedPackage{}
+					}
+				} else {
+					out.TestProcessorPackages = (out.TestProcessorPackages)[:0]
+				}
+				for !in.IsDelim(']') {
+					var v8 LockedPackage
+					if in.IsNull() {
+						in.Skip()
+					} else {
+						(v8).UnmarshalEasyJSON(in)
+					}
+					out.TestProcessorPackages = append(out.TestProcessorPackages, v8)
+					in.WantComma()
+				}
+				in.Delim(']')
+			}
 		default:
 			in.SkipRecursive()
 		}
@@ -330,11 +384,11 @@ func easyjsonAee5a8cfEncodeGithubComNikeeeCappuInternalLockfile1(out *jwriter.Wr
 		out.RawString(prefix)
 		{
 			out.RawByte('[')
-			for v7, v8 := range in.PlatformOrder {
-				if v7 > 0 {
+			for v9, v10 := range in.PlatformOrder {
+				if v9 > 0 {
 					out.RawByte(',')
 				}
-				out.String(string(v8))
+				out.String(string(v10))
 			}
 			out.RawByte(']')
 		}
@@ -346,11 +400,11 @@ func easyjsonAee5a8cfEncodeGithubComNikeeeCappuInternalLockfile1(out *jwriter.Wr
 			out.RawString("null")
 		} else {
 			out.RawByte('[')
-			for v9, v10 := range in.Packages {
-				if v9 > 0 {
+			for v11, v12 := range in.Packages {
+				if v11 > 0 {
 					out.RawByte(',')
 				}
-				(v10).MarshalEasyJSON(out)
+				(v12).MarshalEasyJSON(out)
 			}
 			out.RawByte(']')
 		}
@@ -360,11 +414,11 @@ func easyjsonAee5a8cfEncodeGithubComNikeeeCappuInternalLockfile1(out *jwriter.Wr
 		out.RawString(prefix)
 		{
 			out.RawByte('[')
-			for v11, v12 := range in.CompileOnlyPackages {
-				if v11 > 0 {
+			for v13, v14 := range in.CompileOnlyPackages {
+				if v13 > 0 {
 					out.RawByte(',')
 				}
-				(v12).MarshalEasyJSON(out)
+				(v14).MarshalEasyJSON(out)
 			}
 			out.RawByte(']')
 		}
@@ -374,11 +428,11 @@ func easyjsonAee5a8cfEncodeGithubComNikeeeCappuInternalLockfile1(out *jwriter.Wr
 		out.RawString(prefix)
 		{
 			out.RawByte('[')
-			for v13, v14 := range in.RuntimeOnlyPackages {
-				if v13 > 0 {
+			for v15, v16 := range in.RuntimeOnlyPackages {
+				if v15 > 0 {
 					out.RawByte(',')
 				}
-				(v14).MarshalEasyJSON(out)
+				(v16).MarshalEasyJSON(out)
 			}
 			out.RawByte(']')
 		}
@@ -388,11 +442,11 @@ func easyjsonAee5a8cfEncodeGithubComNikeeeCappuInternalLockfile1(out *jwriter.Wr
 		out.RawString(prefix)
 		{
 			out.RawByte('[')
-			for v15, v16 := range in.ProcessorPackages {
-				if v15 > 0 {
+			for v17, v18 := range in.ProcessorPackages {
+				if v17 > 0 {
 					out.RawByte(',')
 				}
-				(v16).MarshalEasyJSON(out)
+				(v18).MarshalEasyJSON(out)
 			}
 			out.RawByte(']')
 		}
@@ -402,11 +456,39 @@ func easyjsonAee5a8cfEncodeGithubComNikeeeCappuInternalLockfile1(out *jwriter.Wr
 		out.RawString(prefix)
 		{
 			out.RawByte('[')
-			for v17, v18 := range in.TestPackages {
-				if v17 > 0 {
+			for v19, v20 := range in.TestPackages {
+				if v19 > 0 {
 					out.RawByte(',')
 				}
-				(v18).MarshalEasyJSON(out)
+				(v20).MarshalEasyJSON(out)
+			}
+			out.RawByte(']')
+		}
+	}
+	if len(in.TestRuntimeOnlyPackages) != 0 {
+		const prefix string = ",\"testRuntimeOnlyPackages\":"
+		out.RawString(prefix)
+		{
+			out.RawByte('[')
+			for v21, v22 := range in.TestRuntimeOnlyPackages {
+				if v21 > 0 {
+					out.RawByte(',')
+				}
+				(v22).MarshalEasyJSON(out)
+			}
+			out.RawByte(']')
+		}
+	}
+	if len(in.TestProcessorPackages) != 0 {
+		const prefix string = ",\"testProcessorPackages\":"
+		out.RawString(prefix)
+		{
+			out.RawByte('[')
+			for v23, v24 := range in.TestProcessorPackages {
+				if v23 > 0 {
+					out.RawByte(',')
+				}
+				(v24).MarshalEasyJSON(out)
 			}
 			out.RawByte(']')
 		}
@@ -460,13 +542,13 @@ func easyjsonAee5a8cfDecodeGithubComNikeeeCappuInternalConfig(in *jlexer.Lexer, 
 				for !in.IsDelim('}') {
 					key := string(in.String())
 					in.WantColon()
-					var v19 string
+					var v25 string
 					if in.IsNull() {
 						in.Skip()
 					} else {
-						v19 = string(in.String())
+						v25 = string(in.String())
 					}
-					(out.Platform)[key] = v19
+					(out.Platform)[key] = v25
 					in.WantComma()
 				}
 				in.Delim('}')
@@ -480,15 +562,15 @@ func easyjsonAee5a8cfDecodeGithubComNikeeeCappuInternalConfig(in *jlexer.Lexer, 
 				for !in.IsDelim('}') {
 					key := string(in.String())
 					in.WantColon()
-					var v20 config.Dependency
+					var v26 config.Dependency
 					if in.IsNull() {
 						in.Skip()
 					} else {
 						if data := in.Raw(); in.Ok() {
-							in.AddError((v20).UnmarshalJSON(data))
+							in.AddError((v26).UnmarshalJSON(data))
 						}
 					}
-					(out.API)[key] = v20
+					(out.API)[key] = v26
 					in.WantComma()
 				}
 				in.Delim('}')
@@ -502,15 +584,15 @@ func easyjsonAee5a8cfDecodeGithubComNikeeeCappuInternalConfig(in *jlexer.Lexer, 
 				for !in.IsDelim('}') {
 					key := string(in.String())
 					in.WantColon()
-					var v21 config.Dependency
+					var v27 config.Dependency
 					if in.IsNull() {
 						in.Skip()
 					} else {
 						if data := in.Raw(); in.Ok() {
-							in.AddError((v21).UnmarshalJSON(data))
+							in.AddError((v27).UnmarshalJSON(data))
 						}
 					}
-					(out.Implementation)[key] = v21
+					(out.Implementation)[key] = v27
 					in.WantComma()
 				}
 				in.Delim('}')
@@ -524,15 +606,15 @@ func easyjsonAee5a8cfDecodeGithubComNikeeeCappuInternalConfig(in *jlexer.Lexer, 
 				for !in.IsDelim('}') {
 					key := string(in.String())
 					in.WantColon()
-					var v22 config.Dependency
+					var v28 config.Dependency
 					if in.IsNull() {
 						in.Skip()
 					} else {
 						if data := in.Raw(); in.Ok() {
-							in.AddError((v22).UnmarshalJSON(data))
+							in.AddError((v28).UnmarshalJSON(data))
 						}
 					}
-					(out.CompileOnly)[key] = v22
+					(out.CompileOnly)[key] = v28
 					in.WantComma()
 				}
 				in.Delim('}')
@@ -546,15 +628,15 @@ func easyjsonAee5a8cfDecodeGithubComNikeeeCappuInternalConfig(in *jlexer.Lexer, 
 				for !in.IsDelim('}') {
 					key := string(in.String())
 					in.WantColon()
-					var v23 config.Dependency
+					var v29 config.Dependency
 					if in.IsNull() {
 						in.Skip()
 					} else {
 						if data := in.Raw(); in.Ok() {
-							in.AddError((v23).UnmarshalJSON(data))
+							in.AddError((v29).UnmarshalJSON(data))
 						}
 					}
-					(out.RuntimeOnly)[key] = v23
+					(out.RuntimeOnly)[key] = v29
 					in.WantComma()
 				}
 				in.Delim('}')
@@ -568,15 +650,15 @@ func easyjsonAee5a8cfDecodeGithubComNikeeeCappuInternalConfig(in *jlexer.Lexer, 
 				for !in.IsDelim('}') {
 					key := string(in.String())
 					in.WantColon()
-					var v24 config.Dependency
+					var v30 config.Dependency
 					if in.IsNull() {
 						in.Skip()
 					} else {
 						if data := in.Raw(); in.Ok() {
-							in.AddError((v24).UnmarshalJSON(data))
+							in.AddError((v30).UnmarshalJSON(data))
 						}
 					}
-					(out.AnnotationProcessor)[key] = v24
+					(out.AnnotationProcessor)[key] = v30
 					in.WantComma()
 				}
 				in.Delim('}')
@@ -590,15 +672,59 @@ func easyjsonAee5a8cfDecodeGithubComNikeeeCappuInternalConfig(in *jlexer.Lexer, 
 				for !in.IsDelim('}') {
 					key := string(in.String())
 					in.WantColon()
-					var v25 config.Dependency
+					var v31 config.Dependency
 					if in.IsNull() {
 						in.Skip()
 					} else {
 						if data := in.Raw(); in.Ok() {
-							in.AddError((v25).UnmarshalJSON(data))
+							in.AddError((v31).UnmarshalJSON(data))
 						}
 					}
-					(out.TestImplementation)[key] = v25
+					(out.TestImplementation)[key] = v31
+					in.WantComma()
+				}
+				in.Delim('}')
+			}
+		case "testRuntimeOnly":
+			if in.IsNull() {
+				in.Skip()
+			} else {
+				in.Delim('{')
+				out.TestRuntimeOnly = make(map[string]config.Dependency)
+				for !in.IsDelim('}') {
+					key := string(in.String())
+					in.WantColon()
+					var v32 config.Dependency
+					if in.IsNull() {
+						in.Skip()
+					} else {
+						if data := in.Raw(); in.Ok() {
+							in.AddError((v32).UnmarshalJSON(data))
+						}
+					}
+					(out.TestRuntimeOnly)[key] = v32
+					in.WantComma()
+				}
+				in.Delim('}')
+			}
+		case "testAnnotationProcessor":
+			if in.IsNull() {
+				in.Skip()
+			} else {
+				in.Delim('{')
+				out.TestAnnotationProcessor = make(map[string]config.Dependency)
+				for !in.IsDelim('}') {
+					key := string(in.String())
+					in.WantColon()
+					var v33 config.Dependency
+					if in.IsNull() {
+						in.Skip()
+					} else {
+						if data := in.Raw(); in.Ok() {
+							in.AddError((v33).UnmarshalJSON(data))
+						}
+					}
+					(out.TestAnnotationProcessor)[key] = v33
 					in.WantComma()
 				}
 				in.Delim('}')
@@ -624,16 +750,16 @@ func easyjsonAee5a8cfEncodeGithubComNikeeeCappuInternalConfig(out *jwriter.Write
 			out.RawString(`null`)
 		} else {
 			out.RawByte('{')
-			v26First := true
-			for v26Name, v26Value := range in.Platform {
-				if v26First {
-					v26First = false
+			v34First := true
+			for v34Name, v34Value := range in.Platform {
+				if v34First {
+					v34First = false
 				} else {
 					out.RawByte(',')
 				}
-				out.String(string(v26Name))
+				out.String(string(v34Name))
 				out.RawByte(':')
-				out.String(string(v26Value))
+				out.String(string(v34Value))
 			}
 			out.RawByte('}')
 		}
@@ -645,16 +771,16 @@ func easyjsonAee5a8cfEncodeGithubComNikeeeCappuInternalConfig(out *jwriter.Write
 			out.RawString(`null`)
 		} else {
 			out.RawByte('{')
-			v27First := true
-			for v27Name, v27Value := range in.API {
-				if v27First {
-					v27First = false
+			v35First := true
+			for v35Name, v35Value := range in.API {
+				if v35First {
+					v35First = false
 				} else {
 					out.RawByte(',')
 				}
-				out.String(string(v27Name))
+				out.String(string(v35Name))
 				out.RawByte(':')
-				out.Raw((v27Value).MarshalJSON())
+				out.Raw((v35Value).MarshalJSON())
 			}
 			out.RawByte('}')
 		}
@@ -666,16 +792,16 @@ func easyjsonAee5a8cfEncodeGithubComNikeeeCappuInternalConfig(out *jwriter.Write
 			out.RawString(`null`)
 		} else {
 			out.RawByte('{')
-			v28First := true
-			for v28Name, v28Value := range in.Implementation {
-				if v28First {
-					v28First = false
+			v36First := true
+			for v36Name, v36Value := range in.Implementation {
+				if v36First {
+					v36First = false
 				} else {
 					out.RawByte(',')
 				}
-				out.String(string(v28Name))
+				out.String(string(v36Name))
 				out.RawByte(':')
-				out.Raw((v28Value).MarshalJSON())
+				out.Raw((v36Value).MarshalJSON())
 			}
 			out.RawByte('}')
 		}
@@ -687,16 +813,16 @@ func easyjsonAee5a8cfEncodeGithubComNikeeeCappuInternalConfig(out *jwriter.Write
 			out.RawString(`null`)
 		} else {
 			out.RawByte('{')
-			v29First := true
-			for v29Name, v29Value := range in.CompileOnly {
-				if v29First {
-					v29First = false
+			v37First := true
+			for v37Name, v37Value := range in.CompileOnly {
+				if v37First {
+					v37First = false
 				} else {
 					out.RawByte(',')
 				}
-				out.String(string(v29Name))
+				out.String(string(v37Name))
 				out.RawByte(':')
-				out.Raw((v29Value).MarshalJSON())
+				out.Raw((v37Value).MarshalJSON())
 			}
 			out.RawByte('}')
 		}
@@ -708,16 +834,16 @@ func easyjsonAee5a8cfEncodeGithubComNikeeeCappuInternalConfig(out *jwriter.Write
 			out.RawString(`null`)
 		} else {
 			out.RawByte('{')
-			v30First := true
-			for v30Name, v30Value := range in.RuntimeOnly {
-				if v30First {
-					v30First = false
+			v38First := true
+			for v38Name, v38Value := range in.RuntimeOnly {
+				if v38First {
+					v38First = false
 				} else {
 					out.RawByte(',')
 				}
-				out.String(string(v30Name))
+				out.String(string(v38Name))
 				out.RawByte(':')
-				out.Raw((v30Value).MarshalJSON())
+				out.Raw((v38Value).MarshalJSON())
 			}
 			out.RawByte('}')
 		}
@@ -729,16 +855,16 @@ func easyjsonAee5a8cfEncodeGithubComNikeeeCappuInternalConfig(out *jwriter.Write
 			out.RawString(`null`)
 		} else {
 			out.RawByte('{')
-			v31First := true
-			for v31Name, v31Value := range in.AnnotationProcessor {
-				if v31First {
-					v31First = false
+			v39First := true
+			for v39Name, v39Value := range in.AnnotationProcessor {
+				if v39First {
+					v39First = false
 				} else {
 					out.RawByte(',')
 				}
-				out.String(string(v31Name))
+				out.String(string(v39Name))
 				out.RawByte(':')
-				out.Raw((v31Value).MarshalJSON())
+				out.Raw((v39Value).MarshalJSON())
 			}
 			out.RawByte('}')
 		}
@@ -750,16 +876,58 @@ func easyjsonAee5a8cfEncodeGithubComNikeeeCappuInternalConfig(out *jwriter.Write
 			out.RawString(`null`)
 		} else {
 			out.RawByte('{')
-			v32First := true
-			for v32Name, v32Value := range in.TestImplementation {
-				if v32First {
-					v32First = false
+			v40First := true
+			for v40Name, v40Value := range in.TestImplementation {
+				if v40First {
+					v40First = false
 				} else {
 					out.RawByte(',')
 				}
-				out.String(string(v32Name))
+				out.String(string(v40Name))
 				out.RawByte(':')
-				out.Raw((v32Value).MarshalJSON())
+				out.Raw((v40Value).MarshalJSON())
+			}
+			out.RawByte('}')
+		}
+	}
+	{
+		const prefix string = ",\"testRuntimeOnly\":"
+		out.RawString(prefix)
+		if in.TestRuntimeOnly == nil && (out.Flags&jwriter.NilMapAsEmpty) == 0 {
+			out.RawString(`null`)
+		} else {
+			out.RawByte('{')
+			v41First := true
+			for v41Name, v41Value := range in.TestRuntimeOnly {
+				if v41First {
+					v41First = false
+				} else {
+					out.RawByte(',')
+				}
+				out.String(string(v41Name))
+				out.RawByte(':')
+				out.Raw((v41Value).MarshalJSON())
+			}
+			out.RawByte('}')
+		}
+	}
+	{
+		const prefix string = ",\"testAnnotationProcessor\":"
+		out.RawString(prefix)
+		if in.TestAnnotationProcessor == nil && (out.Flags&jwriter.NilMapAsEmpty) == 0 {
+			out.RawString(`null`)
+		} else {
+			out.RawByte('{')
+			v42First := true
+			for v42Name, v42Value := range in.TestAnnotationProcessor {
+				if v42First {
+					v42First = false
+				} else {
+					out.RawByte(',')
+				}
+				out.String(string(v42Name))
+				out.RawByte(':')
+				out.Raw((v42Value).MarshalJSON())
 			}
 			out.RawByte('}')
 		}
@@ -814,9 +982,9 @@ func easyjsonAee5a8cfDecodeGithubComNikeeeCappuInternalLockfile2(in *jlexer.Lexe
 					out.Licenses = (out.Licenses)[:0]
 				}
 				for !in.IsDelim(']') {
-					var v33 packages.License
-					easyjsonAee5a8cfDecodeGithubComNikeeeCappuInternalPackages(in, &v33)
-					out.Licenses = append(out.Licenses, v33)
+					var v43 packages.License
+					easyjsonAee5a8cfDecodeGithubComNikeeeCappuInternalPackages(in, &v43)
+					out.Licenses = append(out.Licenses, v43)
 					in.WantComma()
 				}
 				in.Delim(']')
@@ -855,11 +1023,11 @@ func easyjsonAee5a8cfEncodeGithubComNikeeeCappuInternalLockfile2(out *jwriter.Wr
 		out.RawString(prefix)
 		{
 			out.RawByte('[')
-			for v34, v35 := range in.Licenses {
-				if v34 > 0 {
+			for v44, v45 := range in.Licenses {
+				if v44 > 0 {
 					out.RawByte(',')
 				}
-				easyjsonAee5a8cfEncodeGithubComNikeeeCappuInternalPackages(out, v35)
+				easyjsonAee5a8cfEncodeGithubComNikeeeCappuInternalPackages(out, v45)
 			}
 			out.RawByte(']')
 		}
