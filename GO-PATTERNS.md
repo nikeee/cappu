@@ -664,7 +664,11 @@ stay byte-comparable, like the LSP pair.
   launched program is gone (Windows keeps the files a process runs from)
   and before the disconnect is answered: VS Code never closes the adapter's
   stdin, it ends the adapter right after that answer (SIGTERM, `taskkill /F`
-  on Windows), so a cleanup after `conn.Run` never ran there. The session
+  on Windows), so a cleanup after `conn.Run` never ran there. `cappu dap`
+  also turns the first SIGTERM or SIGINT into the end of its input
+  (`endOnSignal`, an `io.Pipe` in front of stdin or the TCP connection), so
+  a signal without a disconnect ends the session as a closed input does:
+  the launched program ends and its tree goes. The session
   keeps the path it made and removes nothing without one (an empty path
   would resolve to the project). A per-session tree, not the build server's
   build lock: `buildTarget/run` and `buildTarget/test` hold that lock while

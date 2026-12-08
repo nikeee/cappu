@@ -9,7 +9,6 @@ package dapserver
 
 import (
 	"io"
-	"os"
 
 	"github.com/nikeee/cappu/internal/config"
 	"github.com/nikeee/cappu/internal/dap"
@@ -41,6 +40,3 @@ func RunLaunch(cfg *config.Config, reader io.Reader, writer io.Writer, launch *d
 	}
 	return err
 }
-
-// Serve starts the server over stdio.
-func Serve(cfg *config.Config) error { return Run(cfg, os.Stdin, os.Stdout) }

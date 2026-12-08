@@ -11,11 +11,14 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
+	"os/signal"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/alecthomas/kong"
@@ -478,23 +481,42 @@ func (c *dapCmd) Run(a *appState) error {
 	if err != nil {
 		return err
 	}
+	var in io.Reader = os.Stdin
+	var out io.Writer = os.Stdout
 	if c.Port != "" {
 		conn, cerr := acceptOne("dap", "127.0.0.1", c.Port)
 		if cerr != nil {
 			return cerr
 		}
 		defer func() { _ = conn.Close() }()
-		if serr := dapserver.Run(cfg, conn, conn); serr != nil {
-			fmt.Fprintln(os.Stderr, "cappu:", serr)
-			return exit(1)
-		}
-		return exit(0)
+		in, out = conn, conn
 	}
-	if serr := dapserver.Serve(cfg); serr != nil {
+	if serr := dapserver.Run(cfg, endOnSignal(in), out); serr != nil {
 		fmt.Fprintln(os.Stderr, "cappu:", serr)
 		return exit(1)
 	}
 	return exit(0)
+}
+
+// endOnSignal is r until SIGTERM or SIGINT arrives, then at its end: a client
+// that ends `cappu dap` with a signal (VS Code sends SIGTERM after the
+// disconnect is answered, it never closes stdin) ends the session as a closed
+// input does, so the program it launched ends and its build tree goes. A
+// second signal is not caught.
+func endOnSignal(r io.Reader) io.Reader {
+	pr, pw := io.Pipe()
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGTERM, os.Interrupt)
+	go func() {
+		_, err := io.Copy(pw, r)
+		_ = pw.CloseWithError(err)
+	}()
+	go func() {
+		<-signals
+		signal.Stop(signals)
+		_ = pw.Close()
+	}()
+	return pr
 }
 
 // The build server (nikeee/cappu#48) exposes the project as BSP build targets
