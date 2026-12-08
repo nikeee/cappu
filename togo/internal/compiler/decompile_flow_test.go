@@ -573,3 +573,57 @@ func TestDecompileFoldsAConditionalUsedAsATest(t *testing.T) {
 	wantText(t, source, "if ((arg0 > 0 ? t(\"x\", arg1) : t(\"y\", arg2)) || t(\"z\", arg0 + arg1 + arg2 - 5)) {")
 	wantText(t, source, "while (arg1 ? var2 < arg0 : var2 > -arg0) {")
 }
+
+// An arm of a conditional used as a test may be a `||` or `&&` of its own;
+// javac ends the first arm's chain at the `goto` over the second, and the
+// test that falls into it reaches the shared outcome only through it.
+func TestDecompileFoldsAShortCircuitInAnArmOfATest(t *testing.T) {
+	source := roundTrip(t, "Arms", `public class Arms {
+  static StringBuilder log = new StringBuilder();
+  static boolean t(String s, int v) { log.append(s); return v > 0; }
+  static String strs(String s, String u) {
+    if (s == null ? u == null || u.isEmpty() : s.equals(u) && !s.isEmpty()) {
+      return "match";
+    }
+    return "no";
+  }
+  static int both(int a, int b, int c) {
+    if (a > 0 ? t("a", b) && t("b", c) : t("c", b) || t("d", c)) {
+      log.append("then;");
+      return 1;
+    } else {
+      log.append("else;");
+    }
+    return 2;
+  }
+  static int loop(int n, boolean up) {
+    int i = 0;
+    while (up ? i < n && t("e", n - i) : i > -n || t("f", i)) {
+      i += up ? 1 : -1;
+      if (i > 5 || i < -5) {
+        break;
+      }
+    }
+    return i;
+  }
+  public static void main(String[] args) {
+    String[] vs = {null, "", "a", "b"};
+    for (String s : vs) {
+      for (String u : vs) {
+        System.out.println(s + " " + u + " " + strs(s, u));
+      }
+    }
+    for (int a = -1; a <= 1; a++) {
+      for (int b = -1; b <= 1; b++) {
+        for (int c = -1; c <= 1; c++) {
+          log.setLength(0);
+          System.out.println(a + " " + b + " " + c + " " + both(a, b, c) + " " + loop(a + 2, b > 0) + " | " + log);
+        }
+      }
+    }
+  }
+}
+`)
+	wantNoText(t, source, "cappu:")
+	wantText(t, source, "if (arg0 == null ? arg1 == null || arg1.isEmpty() : arg0.equals(arg1) && !arg0.isEmpty()) {")
+}

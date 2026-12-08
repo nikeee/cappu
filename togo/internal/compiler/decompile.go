@@ -3348,15 +3348,19 @@ type bodyDecompiler struct {
 	visited  map[int]bool
 	// pendingCount hands out the ids that tell the copies of one `new` apart.
 	pendingCount int
+	// initCount does the same for the copies of one array literal.
+	initCount int
 	// speculating counts the folds under way that may still be undone: a chain
 	// under a test that does not line up yet, a conditional that may not be a
 	// ternary, the arms of a test that may not be a conditional, or a switch
-	// that may not be a switch expression. A store in a
-	// test is not folded under one (chainFrom): not every undo takes back the
-	// declaration it hoists and the write it records.
+	// that may not be a switch expression. A store in a test is not folded
+	// under one (chainFrom): not every undo takes back the declaration it
+	// hoists and the write it records.
 	speculating int
-	// initCount does the same for the copies of one array literal.
-	initCount int
+	// choosing counts the arms of a conditional used as a test being folded:
+	// in one, a test may reach the shared outcome through the `goto` javac
+	// ends the first arm with (landedOn).
+	choosing int
 	// innerFlags are the access flags of the nested classes this file names.
 	innerFlags map[string]uint16
 	// bootstraps is the BootstrapMethods table, which every invokedynamic indexes into.
@@ -8656,6 +8660,7 @@ func (d *bodyDecompiler) jumpConditionOf(b *block, taken *[]int, folded map[int]
 				return jump{}, err
 			}
 			if found {
+				onFall = d.landedOn(onFall, target, taken, inChain)
 				if onFall.Target == target || onFall.Fallthrough == target {
 					second := onFall.Condition
 					if onFall.Target != target {
@@ -8682,6 +8687,7 @@ func (d *bodyDecompiler) jumpConditionOf(b *block, taken *[]int, folded map[int]
 				return jump{}, err
 			}
 			if found {
+				onTarget = d.landedOn(onTarget, fallthrough_, taken, inChain)
 				if onTarget.Target == fallthrough_ || onTarget.Fallthrough == fallthrough_ {
 					second := onTarget.Condition
 					jumpsBack := onTarget.Target == fallthrough_
@@ -8738,7 +8744,8 @@ func (d *bodyDecompiler) conditionTernary(condition expr, target, fallthrough_ i
 		}
 		arm := func(start, other int) (jump, bool, error) {
 			d.speculating++
-			defer func() { d.speculating-- }()
+			d.choosing++
+			defer func() { d.speculating--; d.choosing-- }()
 			test, found, undo, bind, err := d.chainFrom(start, other, taken, folded, deep, condition)
 			if err != nil || !found {
 				return jump{}, false, err
@@ -8764,13 +8771,11 @@ func (d *bodyDecompiler) conditionTernary(condition expr, target, fallthrough_ i
 		}
 		var hops []int
 		land := func(start int) int {
-			b := d.blocks[start]
-			if b != nil && b.Kind == blockGoto && len(b.Instructions) == 1 && !d.visited[start] && !folded[start] &&
-				d.predecessorsOf(start, folded) == 0 {
-				hops = append(hops, start)
-				return b.Successors[0]
+			landed, hop := d.landing(start, folded)
+			if hop >= 0 {
+				hops = append(hops, hop)
 			}
-			return start
+			return landed
 		}
 		yes, no := land(whenFalse.Target), land(whenFalse.Fallthrough)
 		trueYes, trueNo := land(whenTrue.Target), land(whenTrue.Fallthrough)
@@ -8797,6 +8802,37 @@ func (d *bodyDecompiler) conditionTernary(condition expr, target, fallthrough_ i
 		return jump{Condition: value, Target: yes, Fallthrough: no}, true, nil
 	}
 	return jump{}, false, nil
+}
+
+// landing is where start leads, past a lone `goto` that only the folded tests
+// reach - the jump javac ends the first arm of a conditional used as a test
+// with - and that goto, or -1.
+func (d *bodyDecompiler) landing(start int, folded map[int]bool) (int, int) {
+	b := d.blocks[start]
+	if b != nil && b.Kind == blockGoto && len(b.Instructions) == 1 && !d.visited[start] && !folded[start] &&
+		d.predecessorsOf(start, folded) == 0 {
+		return b.Successors[0], start
+	}
+	return start, -1
+}
+
+// landedOn is test with an outcome that reaches shared through such a
+// `goto` taken as reaching it directly, and the goto folded with the test:
+// `c ? a || b : d` ends a's chain there. Only in an arm: elsewhere the goto
+// is a statement's own.
+func (d *bodyDecompiler) landedOn(test jump, shared int, taken *[]int, folded map[int]bool) jump {
+	if d.choosing == 0 || test.Target == shared || test.Fallthrough == shared {
+		return test
+	}
+	for _, outcome := range []*int{&test.Target, &test.Fallthrough} {
+		if landed, hop := d.landing(*outcome, folded); hop >= 0 && landed == shared {
+			*outcome = shared
+			folded[hop] = true
+			*taken = append(*taken, hop)
+			break
+		}
+	}
+	return test
 }
 
 // chainFrom reports the branch start amounts to once its own chain is folded, or
