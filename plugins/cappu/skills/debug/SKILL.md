@@ -311,7 +311,10 @@ to.
 - `attach` fails without `port`, and with `could not attach to <host>:<port>`
   when nothing listens there or what listens does not answer the JDWP
   handshake within 10 seconds. A `disconnect` during that wait ends it: the
-  `attach` then fails with `disconnected while the program was starting`.
+  `attach` then fails with `disconnected while the program was starting`. A
+  VM whose connection lands anyway is detached from, or ended when the
+  disconnect said `terminateDebuggee: true` (or was a `terminate`); one whose
+  handshake was cut off was never attached and goes on running.
 
 ## Program input (stdin)
 

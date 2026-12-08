@@ -113,9 +113,12 @@ type Session struct {
 	// started is set by the session's launch or attach request: there is one
 	// per session, another would leave the first one's connection behind. A
 	// failed one leaves nothing and clears it.
-	// cancelAttach ends the wait of an attach for its VM.
-	started      bool
-	cancelAttach context.CancelFunc
+	// cancelAttach ends the wait of an attach for its VM; terminateAttach
+	// tells a connection that comes anyway that the disconnect asked to end
+	// the VM.
+	started         bool
+	cancelAttach    context.CancelFunc
+	terminateAttach bool
 
 	threadDap  map[uint64]int
 	threadJdwp map[int]uint64
@@ -549,34 +552,45 @@ func (s *Session) onAttach(raw json.RawMessage) (any, error) {
 		client, err := dialJdwp(ctx, address)
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		s.cancelAttach = nil
-		if s.disconnected {
-			if err == nil {
-				_ = jdwp.VMDisposeCmd(client)
-				client.Close()
-			}
-			respond(nil, errDisconnected)
+		if err := s.attachLanded(client, err, host, address); err != nil {
+			respond(nil, err)
 			return
 		}
-		if err != nil {
-			s.unclaim()
-			respond(nil, fmt.Errorf("could not attach to %s: %w", address, err))
-			return
-		}
-		s.attached = true
-		s.attachLocal = host == "localhost" || net.ParseIP(host).IsLoopback()
-		go func() {
-			<-client.Done()
-			s.conn.SendEvent("terminated", nil)
-		}()
-		s.attach(client, "")
 		respond(struct{}{}, nil)
 	}()
 	return nil, nil
 }
 
-// dialJdwp connects to a JDWP agent. Whatever listens on the port has to
-// speak JDWP in time too.
+// attachLanded takes over the connection an attach waited for, or the error
+// it got. A disconnect meanwhile ends a connection that came anyway. Caller
+// holds s.mu.
+func (s *Session) attachLanded(client *jdwp.Client, err error, host, address string) error {
+	s.cancelAttach = nil
+	if s.disconnected {
+		if err == nil {
+			if s.terminateAttach {
+				_ = jdwp.VMExitCmd(client, 0)
+			} else {
+				_ = jdwp.VMDisposeCmd(client)
+			}
+			client.Close()
+		}
+		return errDisconnected
+	}
+	if err != nil {
+		s.unclaim()
+		return fmt.Errorf("could not attach to %s: %w", address, err)
+	}
+	s.attached = true
+	s.attachLocal = host == "localhost" || net.ParseIP(host).IsLoopback()
+	go func() {
+		<-client.Done()
+		s.conn.SendEvent("terminated", nil)
+	}()
+	s.attach(client, "")
+	return nil
+}
+
 // claimProgram takes the session's one launch or attach. Caller holds s.mu.
 func (s *Session) claimProgram() error {
 	if s.started {
@@ -597,7 +611,8 @@ func (s *Session) unclaim() {
 }
 
 // dialJdwp connects to a JDWP agent and does the handshake, each within
-// attachTimeout; the end of ctx ends either.
+// attachTimeout: whatever listens on the port has to speak JDWP in time too.
+// The end of ctx ends either.
 func dialJdwp(ctx context.Context, address string) (*jdwp.Client, error) {
 	conn, err := (&net.Dialer{Timeout: attachTimeout}).DialContext(ctx, "tcp", address)
 	if err != nil {
@@ -1259,6 +1274,7 @@ func (s *Session) end(terminate bool) (any, error) {
 	defer s.mu.Unlock()
 	s.disconnected = true
 	if s.cancelAttach != nil {
+		s.terminateAttach = terminate
 		s.cancelAttach()
 	}
 	if s.terminal != nil {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -292,5 +293,43 @@ func TestFailedLaunchLeavesNothing(t *testing.T) {
 	time.Sleep(500 * time.Millisecond) // what an ended debuggee sends comes at once
 	if text := out.String(); strings.Contains(text, `"terminated"`) || strings.Contains(text, `"exited"`) {
 		t.Errorf("a failed launch ended the session: %s", text)
+	}
+}
+
+// A connection an attach waited for that comes after the disconnect is
+// detached from, or ends the VM when the disconnect asked for that
+// (terminateDebuggee, terminate).
+func TestLateAttachFollowsTheDisconnect(t *testing.T) {
+	const dispose, exit = 6, 10 // VirtualMachine.Dispose, VirtualMachine.Exit
+	for _, terminate := range []bool{false, true} {
+		s, _ := attachedSession(t)
+		ours, theirs := net.Pipe()
+		t.Cleanup(func() { _ = ours.Close(); _ = theirs.Close() })
+		vm := &fakeVM{}
+		go vm.serve(theirs)
+		late, err := jdwp.Attach(ours)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.mu.Lock()
+		s.cancelAttach = func() {}
+		s.mu.Unlock()
+		if _, err := s.end(terminate); err != nil {
+			t.Fatal(err)
+		}
+		s.mu.Lock()
+		err = s.attachLanded(late, nil, "localhost", "localhost:5005")
+		s.mu.Unlock()
+		if !errors.Is(err, errDisconnected) {
+			t.Errorf("terminate %v: %v, want errDisconnected", terminate, err)
+		}
+		want, other := byte(dispose), byte(exit)
+		if terminate {
+			want, other = exit, dispose
+		}
+		vm.waitFor(t, jdwp.CSVirtualMachine, want, 1)
+		if vm.count(jdwp.CSVirtualMachine, other) != 0 {
+			t.Errorf("terminate %v: command %d sent too", terminate, other)
+		}
 	}
 }

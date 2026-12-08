@@ -632,7 +632,9 @@ stay byte-comparable, like the LSP pair.
   forever. That wait runs off the request loop (`RespondLater`), which
   handles one request at a time: a `disconnect` meanwhile cancels its
   context, which ends the dial and, through `context.AfterFunc`, the
-  handshake read (a deadline of now). `terminated` follows `Client.Done`, as
+  handshake read (a deadline of now). A connection that lands all the same
+  gets what the disconnect asked for: `Dispose`, or `Exit` for
+  `terminateDebuggee`. `terminated` follows `Client.Done`, as
   for a program in a terminal.
 - **A test launch builds like `cappu test`, in a tree of its own.** `cappu
   test`, the Run test lens and the build server wipe `.cappu/test-build`
