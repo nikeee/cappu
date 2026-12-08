@@ -184,12 +184,20 @@ func (s *Session) attachedClassPath() []string {
 }
 
 // isProjectOutput reports whether dir is a class directory the project's
-// sources compile to: the debug build's, the test launch's or `cappu test`'s
-// (an attach stands in the latter's class path).
+// sources compile to: the debug build's, the test launch's, `cappu test`'s (an
+// attach stands in the latter's class path) or `cappu run`'s (an attached VM
+// can run from it), by any path to it.
 func (s *Session) isProjectOutput(dir string) bool {
+	real := func(path string) string {
+		if resolved, err := filepath.EvalSymlinks(path); err == nil {
+			return resolved
+		}
+		return filepath.Clean(path)
+	}
+	dir = real(dir)
 	testCfg := DebugTestConfig(s.cfg)
-	for _, out := range []string{DebugClassesDir(s.cfg), jtest.MainClassesDir(testCfg), jtest.TestClassesDir(testCfg), jtest.MainClassesDir(s.cfg), jtest.TestClassesDir(s.cfg)} {
-		if filepath.Clean(dir) == out {
+	for _, out := range []string{DebugClassesDir(s.cfg), jtest.MainClassesDir(testCfg), jtest.TestClassesDir(testCfg), jtest.MainClassesDir(s.cfg), jtest.TestClassesDir(s.cfg), cli.RunClassesDir(s.cfg)} {
+		if real(out) == dir {
 			return true
 		}
 	}

@@ -20,6 +20,9 @@ import (
 // A private build tree (gitignored under /.cappu/), like .cappu/test-build.
 const runClassesDir = ".cappu/run-build/classes"
 
+// RunClassesDir is where `cappu run` compiles the project's classes to.
+func RunClassesDir(cfg *config.Config) string { return cfg.ResolvePath(runClassesDir) }
+
 // SelectMainClass picks the class to run: the configured mainClass wins;
 // otherwise the single detected entry point. A 0/ambiguous result returns an
 // empty mainClass and a reason. Port of selectMainClass.

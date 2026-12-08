@@ -699,9 +699,10 @@ stay byte-comparable, like the LSP pair.
   not insist on it, by file name and `package` declaration (an index of the
   roots built once); for anything else `librarySourceOf` hands out one
   reference per top-level class and session, and the `source` request reads
-  the text lazily. A class in one of the project's own class directories is
-  never decompiled: when its file is not found it has no source, not a
-  stand-in with other lines. After an attach the class path is the entries of
+  the text lazily. A class in one of the project's own class directories (the
+  debug build's, the test launch's, `cappu test`'s and `cappu run`'s, compared
+  with symlinks resolved) is never decompiled: when its file is not found it
+  has no source, not a stand-in with other lines. After an attach the class path is the entries of
   the VM's (`VirtualMachine.ClassPaths`, relative entries below its
   `user.dir`) that exist here when the host is a loopback one, which a
   container's forwarded port or an ssh tunnel also is, then the project's test

@@ -136,3 +136,29 @@ func TestAttachedClassPath(t *testing.T) {
 		t.Error("a source without a class path")
 	}
 }
+
+// The project's class directories are known also as `cappu run` builds them
+// and by another path to the same directory (a symlink).
+func TestIsProjectOutput(t *testing.T) {
+	s, _ := attachedTo(t)
+	dir := s.cfg.BaseDir
+	writeFiles(t, dir, map[string]string{
+		".cappu/run-build/classes/app/M.class":   "",
+		".cappu/debug-build/classes/app/M.class": "",
+		"other/classes/app/M.class":              "",
+	})
+	link := filepath.Join(t.TempDir(), "classes")
+	if err := os.Symlink(filepath.Join(dir, ".cappu", "debug-build", "classes"), link); err != nil {
+		t.Fatal(err)
+	}
+	for dir, want := range map[string]bool{
+		filepath.Join(dir, ".cappu", "run-build", "classes"):   true,
+		filepath.Join(dir, ".cappu", "debug-build", "classes"): true,
+		link:                                   true,
+		filepath.Join(dir, "other", "classes"): false,
+	} {
+		if got := s.isProjectOutput(dir); got != want {
+			t.Errorf("%s: %v, want %v", dir, got, want)
+		}
+	}
+}
