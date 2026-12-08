@@ -47,8 +47,8 @@ func RunPublish(cfg *config.Config, repoFlag string) int {
 		fmt.Fprint(os.Stderr, errp("yellow", "warning: "+w+"\n"))
 		emitAnnotation("warning", w, AnnotationLocation{})
 	}
+	renderDiagnostics(result.Diagnostics) // errors, or the warnings of a build that passed
 	if !result.Success {
-		renderDiagnostics(result.Diagnostics)
 		return 1
 	}
 	jarPath := ""

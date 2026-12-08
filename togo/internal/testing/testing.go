@@ -43,15 +43,22 @@ func TestClassesDir(cfg *config.Config) string {
 	return cfg.ResolvePath(filepath.Join(testBuildRoot, "test-classes"))
 }
 
+// GeneratedTestSourcesDir is where the testAnnotationProcessor jars write
+// their sources (javac's -s) during the test compile.
+func GeneratedTestSourcesDir(cfg *config.Config) string {
+	return cfg.ResolvePath(filepath.Join(testBuildRoot, "generated-sources"))
+}
+
 // FindTestSources lists all .java files under src/test/java.
 func FindTestSources(cfg *config.Config) []string {
 	return build.JavaFilesIn(cfg.ResolvePath(config.DefaultTestSourcePath))
 }
 
-// dependencyClassPath is what test sources compile and run against: the main
+// TestCompileClassPath is what test sources compile against: the main
 // classes, the compile deps (compileOnly included), the runtimeOnly deps and
-// the test deps (jar-expanded).
-func dependencyClassPath(cfg *config.Config) []string {
+// the testImplementation deps (jar-expanded). The testRuntimeOnly deps are
+// left out: only the run sees them.
+func TestCompileClassPath(cfg *config.Config) []string {
 	cp := []string{MainClassesDir(cfg)}
 	cp = append(cp, build.CompileClassPath(cfg)...)
 	cp = append(cp, build.ExpandJarDirs([]string{
@@ -61,10 +68,13 @@ func dependencyClassPath(cfg *config.Config) []string {
 	return cp
 }
 
-// TestRuntimeClassPath is the classpath the JUnit launcher runs with.
+// TestRuntimeClassPath is the classpath the JUnit launcher runs with: the
+// test classes, TestCompileClassPath, the testRuntimeOnly deps and the test
+// resources.
 func TestRuntimeClassPath(cfg *config.Config) []string {
 	cp := []string{TestClassesDir(cfg)}
-	cp = append(cp, dependencyClassPath(cfg)...)
+	cp = append(cp, TestCompileClassPath(cfg)...)
+	cp = append(cp, build.ExpandJarDirs([]string{cfg.ResolvePath(config.DefaultTestRuntimeOnlyPath)})...)
 	testResources := cfg.ResolvePath(config.DefaultTestResourcePath)
 	if _, err := os.Stat(testResources); err == nil {
 		cp = append(cp, testResources)
@@ -72,29 +82,45 @@ func TestRuntimeClassPath(cfg *config.Config) []string {
 	return cp
 }
 
+// testProcessorJars are the testAnnotationProcessor jars, sorted.
+func testProcessorJars(cfg *config.Config) []string {
+	jars, _ := filepath.Glob(filepath.Join(cfg.ResolvePath(config.DefaultTestProcessorPath), "*.jar"))
+	return jars
+}
+
 // CompileTestsArgs builds the javac arguments for the test compile (the build
-// server reports them as the test target's javac options). Port of
-// compileTestsArgs.
+// server reports them as the test target's javac options). With
+// testAnnotationProcessor jars installed they are the processor path, and the
+// generated sources go to GeneratedTestSourcesDir. Port of compileTestsArgs.
 func CompileTestsArgs(cfg *config.Config, sources []string) []string {
 	args := []string{"-d", TestClassesDir(cfg), "-encoding", "UTF-8"}
 	if cfg.CompilerOptions.Release != nil {
 		args = append(args, "--release", strconv.Itoa(*cfg.CompilerOptions.Release))
 	}
-	args = append(args, "-cp", strings.Join(dependencyClassPath(cfg), string(os.PathListSeparator)))
+	if jars := testProcessorJars(cfg); len(jars) > 0 {
+		args = append(args, "-processorpath", strings.Join(jars, string(os.PathListSeparator)), "-s", GeneratedTestSourcesDir(cfg))
+	}
+	args = append(args, "-cp", strings.Join(TestCompileClassPath(cfg), string(os.PathListSeparator)))
 	args = append(args, cfg.CompilerOptions.JavacOptions...)
 	return append(args, sources...)
 }
 
-// CompileTests compiles src/test/java; the returned diagnostics are non-empty on
-// failure (empty on success). The test-classes dir is wiped first so a
-// since-deleted test cannot still be discovered by --scan-class-path. The end
-// of ctx kills javac, and whatever it wrote is removed with the dir. javacArgs
-// go before the build's own (the debugger's -g:source,lines,vars). Port of
-// compileTests.
+// CompileTests compiles src/test/java. The returned diagnostics hold an error
+// when the compile failed (also when javac failed over warnings, -Werror),
+// and only javac's warnings when it passed, so callers fail on an error. The
+// test-classes dir is wiped first so a since-deleted test cannot still be
+// discovered by --scan-class-path, and so is the generated test sources dir.
+// The end of ctx kills javac, and whatever it wrote is removed with the dirs.
+// javacArgs go before the build's own (the debugger's -g:source,lines,vars).
+// Port of compileTests.
 func CompileTests(ctx context.Context, cfg *config.Config, testSources []string, javacArgs ...string) []javacdiag.CompileDiagnostic {
-	dir := TestClassesDir(cfg)
+	dir, generated := TestClassesDir(cfg), GeneratedTestSourcesDir(cfg)
 	_ = os.RemoveAll(dir)
+	_ = os.RemoveAll(generated)
 	_ = os.MkdirAll(dir, 0o755)
+	if len(testProcessorJars(cfg)) > 0 {
+		_ = os.MkdirAll(generated, 0o755) // javac does not create -s
+	}
 	javac := build.Javac(cfg)
 	cmd := exec.CommandContext(ctx, javac, slices.Concat(javacArgs, CompileTestsArgs(cfg, testSources))...)
 	var stderr bytes.Buffer
@@ -106,25 +132,22 @@ func CompileTests(ctx context.Context, cfg *config.Config, testSources []string,
 	}
 	if ctx.Err() != nil {
 		_ = os.RemoveAll(dir)
+		_ = os.RemoveAll(generated)
 		return []javacdiag.CompileDiagnostic{{Severity: "error", Message: "test compile cancelled"}}
 	}
 	if err == nil {
-		return nil
+		return javacdiag.ParseJavacWarnings(stderr.String())
 	}
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) {
 		return []javacdiag.CompileDiagnostic{{Severity: "error",
 			Message: fmt.Sprintf("compiling tests needs javac: '%s' could not run (%s)", javac, err)}}
 	}
-	diagnostics := javacdiag.ParseJavacDiagnostics(stderr.String())
-	if len(diagnostics) == 0 {
-		s := strings.TrimSpace(stderr.String())
-		if len(s) > 400 {
-			s = s[len(s)-400:]
-		}
-		diagnostics = []javacdiag.CompileDiagnostic{{Severity: "error", Message: "test compilation failed: " + s}}
+	s := strings.TrimSpace(stderr.String())
+	if len(s) > 400 {
+		s = s[len(s)-400:]
 	}
-	return diagnostics
+	return javacdiag.ParseJavacFailure(stderr.String(), "test compilation failed: "+s)
 }
 
 // consoleLauncher is the pinned JUnit Platform Console Launcher: a TOOL, never a
@@ -188,6 +211,10 @@ type Selection struct {
 	ExcludeTags []string
 	// FailFast stops the run at the first failure (see PrepareFailFast).
 	FailFast bool
+	// ReportsDir, when set, is where the run writes its junit-XML reports,
+	// whatever testOptions.outputFormat says (the build server reads them
+	// back, see ReadReports).
+	ReportsDir string
 }
 
 // ResolveClasses maps a class name as typed on the command line to the fully
@@ -367,8 +394,12 @@ func TestRunArgs(cfg *config.Config, launcherJar, agentJar string, jvmArgs []str
 		"-jar", launcherJar, "execute",
 		"--class-path", strings.Join(classPath, string(os.PathListSeparator)),
 	)
-	if cfg.TestOptions.OutputFormat == "junit" {
-		args = append(args, "--reports-dir", cfg.ResolvePath(cfg.TestOptions.ReportsDir))
+	reportsDir := selection.ReportsDir
+	if reportsDir == "" && cfg.TestOptions.OutputFormat == "junit" {
+		reportsDir = cfg.ResolvePath(cfg.TestOptions.ReportsDir)
+	}
+	if reportsDir != "" {
+		args = append(args, "--reports-dir", reportsDir)
 	}
 	for _, tag := range selection.IncludeTags {
 		args = append(args, "--include-tag", tag)

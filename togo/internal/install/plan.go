@@ -28,12 +28,13 @@ type PickedVersion struct {
 	Compatible bool
 }
 
-// PickAddVersion chooses the version for key given an absent or partial spec:
-// the newest published version matching spec whose transitive resolution -
-// together with everything already configured, under the platform-managed
+// PickAddVersion chooses the version for key, added to configuration, given an
+// absent or partial spec: the newest published version matching spec whose
+// transitive resolution - together with what is already configured in the
+// graph the configuration joins (graphRootsOf), under the platform-managed
 // versions - is conflict-free. When no candidate is clean, the newest match is
 // returned flagged incompatible. ok is false when nothing matches at all.
-func PickAddVersion(cfg *config.Config, key, spec string, srcs []packages.PackageSource, managed map[packages.PackageKey]string) (PickedVersion, bool, error) {
+func PickAddVersion(cfg *config.Config, configuration, key, spec string, srcs []packages.PackageSource, managed map[packages.PackageKey]string) (PickedVersion, bool, error) {
 	groupID, artifactID, _ := strings.Cut(key, ":")
 	published, err := listVersions(groupID, artifactID, srcs)
 	if err != nil {
@@ -47,7 +48,7 @@ func PickAddVersion(cfg *config.Config, key, spec string, srcs []packages.Packag
 	// The new dependency joins the existing roots (any previous entry for the
 	// same key is superseded by the candidate).
 	var existing []packages.DependencyDeclaration
-	for _, c := range sources.MainRoots(cfg) {
+	for _, c := range graphRootsOf(cfg, configuration) {
 		if string(c.Coordinates.GAV().Key()) != key {
 			existing = append(existing, c)
 		}
@@ -64,6 +65,21 @@ func PickAddVersion(cfg *config.Config, key, spec string, srcs []packages.Packag
 		}
 	}
 	return PickedVersion{Version: candidates[0], Compatible: false}, true, nil
+}
+
+// graphRootsOf is the graph install resolves a configuration's entries in, like
+// PlanUpdates' graphRoots: the processors' own, the test graph for the two
+// test classpath configurations, else the main graph.
+func graphRootsOf(cfg *config.Config, configuration string) []packages.DependencyDeclaration {
+	switch configuration {
+	case "annotationProcessor":
+		return sources.ProcessorRoots(cfg)
+	case "testAnnotationProcessor":
+		return sources.TestProcessorRoots(cfg)
+	case "testImplementation", "testRuntimeOnly":
+		return sources.TestGraphRoots(cfg)
+	}
+	return sources.MainRoots(cfg)
 }
 
 // DependencyBump is one dependency move planned by `cappu update`.
@@ -145,13 +161,20 @@ func PlanUpdates(cfg *config.Config, srcs []packages.PackageSource) ([]Dependenc
 		}
 		return roots
 	}
+	// testRoots is the one graph the test classpath resolves as (see
+	// sources.TestGraphRoots), from the working maps.
+	testRoots := func() []packages.DependencyDeclaration {
+		return append(sources.RootsOf(working["testImplementation"]), sources.RootsOf(working["testRuntimeOnly"])...)
+	}
 	// graphRoots is the graph a configuration's entries are checked in: the
-	// main graph for the four classpath configurations, their own for
-	// processors and tests.
+	// main graph for the four classpath configurations, the test graph for
+	// the two test classpath ones, their own for the processors.
 	graphRoots := func(configuration string) []packages.DependencyDeclaration {
 		switch configuration {
-		case "annotationProcessor", "testImplementation":
+		case "annotationProcessor", "testAnnotationProcessor":
 			return sources.RootsOf(working[configuration])
+		case "testImplementation", "testRuntimeOnly":
+			return testRoots()
 		default:
 			return mainRoots()
 		}
@@ -160,8 +183,8 @@ func PlanUpdates(cfg *config.Config, srcs []packages.PackageSource) ([]Dependenc
 	// a managed set. A root the trial platform no longer manages rejects the
 	// trial; any other resolve error propagates.
 	allClean := func(managed map[packages.PackageKey]string) (bool, error) {
-		graphs := [][]packages.DependencyDeclaration{mainRoots()}
-		for _, name := range []string{"annotationProcessor", "testImplementation"} {
+		graphs := [][]packages.DependencyDeclaration{mainRoots(), testRoots()}
+		for _, name := range []string{"annotationProcessor", "testAnnotationProcessor"} {
 			if len(working[name]) > 0 {
 				graphs = append(graphs, graphRoots(name))
 			}

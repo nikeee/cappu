@@ -683,10 +683,7 @@ func runJavacCompile(ctx context.Context, files []string, outDir, output string,
 		err = nil // javac exited 0, a child it left behind held stderr
 	}
 	if err != nil {
-		diags := ParseJavacDiagnostics(stderr.String())
-		if len(diags) == 0 {
-			diags = []CompileDiagnostic{{Severity: "error", Message: build.Javac(cfg) + " failed: " + err.Error()}}
-		}
+		diags := javacdiag.ParseJavacFailure(stderr.String(), build.Javac(cfg)+" failed: "+err.Error())
 		return Result{Success: false, Diagnostics: diags}
 	}
 
@@ -750,5 +747,8 @@ func runJavacCompile(ctx context.Context, files []string, outDir, output string,
 			written = append(written, jar)
 		}
 	}
-	return Result{Success: true, Written: written, Warnings: warnings, MainClass: mainClass}
+	// javac's own warnings (-Xlint) do not fail the build; like the
+	// experimental compiler's, the CLI prints them.
+	diagnostics := javacdiag.ParseJavacWarnings(stderr.String())
+	return Result{Success: true, Written: written, Warnings: warnings, MainClass: mainClass, Diagnostics: diagnostics}
 }

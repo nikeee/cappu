@@ -1,6 +1,9 @@
 package cli
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // Port of src/cli/annotations.test.ts.
 
@@ -52,5 +55,25 @@ func TestFormatAnnotation(t *testing.T) {
 		if got := FormatAnnotation(c.severity, c.message, c.loc); got != c.want {
 			t.Errorf("FormatAnnotation(%q, %q, %+v) = %q, want %q", c.severity, c.message, c.loc, got, c.want)
 		}
+	}
+}
+
+// GitHub shows 10 warning and 10 error annotations per step, so cappu emits
+// no more than that of each; the messages are printed plainly anyway.
+func TestEmitAnnotationStopsAtTheLimit(t *testing.T) {
+	annotated = map[string]int{}
+	t.Cleanup(func() { annotated = map[string]int{} })
+	_, _, stderr := runCaptured(t, func() int {
+		t.Setenv("GITHUB_ACTIONS", "true")
+		for range 12 {
+			emitAnnotation("warning", "w", AnnotationLocation{})
+		}
+		for range 3 {
+			emitAnnotation("error", "e", AnnotationLocation{})
+		}
+		return 0
+	})
+	if w, e := strings.Count(stderr, "::warning::w\n"), strings.Count(stderr, "::error::e\n"); w != 10 || e != 3 {
+		t.Errorf("%d warning and %d error annotations, want 10 and 3:\n%s", w, e, stderr)
 	}
 }

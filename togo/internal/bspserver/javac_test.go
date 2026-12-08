@@ -87,13 +87,15 @@ public class Blocker extends AbstractProcessor {
 }
 
 // awaitFile waits until path exists, failing when the server answers a
-// request first (the processor never ran).
-func (c *client) awaitFile(path string) {
+// request first (the processor never ran). It returns the notifications that
+// arrived meanwhile.
+func (c *client) awaitFile(path string) []msg {
 	c.t.Helper()
 	deadline := time.After(2 * time.Minute)
+	var notes []msg
 	for {
 		if _, err := os.Stat(path); err == nil {
-			return
+			return notes
 		}
 		select {
 		case m, ok := <-c.msgs:
@@ -103,6 +105,7 @@ func (c *client) awaitFile(path string) {
 			if m.Method == "" {
 				c.t.Fatalf("request %s answered before javac reached the processor: %s", m.ID, m.Result)
 			}
+			notes = append(notes, m)
 		case <-deadline:
 			c.t.Fatalf("%s did not appear within two minutes", path)
 		case <-time.After(10 * time.Millisecond):
@@ -143,9 +146,10 @@ func TestCompileCancelStopsJavac(t *testing.T) {
 	main := map[string]any{"targets": []targetID{{URI: pathToURI(dir) + "?id=main"}}, "originId": "o"}
 
 	c.send(map[string]any{"jsonrpc": "2.0", "id": 7, "method": "buildTarget/compile", "params": main})
-	c.awaitFile(marker)
+	before := c.awaitFile(marker)
 	c.send(map[string]any{"jsonrpc": "2.0", "method": "$/cancelRequest", "params": map[string]any{"id": 7}})
 	res, notes := c.response("7")
+	notes = append(before, notes...)
 	var r struct {
 		StatusCode int `json:"statusCode"`
 	}
@@ -157,6 +161,11 @@ func TestCompileCancelStopsJavac(t *testing.T) {
 		if n.Method == "build/publishDiagnostics" {
 			t.Errorf("the cancelled compile published diagnostics: %s", n.Params)
 		}
+	}
+	// Its compile-task finishes cancelled, without a compile-report (#52).
+	if tasks := taskNotes(t, notes); len(tasks) != 2 || tasks[0].DataKind != "compile-task" ||
+		tasks[1].Method != "build/taskFinish" || tasks[1].Status != statusCancelled || tasks[1].DataKind != "" {
+		t.Errorf("task notifications of the cancelled compile: %+v", tasks)
 	}
 	if entries, err := os.ReadDir(filepath.Join(dir, ".cappu/test-build/classes")); err == nil && len(entries) > 0 {
 		t.Errorf("the cancelled compile wrote %d entries into the class directory", len(entries))

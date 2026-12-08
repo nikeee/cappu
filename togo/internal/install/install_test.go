@@ -428,6 +428,87 @@ func TestInstallSplitsCompileOnlyAndRuntimeOnly(t *testing.T) {
 	}
 }
 
+func TestInstallSplitsTestRuntimeOnlyAndTestProcessors(t *testing.T) {
+	// testImplementation: api -> commons:1 ; testRuntimeOnly: engine -> api,
+	// commons:2 (one graph with api: commons:1 wins and stays with api, the
+	// engine's api is the same package) ; testAnnotationProcessor: proc.
+	cfg := project(t, `{"dependencies":{
+		"testImplementation":{"org.j:api":"1"},
+		"testRuntimeOnly":{"org.j:engine":"1"},
+		"testAnnotationProcessor":{"org.p:proc":"1"}}}`)
+	src := &fakeSource{
+		name: "test",
+		meta: map[packages.CoordinateString]packages.PackageMetadata{
+			"org.j:api:1":     meta("org.j:api:1", "org.j:commons:1"),
+			"org.j:commons:1": meta("org.j:commons:1"),
+			"org.j:commons:2": meta("org.j:commons:2"),
+			"org.j:engine:1":  meta("org.j:engine:1", "org.j:api:1", "org.j:commons:2"),
+			"org.p:proc:1":    meta("org.p:proc:1"),
+		},
+		jars: map[packages.CoordinateString][]byte{
+			"org.j:api:1": []byte("api"), "org.j:commons:1": []byte("c1"), "org.j:commons:2": []byte("c2"),
+			"org.j:engine:1": []byte("engine"), "org.p:proc:1": []byte("proc"),
+		},
+	}
+	res, err := Dependencies(cfg, []packages.PackageSource{src}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect := map[string][]string{
+		config.DefaultTestClassPath:       {"api-1.jar", "commons-1.jar"},
+		config.DefaultTestRuntimeOnlyPath: {"engine-1.jar"},
+		config.DefaultTestProcessorPath:   {"proc-1.jar"},
+	}
+	for dir, names := range expect {
+		entries, err := os.ReadDir(cfg.ResolvePath(dir))
+		if err != nil {
+			t.Fatalf("%s: %v", dir, err)
+		}
+		var got []string
+		for _, e := range entries {
+			got = append(got, e.Name())
+		}
+		if !reflect.DeepEqual(got, names) {
+			t.Errorf("%s = %v, want %v", dir, got, names)
+		}
+	}
+	if c := res.InstalledByCategory; len(c.Test) != 2 || len(c.TestRuntimeOnly) != 1 || len(c.TestProcessor) != 1 {
+		t.Errorf("categories = %+v", c)
+	}
+	if len(res.Resolution.Conflicts) != 1 || res.Resolution.Conflicts[0].Key != "org.j:commons" || res.Resolution.Conflicts[0].Selected != "1" {
+		t.Errorf("conflicts = %v", res.Resolution.Conflicts)
+	}
+	lock := lockfile.Read(cfg)
+	if lock == nil || len(lock.TestPackages) != 2 || len(lock.TestRuntimeOnlyPackages) != 1 || len(lock.TestProcessorPackages) != 1 {
+		t.Fatalf("lock sections = %+v", lock)
+	}
+	if !lock.Matches(cfg) {
+		t.Error("the lock should match the config it was resolved from")
+	}
+	if ok, reason := CheckLocked(cfg); !ok {
+		t.Errorf("CheckLocked: %s", reason)
+	}
+	if v := lockfile.VerifyInstalled(cfg); len(v.OK) != 4 || len(v.Missing) != 0 || len(v.Modified) != 0 {
+		t.Errorf("verify = %+v", v)
+	}
+	// a locked reinstall materializes the same split
+	again, err := Dependencies(cfg, []packages.PackageSource{src}, Options{})
+	if c := again.InstalledByCategory; err != nil || !again.FromLock || len(c.Test) != 2 || len(c.TestRuntimeOnly) != 1 || len(c.TestProcessor) != 1 {
+		t.Errorf("locked reinstall: %+v err=%v", c, err)
+	}
+}
+
+func TestCheckLockedWantsALockForTestScopes(t *testing.T) {
+	for _, body := range []string{
+		`{"dependencies":{"testRuntimeOnly":{"org.j:engine":"1"}}}`,
+		`{"dependencies":{"testAnnotationProcessor":{"org.p:proc":"1"}}}`,
+	} {
+		if ok, reason := CheckLocked(project(t, body)); ok || !strings.Contains(reason, "no cappu-lock.json") {
+			t.Errorf("%s: ok=%v reason=%q", body, ok, reason)
+		}
+	}
+}
+
 func TestInstallScopedRootBeatsTransitiveCompileRequest(t *testing.T) {
 	// implementation a -> servlet:4 ; compileOnly servlet:6. The root wins
 	// (nearest) and keeps its provided-style scope: servlet:6 goes to

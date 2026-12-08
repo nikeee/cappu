@@ -127,6 +127,12 @@ generated `MarshalJSON`/`UnmarshalJSON` satisfy the stdlib interfaces, so
 `json.Marshal`/`json.Unmarshal`/`MarshalIndent` pick them up transparently - no
 call-site changes, byte-identical output.
 
+easyjson writes a map in Go's random map order, so a map on disk would make
+the output differ from run to run. A type holding maps gets a `MarshalJSON`
+that runs encoding/json (which sorts map keys) over a method-less copy of
+itself, and the generated code calls it instead of encoding the maps inline:
+`config.Dependencies`, the lock's `roots`, does that.
+
 Rules:
 - **Commit the generated file** (Go never auto-runs `go generate`; uncommitted
   generators break `go build`/`go get`). golangci-lint and vet skip it via its
@@ -135,6 +141,10 @@ Rules:
   struct change without a matching regenerate cannot land.
 - This is reserved for fixed schemas we own. cappu.json stays on stdlib +
   tidwall/jsonc (it needs comment-tolerant reading and sjson edits, not speed).
+- A nil slice in a field without `omitempty` encodes as `null`, like the
+  stdlib. `Lockfile.Packages` must never be nil when written: `lockfile.Read`
+  takes `"packages": null` for no lock at all (a project with test
+  dependencies only once wrote one and re-resolved on every install).
 
 Considered and deferred: codegen for the POM parser. There is no easyjson-style
 codegen marshaler for XML in common use (`encoding/xml` is reflection-based; the
@@ -865,6 +875,28 @@ after the kill, and it turns a run that exited 0 but left such a child behind
 into `exec.ErrWaitDelay`, which counts as success. Testing a cancel needs javac to be provably busy: an annotation
 processor (built by the test) that creates a marker file and then waits for a
 release file never ends on its own, so a response proves the kill.
+
+Structured reports (`build/taskStart` / `build/taskFinish` with
+`compile-task` / `compile-report`, `test-task` / `test-start` /
+`test-finish` / `test-report`) come from what the build already has, not
+from a second channel. Per-test results are the JUnit launcher's legacy
+junit-XML (`--reports-dir`, parsed by `testing.ReadReports`) read after the
+run: live results would need a Java `TestExecutionListener` shipped and put
+on the test classpath plus a channel back from the test JVM, and the
+console output is meant for people. So test-start / test-finish arrive
+together once the run ends, and the XML decides what BSP can tell apart: a
+`<skipped>` with a stack trace is an aborted test (TestStatus skipped),
+without one a disabled test (ignored), and a test's display name is the
+`display-name:` line the launcher writes into each testcase's first
+`<system-out>` (the `name` attribute is the legacy `param(int)[2]`; with
+output capture on, later `<system-out>` elements hold what the test
+printed). A
+cancelled task finishes with
+StatusCode 3 and no report (the killed launcher writes none), and a test
+run takes its status once, before reading the reports, for both the
+test-task and the answer, so a late cancel cannot answer 3 after a
+test-report. Task ids are a per-session counter; a test's location is a
+text match of its method in `src/test/java`, like `buildTarget/scalaTestClasses`.
 
 `workspace/reload` swaps the session's `*config.Config`, so the config is
 shared state too. The reload is one more build request (async, under the

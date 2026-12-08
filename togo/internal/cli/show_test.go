@@ -131,6 +131,20 @@ func TestShowProjectContext(t *testing.T) {
 	}
 }
 
+// The installed version is read from every lock section, the test runtime
+// ones included.
+func TestShowProjectContextTestRuntimeOnly(t *testing.T) {
+	cfg := showConfig(t, `{"dependencies":{"testRuntimeOnly":{"com.google.code.gson:gson":"2.13.1"}}}`)
+	lock := `{"version":2,"roots":{},"packages":[],"testRuntimeOnlyPackages":[{"coordinates":{"groupId":"com.google.code.gson","artifactId":"gson","version":"2.13.1"},"source":"test","sha256":""}]}`
+	if err := os.WriteFile(filepath.Join(cfg.BaseDir, "cappu-lock.json"), []byte(lock), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	data := mustShow(t, "com.google.code.gson:gson", cfg, nil)
+	if len(data.project.configurations) != 1 || data.project.configurations[0] != "testRuntimeOnly" || data.project.installed != "2.13.1" {
+		t.Errorf("project = %+v", data.project)
+	}
+}
+
 func TestShowVulnerabilities(t *testing.T) {
 	stub := showAuditStub{byCoord: map[packages.CoordinateString][]audit.Advisory{
 		"com.google.code.gson:gson:2.13.0": {{

@@ -57,8 +57,8 @@ _cappu() {
     lsp|dap) flags="-p --port" ;;
     bsp) flags="--install" ;;
     rage) flags="--open" ;;
-    add) first="api implementation compileOnly runtimeOnly annotationProcessor testImplementation platform"; flags="--classifier --exclude" ;;
-    remove) first="api implementation compileOnly runtimeOnly annotationProcessor testImplementation platform" ;;
+    add) first="api implementation compileOnly runtimeOnly annotationProcessor testImplementation testRuntimeOnly testAnnotationProcessor platform"; flags="--classifier --exclude" ;;
+    remove) first="api implementation compileOnly runtimeOnly annotationProcessor testImplementation testRuntimeOnly testAnnotationProcessor platform" ;;
     version) first="major minor patch" ;;
     cache) first="clean verify" ;;
     completion) first="bash zsh" ;;

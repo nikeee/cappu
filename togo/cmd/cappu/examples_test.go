@@ -20,9 +20,20 @@ import (
 
 var (
 	buildOnce sync.Once
+	cappuDir  string
 	cappuBin  string
 	buildErr  error
 )
+
+// TestMain removes the binary cappu() builds: it is about 20 MB, and a temp
+// dir left behind per run fills a tmpfs /tmp.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if cappuDir != "" {
+		_ = os.RemoveAll(cappuDir)
+	}
+	os.Exit(code)
+}
 
 func cappu(t *testing.T) string {
 	t.Helper()
@@ -32,6 +43,7 @@ func cappu(t *testing.T) string {
 			buildErr = err
 			return
 		}
+		cappuDir = dir
 		cappuBin = filepath.Join(dir, "cappu")
 		out, err := exec.Command("go", "build", "-o", cappuBin, ".").CombinedOutput()
 		if err != nil {

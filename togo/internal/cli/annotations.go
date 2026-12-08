@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // AnnotationLocation is the optional file/line/col of an annotation. A zero
@@ -57,10 +58,30 @@ func FormatAnnotation(severity, message string, loc AnnotationLocation) string {
 	return head + "::" + dataEscaper.Replace(message)
 }
 
+// annotationLimit is how many annotations of one severity a run emits:
+// "GitHub Actions are limited to 10 warning annotations and 10 error
+// annotations per step" (https://docs.github.com/en/rest/checks/runs), and
+// javac alone can report hundreds of warnings. Every caller prints the
+// message plainly too, so past the limit only the workflow command is left
+// out.
+const annotationLimit = 10
+
+var (
+	annotatedMu sync.Mutex
+	annotated   = map[string]int{} // annotations emitted, per severity
+)
+
 // emitAnnotation echoes an annotation to stderr when running under a supporting
-// CI runner.
+// CI runner, up to annotationLimit per severity.
 func emitAnnotation(severity, message string, loc AnnotationLocation) {
-	if AnnotationsEnabled(os.Getenv) {
+	if !AnnotationsEnabled(os.Getenv) {
+		return
+	}
+	annotatedMu.Lock()
+	annotated[severity]++
+	n := annotated[severity]
+	annotatedMu.Unlock()
+	if n <= annotationLimit {
 		fmt.Fprintln(os.Stderr, FormatAnnotation(severity, message, loc))
 	}
 }

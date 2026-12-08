@@ -399,6 +399,28 @@
           "additionalProperties": {
             "$ref": "#/$defs/dependency"
           }
+        },
+        "testRuntimeOnly": {
+          "description": "On the test runtime classpath only, never on a compile classpath (JUnit engines); published with Maven test scope.",
+          "default": {},
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/dependency"
+          }
+        },
+        "testAnnotationProcessor": {
+          "description": "Annotation processors for the test compile only; not published.",
+          "default": {},
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/dependency"
+          }
         }
       }
     },

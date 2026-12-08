@@ -179,6 +179,8 @@ func summary(out func(format, text string) string, cats install.Categories) stri
 		{len(cats.RuntimeOnly), "runtime-only dependency", "runtime-only dependencies"},
 		{len(cats.Processor), "annotation processor", "annotation processors"},
 		{len(cats.Test), "test dependency", "test dependencies"},
+		{len(cats.TestRuntimeOnly), "test runtime-only dependency", "test runtime-only dependencies"},
+		{len(cats.TestProcessor), "test annotation processor", "test annotation processors"},
 	} {
 		if c.n == 0 {
 			continue

@@ -115,7 +115,8 @@ func gatherProjectContext(cfg *config.Config, key string) projectShow {
 		}
 	}
 	if lock := lockfile.Read(cfg); lock != nil {
-		all := slices.Concat(lock.Packages, lock.ProcessorPackages, lock.TestPackages)
+		all := slices.Concat(lock.Packages, lock.CompileOnlyPackages, lock.RuntimeOnlyPackages, lock.ProcessorPackages,
+			lock.TestPackages, lock.TestRuntimeOnlyPackages, lock.TestProcessorPackages)
 		for _, p := range all {
 			c := p.Coords()
 			if string(c.Key()) == key {

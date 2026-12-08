@@ -94,8 +94,8 @@ func RunTest(cfg *config.Config, flags TestFlags) int {
 			fmt.Fprintf(os.Stderr, "warning: %s\n", w)
 			emitAnnotation("warning", w, AnnotationLocation{})
 		}
+		renderDiagnostics(main.Diagnostics) // errors, or the warnings of a build that passed
 		if !main.Success {
-			renderDiagnostics(main.Diagnostics)
 			return 1
 		}
 	}

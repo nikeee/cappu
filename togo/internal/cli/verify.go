@@ -17,8 +17,10 @@ func RunVerify(cfg *config.Config) int {
 		// A dep-free project with no lock is vacuously verified (matching
 		// `install --locked`), not an error.
 		d := cfg.Dependencies
-		if len(d.API) == 0 && len(d.Implementation) == 0 &&
-			len(d.AnnotationProcessor) == 0 && len(d.TestImplementation) == 0 {
+		if len(d.Platform) == 0 && len(d.API) == 0 && len(d.Implementation) == 0 &&
+			len(d.CompileOnly) == 0 && len(d.RuntimeOnly) == 0 &&
+			len(d.AnnotationProcessor) == 0 && len(d.TestImplementation) == 0 &&
+			len(d.TestRuntimeOnly) == 0 && len(d.TestAnnotationProcessor) == 0 {
 			fmt.Fprintln(os.Stderr, "0 ok, 0 modified, 0 missing")
 			return 0
 		}

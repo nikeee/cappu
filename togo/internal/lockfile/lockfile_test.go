@@ -166,3 +166,42 @@ func TestMatchesTracksPlatformOrder(t *testing.T) {
 		t.Error("reordering platforms changes precedence: the lock is stale")
 	}
 }
+
+// The same lock writes the same bytes (GO-PATTERNS: byte-identical output):
+// the roots maps come out with sorted keys, not in Go's random map order.
+func TestWriteIsByteIdentical(t *testing.T) {
+	cfg := project(t, "")
+	deps := map[string]config.Dependency{}
+	for _, key := range []string{"f:f", "b:b", "e:e", "a:a", "d:d", "c:c"} {
+		deps[key] = config.Dependency{Version: "1"}
+	}
+	lock := &Lockfile{Version: 2, Packages: []LockedPackage{}, Roots: config.Dependencies{
+		Platform:       map[string]string{"y:bom": "1", "x:bom": "2"},
+		Implementation: deps, TestImplementation: deps, TestRuntimeOnly: deps,
+	}}
+	var first []byte
+	for i := range 20 {
+		if err := Write(cfg, lock); err != nil {
+			t.Fatal(err)
+		}
+		written, err := os.ReadFile(Path(cfg))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			first = written
+		} else if string(written) != string(first) {
+			t.Fatalf("write %d differs:\n%s\nfirst:\n%s", i, written, first)
+		}
+	}
+	text := string(first)
+	if a, f := strings.Index(text, `"a:a"`), strings.Index(text, `"f:f"`); a < 0 || a > f {
+		t.Errorf("roots keys not sorted:\n%s", text)
+	}
+	if x, y := strings.Index(text, `"x:bom"`), strings.Index(text, `"y:bom"`); x < 0 || x > y {
+		t.Errorf("platform keys not sorted:\n%s", text)
+	}
+	if got := Read(cfg); got == nil || len(got.Roots.Implementation) != 6 || got.Roots.Platform["x:bom"] != "2" {
+		t.Errorf("the written lock reads back as %+v", got)
+	}
+}

@@ -781,6 +781,15 @@ func TestMcpMainDoesNotResolveTestSymbols(t *testing.T) {
 	if text := describeSymbol(t, c, "lib.Util"); strings.Contains(text, utilStubURI) {
 		t.Errorf("describe_symbol(lib.Util) = %s, want a jar in the test resources ignored", text)
 	}
+	// Nor is a testRuntimeOnly jar: tests do not compile against it (#80).
+	testRuntimeOnly := filepath.Join(dir, ".cappu", "lib", "test-runtime-only")
+	if err := os.MkdirAll(testRuntimeOnly, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	copyFile(t, utilJarPath(t), filepath.Join(testRuntimeOnly, "util.jar"))
+	if text := describeSymbol(t, c, "lib.Util"); strings.Contains(text, utilStubURI) {
+		t.Errorf("describe_symbol(lib.Util) = %s, want a testRuntimeOnly jar ignored", text)
+	}
 }
 
 // An empty test source directory (as `cappu init` leaves it) costs no second
