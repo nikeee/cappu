@@ -3895,17 +3895,34 @@ func TestDecompileWritesAMaterializedBooleanArrayIndexAsTheTernary(t *testing.T)
 
 // A `char`, `byte` or `short` post-increment is an `iload`/`iadd`/`i2c`/`istore`,
 // not an `iinc`: the store is a statement, so writing it in front of the value
-// already on the stack would make that value read the incremented one.
-func TestDecompileSaysWhenAnAssignmentHappensWhileTheVariableIsOnTheStack(t *testing.T) {
+// already on the stack would make that value read the incremented one. The
+// load on top of the stack is what `x++` leaves, as for an `iinc` (#75).
+func TestDecompileWritesANarrowPostIncrementUsedAsAValue(t *testing.T) {
 	source, err := Decompile(emitClassBytesNoDebug(t, "Narrow",
 		`public class Narrow { static int f(char c) { return g(c++, c); }`+
 			` static int g(int a, int b) { return a - b; } }`))
 	if err != nil {
 		t.Fatalf("decompile: %v", err)
 	}
-	if !strings.Contains(source, "cappu: an assignment to a variable that is already on the stack") {
-		t.Errorf("expected the assignment bail:\n%s", source)
-	}
+	wantText(t, source, "return g((int) arg0++, (int) arg0);")
+	source = roundTrip(t, "Narrows", `public class Narrows {
+  static int g(int a, int b) { return a * 1000 + b; }
+  static String cache(short start, int n) {
+    Short[] c = new Short[n];
+    short value = start;
+    for (int i = 0; i < n; i++) c[i] = Short.valueOf(value++);
+    return java.util.Arrays.toString(c) + value;
+  }
+  static int chars(char c) { return g(c++, c) + g(c--, c); }
+  static int bytes(byte b) { int r = g(b--, b); r += g(b++, b); return r + b; }
+  public static void main(String[] args) {
+    System.out.println(cache((short) -2, 4) + " " + chars('a') + " " + bytes((byte) -128));
+  }
+}
+`)
+	wantText(t, source, "Short.valueOf(var3++)", "g((int) arg0++, (int) arg0) + g((int) arg0--, (int) arg0)",
+		"g((int) arg0--, (int) arg0)", "g((int) arg0++, (int) arg0)")
+	wantNoText(t, source, "cappu:")
 }
 
 // An increment is not a value that may be written twice or moved - and it is

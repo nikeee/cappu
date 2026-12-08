@@ -3278,6 +3278,24 @@ func arrayLiteralStores(instructions []Instruction) map[int]bool {
 	return stores
 }
 
+// narrowPostIncrements are the stores of the `char`, `byte` and `short`
+// post-increments among instructions: `iload x; iload x; iconst_1; iadd`
+// (`isub`), `i2c` (`i2b`, `i2s`), `istore x`, which leaves the first load on
+// the stack as the value of `x++`.
+func narrowPostIncrements(instructions []Instruction) map[int]bool {
+	stores := map[int]bool{}
+	for i := 5; i < len(instructions); i++ {
+		run := instructions[i-5 : i+1]
+		if opBase(run[0].Mnemonic) == "iload" && opBase(run[1].Mnemonic) == "iload" && opBase(run[5].Mnemonic) == "istore" &&
+			slotOf(run[0]) == slotOf(run[1]) && slotOf(run[1]) == slotOf(run[5]) && run[2].Mnemonic == "iconst_1" &&
+			(run[3].Mnemonic == "iadd" || run[3].Mnemonic == "isub") &&
+			(run[4].Mnemonic == "i2b" || run[4].Mnemonic == "i2c" || run[4].Mnemonic == "i2s") {
+			stores[run[5].Pc] = true
+		}
+	}
+	return stores
+}
+
 // indexConstant matches an instruction that pushes an array index javac
 // writes as a constant.
 var indexConstant = regexp.MustCompile(`^(?:iconst_[0-5]|bipush|sipush|ldc|ldc_w)$`)
@@ -3431,6 +3449,9 @@ type bodyDecompiler struct {
 	// it belongs to.
 	monitorSlots  []int
 	instructionAt map[int]Instruction
+	// postIncrements are the pcs of the stores that end a `char`, `byte` or
+	// `short` post-increment (narrowPostIncrements).
+	postIncrements map[int]bool
 	// captured are the locals a lambda or an anonymous class captured. Java
 	// takes only effectively final ones, and a variable this hoisted to the top
 	// of the method - or two of source that share one slot - may be written
@@ -6134,12 +6155,29 @@ func (d *bodyDecompiler) store(slot, scopePc int, value expr, declaredType strin
 			linked = true
 		}
 	}
-	// The assignment is a statement here, so it runs before everything the stack
-	// already holds - and those read the variable as it is *after* it. A `char`,
-	// `byte` or `short` post-increment is written this way rather than with an
-	// `iinc`, and so is any other assignment used as a value. A value that
-	// increments is wrong the other way round: this would run before an
-	// increment that has already happened.
+	// A `char`, `byte` or `short` post-increment is not an `iinc`: javac loads
+	// the variable, loads it again, adds or takes one, narrows and stores, and
+	// the first load is the value of `x++`. As for an `iinc`, that is the top of
+	// the stack and nothing else: a value under it was computed before, and is
+	// written to its left.
+	if top := len(d.stack) - 1; d.postIncrements[d.pc-1] && top >= 0 && d.stack[top].Text == target.Name &&
+		value.Inner != nil && value.Type == target.Type {
+		suffix := ""
+		switch value.Inner.Text {
+		case target.Name + " + 1":
+			suffix = "++"
+		case target.Name + " - 1":
+			suffix = "--"
+		}
+		if suffix != "" {
+			d.stack[top] = expr{Text: target.Name + suffix, Prec: precPrimary, Type: d.stack[top].Type, Effects: true}
+			return nil
+		}
+	}
+	// Otherwise the assignment is a statement here, so it runs before
+	// everything the stack already holds - and those read the variable as it is
+	// *after* it. A value that increments is wrong the other way round: this
+	// would run before an increment that has already happened.
 	for _, one := range d.stack {
 		if increments(one.Text) || reads(withoutLiterals(one.Text), target.Name) {
 			return bail("an assignment to a variable that is already on the stack")
@@ -6181,6 +6219,7 @@ func (d *bodyDecompiler) run(instructions []Instruction, exceptions []ExceptionE
 	for _, one := range instructions {
 		d.instructionAt[one.Pc] = one
 	}
+	d.postIncrements = narrowPostIncrements(instructions)
 	// A `finally` writes its body twice, and the copy begins where the protected
 	// range ends - in the middle of a block. Only that shape wants the split: a
 	// monitor's range ends inside the expression it releases.
