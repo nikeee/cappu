@@ -105,6 +105,80 @@ func wantMappedLines(t *testing.T, text string, lines LineMap, wanted map[int]st
 	}
 }
 
+// A line whose only code is a jump - a `break`, a `continue`, the jump back
+// of a for-each, the way out of a `try` past its `finally` and the rethrow
+// after it - maps to the jump where one is written, and else to the statement
+// before it: never to one that runs later, in another branch.
+func TestDecompileMapsAJumpToItsStatement(t *testing.T) {
+	classes := compileJava(t, map[string]string{"Jumps.java": `public class Jumps {
+  static int loops(int n) {
+    int s = 0;
+    outer:
+    for (int a = 0; a < n; a++) {
+      for (int b = 0; b < n; b++) {
+        if (b > a) {
+          continue outer;
+        }
+        if (a + b > 7) {
+          break outer;
+        }
+        s += a * b;
+      }
+    }
+    return s;
+  }
+  static int sw(int k) {
+    int r = 0;
+    switch (k) {
+      case 1:
+        r = 10;
+        break;
+      case 2:
+        r = 20;
+        break;
+    }
+    return r;
+  }
+  static int each(java.util.List<Integer> xs) {
+    int sum = 0;
+    for (int x : xs) {
+      sum += x;
+    }
+    return sum;
+  }
+  static int tcf(String s) {
+    int n;
+    try {
+      n = Integer.parseInt(s);
+    } catch (NumberFormatException e) {
+      System.out.println("bad");
+      n = -1;
+    } finally {
+      System.out.println("done");
+    }
+    return n;
+  }
+}
+`})
+	b := readClass(t, classes, "Jumps")
+	text, lines, err := DecompileMapped(b, SiblingsBeside(filepath.Join(classes, "Jumps.class"), "Jumps"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantMappedLines(t, text, lines, map[int]string{
+		// `continue outer` from the last statement of the outer loop is the
+		// inner loop's `break`.
+		8:  "break;",
+		11: "break label",
+		13: "+ var",
+		23: "break;",
+		25: "= 20;",
+		34: "+ ",       // the jump back: the statement before it
+		41: "\"bad\"",  // the catch head: the first statement of the clause
+		46: "parseInt", // the way out past the finally: the statement before it
+	})
+}
+
 // The markers survive a formatter that moves them around: one left alone on
 // a line marks the line after it, one that maps only where no other does
 // gives way, and what is left is the text without them.

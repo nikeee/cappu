@@ -6336,6 +6336,11 @@ func (d *bodyDecompiler) blockStatement(b *block, body []Instruction, stop int) 
 	if err := d.runInstructions(body, endOf(b), b.Start); err != nil {
 		return 0, err
 	}
+	// The `break` or `continue` the goto is written as comes next, and is
+	// written at it.
+	if b.Kind == blockGoto {
+		d.pc = b.Instructions[len(b.Instructions)-1].Pc + 1
+	}
 	if b.Kind == blockEnd {
 		return exitBlock, nil
 	}
@@ -11714,7 +11719,7 @@ func decompileBody(
 	}
 	body = withHoisted(flattenStatements(d.hoisted), flattenStatements(d.statements), d.chained)
 	if lines != nil {
-		*lines = bodyLines{pcs: linePcs(body, d.statements), written: d.writtenLines}
+		*lines = bodyLines{pcs: linePcs(body, d.statements), written: d.writtenLines, instructions: instructions}
 	}
 	// Every void method ends in a `return` javac inserted; source does not.
 	if len(body) > 0 && body[len(body)-1] == "return;" {

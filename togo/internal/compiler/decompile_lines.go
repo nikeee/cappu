@@ -80,11 +80,13 @@ func (d *bodyDecompiler) noteWritten(lines []int) {
 }
 
 // bodyLines is where the lines of a decompiled body came from: the stmt.Pc
-// of each (zero for one no instruction wrote), and the lines of the code
-// written into the body (bodyDecompiler.writtenLines).
+// of each (zero for one no instruction wrote), the lines of the code written
+// into the body (bodyDecompiler.writtenLines), and the instructions of the
+// method.
 type bodyLines struct {
-	pcs     []int
-	written map[int][]int
+	pcs          []int
+	written      map[int][]int
+	instructions []Instruction
 }
 
 // linePcs is the stmt.Pc of every line of body, which withHoisted built from
@@ -127,7 +129,10 @@ func flattenStatementPcs(statements []stmt) ([]string, []int) {
 // instruction on it. One no statement was written on - part of an expression
 // a later statement holds, a lambda's body - goes to the first statement
 // written at or after the code it starts at, and failing that to the `}`,
-// which is where javac puts the `return` it adds to a void method.
+// which is where javac puts the `return` it adds to a void method. A line
+// whose code only jumps or rethrows, where no `break` or `continue` is
+// written, goes to the statement written last before it, and failing that to
+// the `}`: what comes after it runs later, often in another branch.
 func attributeLines(table []lineEntry, lines bodyLines) ([][]int, []int) {
 	perLine := make([][]int, len(lines.pcs))
 	var closing []int
@@ -159,8 +164,13 @@ func attributeLines(table []lineEntry, lines bodyLines) ([][]int, []int) {
 		}
 		assigned[entry.Line] = true
 		at := -1
+		jumps := onlyJumps(table, entry, lines.instructions)
 		for i, pc := range lines.pcs {
-			if pc != 0 && pc-1 >= entry.StartPc && (at < 0 || pc < lines.pcs[at]) {
+			switch {
+			case pc == 0:
+			case jumps && pc-1 < entry.StartPc && (at < 0 || pc > lines.pcs[at]):
+				at = i
+			case !jumps && pc-1 >= entry.StartPc && (at < 0 || pc < lines.pcs[at]):
 				at = i
 			}
 		}
@@ -175,6 +185,36 @@ func attributeLines(table []lineEntry, lines bodyLines) ([][]int, []int) {
 	}
 	slices.Sort(closing)
 	return perLine, closing
+}
+
+// onlyJumps reports whether the code of entry, up to the next row of table,
+// only jumps or throws what a local holds: a `break`, a `continue`, the jump
+// back of a loop, the rethrow that ends a `finally`. A row that lambda or
+// anonymous class lines were added as is none.
+func onlyJumps(table []lineEntry, entry lineEntry, instructions []Instruction) bool {
+	if !slices.Contains(table, entry) {
+		return false
+	}
+	end := -1
+	for _, next := range table {
+		if next.StartPc > entry.StartPc && (end < 0 || next.StartPc < end) {
+			end = next.StartPc
+		}
+	}
+	found := false
+	for i, one := range instructions {
+		if one.Pc < entry.StartPc || end >= 0 && one.Pc >= end {
+			continue
+		}
+		switch {
+		case isGotoMnemonic(one.Mnemonic), one.Mnemonic == "athrow":
+			found = true
+		case strings.HasPrefix(one.Mnemonic, "aload") && i+1 < len(instructions) && instructions[i+1].Mnemonic == "athrow":
+		default:
+			return false
+		}
+	}
+	return found
 }
 
 // lineAt is the line of the instruction at pc: the row starting last at or
