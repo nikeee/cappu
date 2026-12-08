@@ -189,9 +189,12 @@ func fakeVMListener(t *testing.T) int {
 }
 
 // A session debugs one program: a second launch or attach would leave the
-// first one's connection behind.
+// first one's connection behind. A failed one leaves nothing.
 func TestSecondLaunchOrAttachIsRefused(t *testing.T) {
 	d := startSession(t, t.TempDir(), nil)
+	if response := d.request(t, "launch", map[string]any{}); response["success"] != false {
+		t.Fatal("a launch without sources succeeded")
+	}
 	attach := map[string]any{"hostName": "127.0.0.1", "port": fakeVMListener(t)}
 	if response := d.request(t, "attach", attach); response["success"] != true {
 		t.Fatalf("attach failed: %v", response["message"])

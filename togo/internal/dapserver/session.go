@@ -108,7 +108,8 @@ type Session struct {
 	// it: a disconnect leaves it running unless asked to end it.
 	attached bool
 	// started is set by the session's launch or attach request: there is one
-	// per session, another would leave the first one's connection behind.
+	// per session, another would leave the first one's connection behind. A
+	// failed one leaves nothing and clears it.
 	// cancelAttach ends the wait of an attach for its VM.
 	started      bool
 	cancelAttach context.CancelFunc
@@ -307,7 +308,7 @@ func (s *Session) onInitialize(raw json.RawMessage) (any, error) {
 // client is asked for. Every other console is the adapter's own pipes.
 var terminalKinds = map[string]string{"integratedTerminal": "integrated", "externalTerminal": "external"}
 
-func (s *Session) onLaunch(raw json.RawMessage) (any, error) {
+func (s *Session) onLaunch(raw json.RawMessage) (_ any, err error) {
 	var args dap.LaunchArguments
 	_ = json.Unmarshal(raw, &args)
 	s.mu.Lock()
@@ -315,6 +316,11 @@ func (s *Session) onLaunch(raw json.RawMessage) (any, error) {
 	if err := s.claimProgram(); err != nil {
 		return nil, err
 	}
+	defer func() {
+		if err != nil {
+			s.started = false // nothing runs: the client may launch again
+		}
+	}()
 
 	opts := LaunchOptions{
 		VMArgs:      DebuggeeVMArgs(s.cfg, args),
@@ -328,7 +334,6 @@ func (s *Session) onLaunch(raw json.RawMessage) (any, error) {
 	var program []string
 	var mainClass string
 	title := "tests"
-	var err error
 	if args.Test {
 		if program, err = DebuggeeTestArgs(s.cfg, args); err != nil {
 			return nil, err
@@ -428,6 +433,9 @@ func (s *Session) launchInTerminal(kind string, noDebug bool, java string, progr
 	respond := s.conn.RespondLater()
 	go func() {
 		if err := s.attachTerminal(listener, request, noDebug, mainClass); err != nil {
+			s.mu.Lock()
+			s.started = false
+			s.mu.Unlock()
 			respond(nil, err)
 			return
 		}
@@ -540,6 +548,7 @@ func (s *Session) onAttach(raw json.RawMessage) (any, error) {
 			return
 		}
 		if err != nil {
+			s.started = false
 			respond(nil, fmt.Errorf("could not attach to %s: %w", address, err))
 			return
 		}
