@@ -105,10 +105,17 @@ func (s *Session) findLibrarySource(binary, rel string) (src librarySource, ok b
 			continue
 		}
 		file := filepath.Join(dir, filepath.FromSlash(binary)+".class")
-		if b, err := os.ReadFile(file); err == nil {
-			src.class = func() ([]byte, compiler.Siblings) { return b, compiler.SiblingsBeside(file, binary) }
-			return src, true
+		b, err := os.ReadFile(file)
+		if err != nil {
+			continue
 		}
+		if s.isProjectOutput(dir) {
+			// Compiled from a source of the project that sourcePathForClass did
+			// not find: no text rather than a decompiled stand-in.
+			return src, false
+		}
+		src.class = func() ([]byte, compiler.Siblings) { return b, compiler.SiblingsBeside(file, binary) }
+		return src, true
 	}
 	home := s.jdkHome()
 	if home == "" {
@@ -141,6 +148,19 @@ func (s *Session) findLibrarySource(binary, rel string) (src librarySource, ok b
 		return family[0], func(name string) ([]byte, bool) { b, ok := byName[name]; return b, ok }
 	}
 	return src, true
+}
+
+// isProjectOutput reports whether dir is a class directory the project's
+// sources compile to: the debug build's, the test launch's or `cappu test`'s
+// (an attach stands in the latter's class path).
+func (s *Session) isProjectOutput(dir string) bool {
+	testCfg := DebugTestConfig(s.cfg)
+	for _, out := range []string{DebugClassesDir(s.cfg), jtest.MainClassesDir(testCfg), jtest.TestClassesDir(testCfg), jtest.MainClassesDir(s.cfg), jtest.TestClassesDir(s.cfg)} {
+		if filepath.Clean(dir) == out {
+			return true
+		}
+	}
+	return false
 }
 
 // jarOf is the jar of the class path that holds the class binary, "" when

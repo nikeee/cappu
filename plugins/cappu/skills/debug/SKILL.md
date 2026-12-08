@@ -219,8 +219,11 @@ drops it.
 
 ## Library sources
 
-A frame whose class is not in the project's `sourcePaths` or `src/test/java`
-(a dependency, the JDK) has `source { name, sourceReference, presentationHint:
+A frame of the project's own code has `source { name, path }`: the file in
+the `sourcePaths`, `src/test/java` or what the annotation processors generated
+(`.cappu/generated-sources/sources`), also a file outside its package's
+directory; a project class whose file is gone has no `source`. A frame whose
+class is not the project's (a dependency, the JDK) has `source { name, sourceReference, presentationHint:
 "deemphasize" }` and no `path`; a decompiled one also has `origin:
 "decompiled"`. `source { sourceReference }` answers `content` (and
 `mimeType: "text/x-java"`):

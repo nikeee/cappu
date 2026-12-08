@@ -23,16 +23,17 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/nikeee/cappu/internal/build"
 	"github.com/nikeee/cappu/internal/compiler"
 	"github.com/nikeee/cappu/internal/config"
 	"github.com/nikeee/cappu/internal/dap"
 	"github.com/nikeee/cappu/internal/jdwp"
+	"github.com/nikeee/cappu/internal/processors"
 	jtest "github.com/nikeee/cappu/internal/testing"
 )
 
@@ -196,6 +197,10 @@ type Session struct {
 	sourceRefs       []librarySource
 	jdkSources       map[string]string
 	jdkImage         *compiler.JdkImage
+
+	// sourcesByName indexes the files of the source roots by file name, for
+	// a class whose file is not in its package's directory.
+	sourcesByName map[string][]string
 
 	sigCache     map[uint64]string
 	methodsCache map[uint64][]jdwp.MethodInfo
@@ -1641,12 +1646,45 @@ func (s *Session) sourcePathForClass(classID uint64, fqcn string) string {
 	if name := s.sourceFile(classID); name != "" {
 		rel = filepath.Join(filepath.Dir(rel), name)
 	}
-	// The test sources too: a test launch runs them.
-	for _, sp := range append(slices.Clone(s.cfg.CompilerOptions.SourcePaths), config.DefaultTestSourcePath) {
-		p := s.cfg.ResolvePath(filepath.Join(sp, rel))
+	roots := s.sourceRoots()
+	for _, root := range roots {
+		p := filepath.Join(root, rel)
 		if _, err := os.Stat(p); err == nil {
 			return p
 		}
 	}
+	// javac does not insist that a file sits in its package's directory: one
+	// of that name that declares the package.
+	pkg := ""
+	if i := strings.LastIndex(top, "."); i >= 0 {
+		pkg = top[:i]
+	}
+	if s.sourcesByName == nil {
+		s.sourcesByName = map[string][]string{}
+		for _, root := range roots {
+			for _, file := range build.JavaFilesIn(root) {
+				s.sourcesByName[filepath.Base(file)] = append(s.sourcesByName[filepath.Base(file)], file)
+			}
+		}
+	}
+	for _, file := range s.sourcesByName[filepath.Base(rel)] {
+		if packageOfSource(file) == pkg {
+			return file
+		}
+	}
 	return ""
+}
+
+// sourceRoots are the directories the project's classes are compiled from:
+// the sourcePaths, the test sources (a test launch runs them) and what the
+// annotation processors generated for either.
+func (s *Session) sourceRoots() []string {
+	var roots []string
+	for _, sp := range s.cfg.CompilerOptions.SourcePaths {
+		roots = append(roots, s.cfg.ResolvePath(sp))
+	}
+	return append(roots,
+		s.cfg.ResolvePath(config.DefaultTestSourcePath),
+		processors.GeneratedSourcesDir(s.cfg),
+		jtest.GeneratedTestSourcesDir(DebugTestConfig(s.cfg)))
 }

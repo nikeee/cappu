@@ -217,3 +217,63 @@ func srcZipEntry(t *testing.T, srcZip, name string) string {
 	t.Fatalf("src.zip has no java/util/%s", name)
 	return ""
 }
+
+const projectMain = `package app;
+
+public class M {
+  public static void main(String[] a) {
+    String g = gen.Greeting.text(); // GEN
+    other.Weird.w(); // WEIRD
+    Gone.g(); // GONE
+    System.out.println("done " + g);
+  }
+}
+`
+
+// The project's own classes are not library code: a class an annotation
+// processor generated shows its generated file, one whose file is not in its
+// package's directory that file, and one whose file is gone no source rather
+// than a decompiled stand-in.
+func TestDebugProjectSourcesLive(t *testing.T) {
+	d, dir := startFiles(t, map[string]string{
+		"cappu.json":                   `{}`,
+		"src/main/java/app/M.java":     projectMain,
+		"src/main/java/app/Weird.java": "package other;\n\npublic class Weird {\n  public static void w() {\n    System.out.println(\"weird\");\n  }\n}\n",
+		"src/main/java/app/Gone.java":  "package app;\n\npublic class Gone {\n  public static void g() {\n    System.out.println(\"gone\");\n  }\n}\n",
+	}, nil)
+	writeFiles(t, dir, map[string]string{".cappu/lib/processors/gen.jar": string(genProcessorJar(t))})
+	path := filepath.Join(dir, "src", "main", "java", "app", "M.java")
+	d.setBreakpoints(t, path, markerLine(t, projectMain, "GEN"), markerLine(t, projectMain, "WEIRD"), markerLine(t, projectMain, "GONE"))
+	if launch := d.request(t, "launch", map[string]any{}); launch["success"] != true {
+		t.Fatalf("launch failed: %v", launch["message"])
+	}
+	if err := os.Remove(filepath.Join(dir, "src", "main", "java", "app", "Gone.java")); err != nil {
+		t.Fatal(err)
+	}
+	d.request(t, "configurationDone", nil)
+
+	for _, c := range []struct{ frame, path string }{
+		{"gen.Greeting.text", filepath.Join(dir, ".cappu", "generated-sources", "sources", "gen", "Greeting.java")},
+		{"other.Weird.w", filepath.Join(dir, "src", "main", "java", "app", "Weird.java")},
+		{"app.Gone.g", ""},
+	} {
+		threadID, _ := d.stoppedTop(t)
+		d.request(t, "stepIn", map[string]any{"threadId": threadID})
+		_, top := d.stoppedTop(t)
+		source, _ := top["source"].(map[string]any)
+		switch {
+		case top["name"] != c.frame:
+			t.Errorf("stepped into %v, want %s", top["name"], c.frame)
+		case c.path == "" && source != nil:
+			t.Errorf("%s: source %v, want none: its file is gone", c.frame, source)
+		case c.path != "" && (source["path"] != c.path || source["sourceReference"] != nil):
+			t.Errorf("%s: source %v, want the file %s", c.frame, source, c.path)
+		}
+		d.request(t, "continue", map[string]any{"threadId": threadID})
+	}
+	d.event(t, "terminated")
+	if !strings.Contains(d.output(), "done generated!") {
+		t.Errorf("output = %q", d.output())
+	}
+	d.request(t, "disconnect", nil)
+}

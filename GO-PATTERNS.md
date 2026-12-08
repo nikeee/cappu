@@ -692,9 +692,14 @@ stay byte-comparable, like the LSP pair.
   `javacOptions` beats a plain `-g` in either order. The debug build passes
   the spelled-out form, which wins in either order.
 - **A frame outside the project gets a `sourceReference`.** `sourcePathForClass`
-  only finds files under the source paths; for anything else `librarySourceOf`
-  hands out one reference per top-level class and session, and the `source`
-  request reads the text lazily. The class's jar comes from an index of every
+  finds files under the source roots (the source paths, `src/test/java` and
+  the processors' generated sources), by package path or, since javac does
+  not insist on it, by file name and `package` declaration (an index of the
+  roots built once); for anything else `librarySourceOf` hands out one
+  reference per top-level class and session, and the `source` request reads
+  the text lazily. A class in one of the project's own class directories is
+  never decompiled: when its file is not found it has no source, not a
+  stand-in with other lines. The class's jar comes from an index of every
   class-path jar's entries, built once (`zip.OpenReader` reads only the central
   directory), not from opening jars per frame. A jar maps to its locked package
   by the path `cappu install` gives it, the package to its sources jar by
