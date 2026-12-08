@@ -18,6 +18,8 @@ import (
 
 	"github.com/nikeee/cappu/internal/compiler"
 	"github.com/nikeee/cappu/internal/config"
+	"github.com/nikeee/cappu/internal/install"
+	"github.com/nikeee/cappu/internal/packages"
 	jtest "github.com/nikeee/cappu/internal/testing"
 )
 
@@ -360,4 +362,95 @@ func TestDebugAttachSourcesLive(t *testing.T) {
 		}
 	}
 	d.request(t, "disconnect", map[string]any{"terminateDebuggee": true})
+}
+
+const attachLibCallSource = `package lib;
+
+public class Lib {
+  public static void call(Runnable r) {
+    r.run();
+  }
+}
+`
+
+const attachCallerSource = `package app;
+
+public class Caller {
+  public static void main(String[] a) throws Exception {
+    lib.Lib.call(() -> {});
+    System.out.println("ready");
+    while (true) {
+      lib.Lib.call(() -> {
+        System.out.print(""); // CB
+      });
+      Thread.sleep(20);
+    }
+  }
+}
+`
+
+// A loopback port can lead to a VM whose class path is not on this machine (a
+// container behind a forwarded port, an ssh tunnel), or the VM can run the
+// dependencies from a jar of its own (a fat jar). Either way the project's
+// installed jar, which has a sources jar, gives the library frame its source.
+func TestDebugAttachProjectJarsStandInLive(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		foreign bool
+	}{{"class path elsewhere", true}, {"fat jar", false}} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("CAPPU_PACKAGE_STORE", t.TempDir())
+			d, dir := startFiles(t, map[string]string{
+				"cappu.json":                    `{}`,
+				"src/main/java/app/Caller.java": attachCallerSource,
+				"cappu-lock.json": `{ "version": 2, "roots": {}, "packages": [
+  { "coordinates": { "groupId": "com.example", "artifactId": "lib", "version": "1.0" }, "source": "maven-central", "sha256": "" }
+] }`,
+			}, nil)
+			jar := libraryJar(t, "lib/Lib", attachLibCallSource)
+			writeFiles(t, dir, map[string]string{".cappu/lib/classes/lib-1.0.jar": string(jar)})
+			sources, _ := install.StorePathFor(packages.NewCoordinates("com.example", "lib", "1.0").WithClassifier("sources"))
+			writeFiles(t, filepath.Dir(sources), map[string]string{filepath.Base(sources): string(compiler.WriteZip([]compiler.ZipEntryInput{{Name: "lib/Lib.java", Bytes: []byte(attachLibCallSource)}}))})
+			vmJar := filepath.Join(t.TempDir(), "app", "lib", "app-all.jar")
+			writeFiles(t, filepath.Dir(vmJar), map[string]string{filepath.Base(vmJar): string(jar)})
+			vm := startExternal(t, dir, "app.Caller", "n", vmJar)
+			select {
+			case <-vm.ready:
+			case <-time.After(30 * time.Second):
+				t.Fatalf("the VM did not start: %q", vm.output())
+			}
+			if c.foreign {
+				// Lib is loaded: the path is the container's from now on, not ours.
+				if err := os.Remove(vmJar); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if attach := d.request(t, "attach", map[string]any{"port": vm.port}); attach["success"] != true {
+				t.Fatalf("attach failed: %v", attach["message"])
+			}
+			path := filepath.Join(dir, "src", "main", "java", "app", "Caller.java")
+			d.setBreakpoints(t, path, markerLine(t, attachCallerSource, "CB"))
+			d.request(t, "configurationDone", nil)
+			threadID, _ := d.stoppedTop(t)
+			d.setBreakpoints(t, path)
+			stack := d.request(t, "stackTrace", map[string]any{"threadId": threadID})
+			var libFrame map[string]any
+			for _, f := range stack["body"].(map[string]any)["stackFrames"].([]any) {
+				if frame := f.(map[string]any); frame["name"] == "lib.Lib.call" {
+					libFrame = frame
+				}
+			}
+			if libFrame == nil {
+				t.Fatal("no lib.Lib.call frame below the callback")
+			}
+			source, _ := libFrame["source"].(map[string]any)
+			if source == nil {
+				t.Fatalf("lib.Lib.call has no source")
+			}
+			if text := d.sourceText(t, source); text != attachLibCallSource {
+				t.Errorf("lib.Lib.call source %v with text %q, want the sources jar's", source, text)
+			}
+			d.request(t, "disconnect", map[string]any{"terminateDebuggee": true})
+		})
+	}
 }

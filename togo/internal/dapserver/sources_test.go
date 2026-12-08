@@ -112,14 +112,17 @@ func TestAttachedJdkSourcesNeedTheVMsVersion(t *testing.T) {
 	}
 }
 
-// An attached VM on this machine has its own class path looked in, relative
-// entries below its working directory; a remote one has the project's test
-// run's stand in.
+// An attached VM through a loopback port has the entries of its own class path
+// looked in that are on this machine, relative ones below its working
+// directory, then the project's test run's, which stands in for the rest; a
+// remote one only the latter.
 func TestAttachedClassPath(t *testing.T) {
 	s, vm := attachedTo(t)
-	vm.reply(jdwp.CSVirtualMachine, jdwp.VMClassPaths, slices.Concat(jdwpStrings("/work"), []byte{0, 0, 0, 2}, jdwpStrings("app.jar", "/libs/classes"), []byte{0, 0, 0, 0}))
+	work := t.TempDir()
+	writeFiles(t, work, map[string]string{"app.jar": ""})
+	vm.reply(jdwp.CSVirtualMachine, jdwp.VMClassPaths, slices.Concat(jdwpStrings(work), []byte{0, 0, 0, 2}, jdwpStrings("app.jar", "/in/a/container/classes"), []byte{0, 0, 0, 0}))
 	s.attachLocal = true
-	if got, want := s.attachedClassPath(), []string{filepath.Join("/work", "app.jar"), "/libs/classes"}; !slices.Equal(got, want) {
+	if got, want := s.attachedClassPath(), append([]string{filepath.Join(work, "app.jar")}, jtest.TestRuntimeClassPath(s.cfg)...); !slices.Equal(got, want) {
 		t.Errorf("local: %v, want %v", got, want)
 	}
 	s.attachLocal = false

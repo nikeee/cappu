@@ -239,9 +239,13 @@ A class found in none of them has no `source`. Breakpoints cannot be set in
 these sources. After an `attach` two things stand in for what the adapter
 cannot know for sure:
 
-- The class path: the attached VM's own (`VirtualMachine.ClassPaths`) when
-  `hostName` is this machine (`localhost`, a loopback address), else the
-  project's `cappu test` class path.
+- The class path: the entries of the attached VM's own
+  (`VirtualMachine.ClassPaths`) that exist here when `hostName` is this
+  machine (`localhost`, a loopback address), then the project's `cappu test`
+  class path, which stands in for the rest (a VM in a container behind a
+  forwarded port, or behind an ssh tunnel, has paths that are not ours). Of
+  the jars holding a class, the first whose package has a `-sources.jar` gives
+  the text, so a fat jar the VM runs does not hide the project's own.
 - The JDK: the one cappu would start `java` from, and only when its `release`
   file's `JAVA_VERSION` is the VM's version (`java.vm.version` without the
   build); otherwise JDK frames have no source, since another JDK's lines differ.

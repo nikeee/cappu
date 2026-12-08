@@ -17,6 +17,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/nikeee/cappu/internal/cli"
@@ -82,11 +83,16 @@ func (s *Session) findLibrarySource(binary, rel string) (src librarySource, ok b
 	if s.attached && s.classPath == nil {
 		s.classPath = s.attachedClassPath()
 	}
-	if jar := s.jarOf(binary); jar != "" {
-		if sources := sourcesJar(s.cfg, jar); sources != "" && zipHas(sources, rel) {
-			src.archive, src.entry = sources, rel
-			return src, true
+	if jars := s.jarsOf(binary); len(jars) > 0 {
+		// Any jar's sources jar: the first jar can be one no package maps to
+		// (a fat jar the attached VM runs), the project's own has one.
+		for _, jar := range jars {
+			if sources := sourcesJar(s.cfg, jar); sources != "" && zipHas(sources, rel) {
+				src.archive, src.entry = sources, rel
+				return src, true
+			}
 		}
+		jar := jars[0]
 		release := 0
 		if s.cfg.CompilerOptions.Release != nil {
 			release = *s.cfg.CompilerOptions.Release
@@ -155,21 +161,26 @@ func (s *Session) findLibrarySource(binary, rel string) (src librarySource, ok b
 	return src, true
 }
 
-// attachedClassPath is the class path of the VM the session attached to: its
-// own (VirtualMachine.ClassPaths) when it runs on this machine, else the
-// project's test run's, which stands in.
+// attachedClassPath is the class path of the VM the session attached to: the
+// entries of its own (VirtualMachine.ClassPaths) that are on this machine when
+// it is attached through a loopback port, then the project's test run's,
+// which stands in for the rest. A loopback port can lead elsewhere (a
+// container behind a forwarded port, an ssh tunnel), whose paths are not ours.
 func (s *Session) attachedClassPath() []string {
+	var classPath []string
 	if s.attachLocal {
-		if base, classPath, err := jdwp.ClassPaths(s.client); err == nil && len(classPath) > 0 {
-			for i, entry := range classPath {
+		if base, entries, err := jdwp.ClassPaths(s.client); err == nil {
+			for _, entry := range entries {
 				if !filepath.IsAbs(entry) {
-					classPath[i] = filepath.Join(base, entry)
+					entry = filepath.Join(base, entry)
+				}
+				if _, err := os.Stat(entry); err == nil {
+					classPath = append(classPath, entry)
 				}
 			}
-			return classPath
 		}
 	}
-	return jtest.TestRuntimeClassPath(s.cfg)
+	return append(classPath, jtest.TestRuntimeClassPath(s.cfg)...)
 }
 
 // isProjectOutput reports whether dir is a class directory the project's
@@ -185,11 +196,11 @@ func (s *Session) isProjectOutput(dir string) bool {
 	return false
 }
 
-// jarOf is the jar of the class path that holds the class binary, "" when
-// none does. The classes of every jar are indexed on first use.
-func (s *Session) jarOf(binary string) string {
+// jarsOf are the jars of the class path that hold the class binary, in class
+// path order. The classes of every jar are indexed on first use.
+func (s *Session) jarsOf(binary string) []string {
 	if s.classJars == nil {
-		s.classJars = map[string]string{}
+		s.classJars = map[string][]string{}
 		for _, entry := range s.classPath {
 			if !strings.HasSuffix(entry, ".jar") {
 				continue
@@ -199,8 +210,8 @@ func (s *Session) jarOf(binary string) string {
 				continue
 			}
 			for _, f := range r.File {
-				if name, ok := strings.CutSuffix(f.Name, ".class"); ok && s.classJars[name] == "" {
-					s.classJars[name] = entry
+				if name, ok := strings.CutSuffix(f.Name, ".class"); ok && !slices.Contains(s.classJars[name], entry) {
+					s.classJars[name] = append(s.classJars[name], entry)
 				}
 			}
 			_ = r.Close()
