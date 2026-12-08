@@ -809,6 +809,8 @@ func (e *evaluator) member(left operand, name string) (operand, error) {
 		var declaring []uint64
 		for id := typeID; id != start && id != 0; id = s.superclass(id) {
 			// A private field of a superclass is not inherited: it hides nothing.
+			// Skipped even for code in the superclass's nest, which javac lets
+			// read it: deliberate, the same rule hasMethod has for methods.
 			if slices.ContainsFunc(s.declaredFields(id), func(f jdwp.FieldInfo) bool {
 				return f.Name == name && (id == typeID || f.ModBits&jdwp.ModBitPrivate == 0)
 			}) {
