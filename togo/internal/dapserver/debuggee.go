@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 
 	"github.com/nikeee/cappu/internal/build"
 	"github.com/nikeee/cappu/internal/cli"
@@ -28,9 +29,37 @@ import (
 	jtest "github.com/nikeee/cappu/internal/testing"
 )
 
-const debugBuildClasses = ".cappu/debug-build/classes"
+// debugBuild holds the debugger's build trees, one per session (sessionConfig).
+const debugBuild = ".cappu/debug-build"
 
-func DebugClassesDir(cfg *config.Config) string { return cfg.ResolvePath(debugBuildClasses) }
+// debugBuildRoot is cfg's debug build tree: .cappu/debug-build unless
+// cfg.DebugBuildDir says otherwise.
+func debugBuildRoot(cfg *config.Config) string {
+	if cfg.DebugBuildDir != "" {
+		return cfg.DebugBuildDir
+	}
+	return debugBuild
+}
+
+func DebugClassesDir(cfg *config.Config) string {
+	return cfg.ResolvePath(filepath.Join(debugBuildRoot(cfg), "classes"))
+}
+
+// sessions numbers the sessions of the process, for their build trees.
+var sessions atomic.Int64
+
+// sessionConfig is cfg with the debug build in a tree of the session's own
+// below .cappu/debug-build, the annotation processors' output of its builds
+// too: a later session (another debugSession/start, another `cappu dap`)
+// does not rebuild the classes this one's program runs from, and no other
+// build (a build server's compile) writes where its builds write. Run
+// removes the tree when the session ends.
+func sessionConfig(cfg *config.Config) *config.Config {
+	c := *cfg
+	c.DebugBuildDir = filepath.Join(debugBuild, fmt.Sprintf("session-%d-%d", os.Getpid(), sessions.Add(1)))
+	c.GeneratedDir = filepath.Join(c.DebugBuildDir, "generated-sources")
+	return &c
+}
 
 // CompileForDebug compiles the project's sources with the build's own javac
 // arguments (compile.JavacArgs: annotation processors, -sourcepath), plus the
@@ -134,16 +163,14 @@ func ResolveMainClass(cfg *config.Config, args dap.LaunchArguments) (string, err
 	return mainClass, nil
 }
 
-// debugTestBuild is the tree a test launch builds in. Not `cappu test`'s: that
-// one, the Run test lens and the build server wipe it while the debuggee
-// runs from it. Below debug-build, which `cappu clean` removes.
-const debugTestBuild = ".cappu/debug-build/test-build"
-
 // DebugTestConfig is cfg with the test build in the test launch's own tree,
-// for DebuggeeTestArgs and the class path of the program it runs.
+// test-build in the debug build tree, for DebuggeeTestArgs and the class path
+// of the program it runs. Not `cappu test`'s: that one, the Run test lens and
+// the build server wipe it while the debuggee runs from it. Below
+// debug-build, which `cappu clean` removes.
 func DebugTestConfig(cfg *config.Config) *config.Config {
 	c := *cfg
-	c.TestBuildDir = debugTestBuild
+	c.TestBuildDir = filepath.Join(debugBuildRoot(cfg), "test-build")
 	return &c
 }
 

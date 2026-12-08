@@ -124,8 +124,22 @@ func genProcessorJar(t *testing.T) []byte {
 	})
 }
 
+// sessionTree is the one path rel below a session's own build tree
+// (.cappu/debug-build/<session>/rel) that exists.
+func sessionTree(t *testing.T, dir string, rel ...string) string {
+	t.Helper()
+	matches, _ := filepath.Glob(filepath.Join(append([]string{dir, ".cappu", "debug-build", "*"}, rel...)...))
+	if len(matches) != 1 {
+		t.Fatalf("%v below the sessions' build trees, want one %s", matches, filepath.Join(rel...))
+	}
+	return matches[0]
+}
+
 // A project that only compiles with its annotation processor can be debugged:
-// the debug build runs javac with the build's -processorpath and -s.
+// the debug build runs javac with the build's -processorpath and -s, which is
+// in the session's own tree: no other build writes it (a build server's
+// compile, another session's), and the session's build writes no other's.
+// The tree goes when the session ends.
 func TestDebugLaunchRunsAnnotationProcessors(t *testing.T) {
 	if _, err := exec.LookPath("javac"); err != nil {
 		t.Skip("javac not on PATH")
@@ -151,10 +165,21 @@ public class M {
 	if !strings.Contains(d.output(), "generated!") {
 		t.Fatalf("program output = %q", d.output())
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".cappu", "generated-sources", "sources", "gen", "Greeting.java")); err != nil {
-		t.Errorf("generated Greeting.java missing: %v", err)
+	sessionTree(t, dir, "generated-sources", "sources", "gen", "Greeting.java")
+	if _, err := os.Stat(filepath.Join(dir, ".cappu", "generated-sources")); err == nil {
+		t.Error("the debug build wrote the build's .cappu/generated-sources")
 	}
 	d.request(t, "disconnect", nil)
+	_ = d.in.(io.Closer).Close()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		left, _ := os.ReadDir(filepath.Join(dir, ".cappu", "debug-build"))
+		if len(left) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s is left behind after the session", left[0].Name())
+		}
+	}
 }
 
 const twoMains = `package app;
@@ -249,7 +274,7 @@ public class M {
 	if out := d.output(); !strings.Contains(out, "args=[-Dcappu.t=1]") {
 		t.Fatalf("JVM arguments = %q", out)
 	}
-	class, err := os.ReadFile(filepath.Join(dir, ".cappu", "debug-build", "classes", "app", "M.class"))
+	class, err := os.ReadFile(sessionTree(t, dir, "classes", "app", "M.class"))
 	if err != nil {
 		t.Fatal(err)
 	}

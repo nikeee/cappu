@@ -27,7 +27,12 @@ import (
 // generatedRoot is the derived output tree under .cappu/ (gitignored).
 const generatedRootRel = ".cappu/generated-sources"
 
+// GeneratedRoot is the processors' output tree: .cappu/generated-sources
+// unless cfg.GeneratedDir says otherwise.
 func GeneratedRoot(cfg *config.Config) string {
+	if cfg.GeneratedDir != "" {
+		return cfg.ResolvePath(cfg.GeneratedDir)
+	}
 	return cfg.ResolvePath(generatedRootRel)
 }
 

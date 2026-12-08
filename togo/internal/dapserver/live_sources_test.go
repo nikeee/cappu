@@ -253,7 +253,7 @@ func TestDebugProjectSourcesLive(t *testing.T) {
 	d.request(t, "configurationDone", nil)
 
 	for _, c := range []struct{ frame, path string }{
-		{"gen.Greeting.text", filepath.Join(dir, ".cappu", "generated-sources", "sources", "gen", "Greeting.java")},
+		{"gen.Greeting.text", sessionTree(t, dir, "generated-sources", "sources", "gen", "Greeting.java")},
 		{"other.Weird.w", filepath.Join(dir, "src", "main", "java", "app", "Weird.java")},
 		{"app.Gone.g", ""},
 	} {

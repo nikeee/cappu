@@ -434,3 +434,62 @@ func TestServerEndEndsDebugSessionsLive(t *testing.T) {
 		}
 	}
 }
+
+const apartMainSource = `package app;
+public class S {
+  public static void main(String[] a) throws Exception {
+    System.out.println("start"); // STOP
+    System.out.println("SAYS " + new Later().say());
+  }
+}
+`
+
+func laterSource(word string) string {
+	return "package app;\npublic class Later { String say() { return \"" + word + "\"; } }\n"
+}
+
+// Each debug session builds in a tree of its own: a session started after an
+// edit does not rebuild the classes an earlier one runs from, which prints
+// what it was built from. The trees go with the sessions.
+func TestDebugSessionsBuildApartLive(t *testing.T) {
+	if _, err := exec.LookPath("javac"); err != nil {
+		t.Skip("javac not available")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "src/main/java/app/S.java")
+	write(t, path, apartMainSource)
+	write(t, filepath.Join(dir, "src/main/java/app/Later.java"), laterSource("OLD"))
+	c := start(t, dir)
+	c.call("build/initialize", map[string]any{})
+	open := func() *dapClient {
+		d := startDebugSession(t, c, map[string]any{"targets": []targetID{{URI: pathToURI(dir) + "?id=main"}}})
+		d.request("initialize", map[string]any{"adapterID": "cappu"})
+		d.event("initialized")
+		d.request("setBreakpoints", map[string]any{"source": map[string]any{"path": path}, "breakpoints": []map[string]any{{"line": lineOf(t, apartMainSource, "STOP")}}})
+		d.request("launch", map[string]any{})
+		d.request("configurationDone", nil)
+		return d
+	}
+	first := open()
+	thread1, _, _ := first.stoppedAt()
+	write(t, filepath.Join(dir, "src/main/java/app/Later.java"), laterSource("NEW"))
+	second := open()
+	thread2, _, _ := second.stoppedAt()
+	for _, s := range []struct {
+		d      *dapClient
+		thread any
+		want   string
+	}{{first, thread1, "SAYS OLD"}, {second, thread2, "SAYS NEW"}} {
+		s.d.request("continue", map[string]any{"threadId": s.thread})
+		s.d.event("terminated")
+		if !strings.Contains(s.d.output, s.want) {
+			t.Errorf("output %q, want %s", s.d.output, s.want)
+		}
+	}
+	c.call("build/shutdown", nil)
+	c.send(map[string]any{"jsonrpc": "2.0", "method": "build/exit"})
+	<-c.done
+	if left, _ := os.ReadDir(filepath.Join(dir, ".cappu", "debug-build")); len(left) != 0 {
+		t.Errorf("%s is left behind after the sessions", left[0].Name())
+	}
+}

@@ -28,7 +28,7 @@ func Run(cfg *config.Config, reader io.Reader, writer io.Writer) error {
 // client's own launch arguments only noDebug counts. A nil launch is Run.
 func RunLaunch(cfg *config.Config, reader io.Reader, writer io.Writer, launch *dap.LaunchArguments) error {
 	conn := dap.NewConn(reader, writer)
-	s := NewSession(conn, cfg)
+	s := NewSession(conn, sessionConfig(cfg))
 	s.launch = launch
 	err := conn.Run()
 	s.mu.Lock()
@@ -37,6 +37,7 @@ func RunLaunch(cfg *config.Config, reader io.Reader, writer io.Writer, launch *d
 	if !disconnected {
 		_, _ = s.end(false)
 	}
+	_ = os.RemoveAll(s.cfg.ResolvePath(s.cfg.DebugBuildDir))
 	return err
 }
 

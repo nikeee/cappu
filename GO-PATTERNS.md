@@ -640,15 +640,31 @@ stay byte-comparable, like the LSP pair.
   test`, the Run test lens and the build server wipe `.cappu/test-build`
   (`CompileTests` removes `test-classes` first) while a debuggee would run
   from it, so the test launch passes `DebugTestConfig(cfg)`, a copy of the
-  config whose `TestBuildDir` (no JSON field) is
-  `.cappu/debug-build/test-build`; every path of the `testing` package
-  follows it, and `cappu clean` removes it with `debug-build`. The main
+  config whose `TestBuildDir` (no JSON field) is `test-build` in the
+  session's tree (below); every path of the `testing` package follows it,
+  and `cappu clean` removes it with `debug-build`. The main
   classes go to its `classes` through `compile.RunCompile` (resources and
   annotation processors as for `cappu test`), with `Options.DebugInfo`, which
   also forces javac like every debug build; the test classes through
   `testing.CompileTests` with `-g:source,lines,vars` in front. Frames of test
   classes find their source because `sourcePathForClass` looks in
   `src/test/java` after the `sourcePaths`.
+- **Every debug session builds in a tree of its own.** A build server opens
+  a session per `debugSession/start`, and a second `cappu dap` may run next
+  to the first: with one `.cappu/debug-build` the second launch rebuilt the
+  classes the first one's program ran from, and the debug compile wrote the
+  annotation processors' output to `.cappu/generated-sources`, as the build
+  server's own compile did at the same time. `Run`/`RunLaunch` hand the
+  session `sessionConfig(cfg)`, a copy whose `DebugBuildDir` is
+  `.cappu/debug-build/session-<pid>-<n>` and whose `GeneratedDir` (both no
+  JSON field, like `TestBuildDir`) is that tree's `generated-sources`;
+  `processors.GeneratedRoot` follows the latter, so every path of the
+  compile does. The session removes its tree when it ends. A per-session
+  tree, not the build server's build lock: `buildTarget/run` and
+  `buildTarget/test` hold that lock while their program runs, so a debug
+  launch would wait for them to end. Source lookup keeps the project's
+  `.cappu/generated-sources/sources` as a root next to the session's, for
+  the classes of an attached VM.
 - **`StdoutPipe`/`Wait` ordering:** the debuggee's stdout/stderr are pumped to DAP
   `output` events by two goroutines; a `sync.WaitGroup` waits for both to hit EOF
   **before** `cmd.Wait()` (Go forbids `Wait` before pipe reads complete).
@@ -954,8 +970,8 @@ launch of its own, which Bloop's adapter also treats as "start" (only
 `noDebug` is read). `RunLaunch` carries the request's launch into the
 session, which replaces the client's arguments with it. The handler is
 `shared` (it only reads the config) and holds no build mutex: the session
-compiles into the debug build trees, of which only the processors' generated
-sources are the build server's too, as with a `cappu dap` beside it.
+compiles into a tree of its own (see the debugger's per-session trees), which
+no build of the server writes.
 
 `workspace/reload` swaps the session's `*config.Config`, so the config is
 shared state too. The reload is one more build request (async, under the

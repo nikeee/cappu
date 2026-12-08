@@ -23,6 +23,12 @@ you drive the protocol yourself, and a runnable Node client is in
 adapter from `cappu bsp`'s `debugSession/start`, which also chooses what the
 launch runs (see the setup skill).
 
+Each session builds in a tree of its own, `.cappu/debug-build/session-<pid>-<n>`
+(its classes, what the annotation processors generate for it, a test
+launch's `test-build`), so that another session or build does not rebuild
+under its program, and removes it when the session ends. The tree of an
+adapter that was killed stays until `cappu clean`.
+
 ## When to use it
 
 Reach for DAP when the question is "what are the values at line N" and a
@@ -227,8 +233,9 @@ until the next step, which drops it.
 
 A frame of the project's own code has `source { name, path }`: the file in
 the `sourcePaths`, `src/test/java` or what the annotation processors generated
-(`.cappu/generated-sources/sources`, for the tests `generated-sources` in
-`.cappu/test-build` or `.cappu/debug-build/test-build`), also a file outside
+(`generated-sources/sources` in the session's tree or in `.cappu`, for the
+tests `generated-sources` in the session's `test-build` or in
+`.cappu/test-build`), also a file outside
 its package's directory; a project class whose file is gone has no `source`.
 A frame whose class is not the project's (a dependency, the JDK) has
 `source { name, sourceReference, presentationHint: "deemphasize" }` and no
@@ -282,7 +289,7 @@ cannot know for sure:
 
 `launch { test: true, testClass?, testMethod? }` builds like `cappu test`
 does (the main classes, then `src/test/java`, both with their local
-variables; without `noDebug`), in `.cappu/debug-build/test-build` so that a
+variables; without `noDebug`), in the session's `test-build` so that a
 `cappu test` meanwhile does not rebuild under it, and runs the JUnit console launcher under the
 debugger, over every test, the tests of `testClass` or its method
 `testMethod`. Breakpoints in test code and in the main code it calls stop as
