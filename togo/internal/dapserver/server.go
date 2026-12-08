@@ -15,11 +15,29 @@ import (
 	"github.com/nikeee/cappu/internal/dap"
 )
 
-// Run drives a DAP session over the given streams until the input closes.
+// Run drives a DAP session over the given streams until the input closes. A
+// program the client did not disconnect from by then ends as on a disconnect
+// (a launched one ends, an attached one is detached from) instead of staying
+// behind, possibly suspended, with nobody to debug it.
 func Run(cfg *config.Config, reader io.Reader, writer io.Writer) error {
+	return RunLaunch(cfg, reader, writer, nil)
+}
+
+// RunLaunch is Run for a session whose program was chosen before it began
+// (cappu bsp's debugSession/start): a launch request runs launch, and of the
+// client's own launch arguments only noDebug counts. A nil launch is Run.
+func RunLaunch(cfg *config.Config, reader io.Reader, writer io.Writer, launch *dap.LaunchArguments) error {
 	conn := dap.NewConn(reader, writer)
-	NewSession(conn, cfg)
-	return conn.Run()
+	s := NewSession(conn, cfg)
+	s.launch = launch
+	err := conn.Run()
+	s.mu.Lock()
+	disconnected := s.disconnected
+	s.mu.Unlock()
+	if !disconnected {
+		_, _ = s.end(false)
+	}
+	return err
 }
 
 // Serve starts the server over stdio.

@@ -18,6 +18,7 @@ import (
 
 	"github.com/nikeee/cappu/internal/compiler"
 	"github.com/nikeee/cappu/internal/config"
+	"github.com/nikeee/cappu/internal/dap"
 )
 
 // startFiles writes a project (paths relative to its root) to a temp dir and
@@ -50,13 +51,20 @@ func writeFiles(t *testing.T, dir string, files map[string]string) {
 // startSession starts a session on the project in dir and initializes it.
 func startSession(t *testing.T, dir string, init map[string]any) *driver {
 	t.Helper()
+	return startSessionWith(t, dir, init, nil)
+}
+
+// startSessionWith is startSession for a session whose launch requests run
+// launch (RunLaunch), nil for none.
+func startSessionWith(t *testing.T, dir string, init map[string]any, launch *dap.LaunchArguments) *driver {
+	t.Helper()
 	cfg, err := config.Load("", dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
-	go func() { _ = Run(cfg, inR, outW) }()
+	go func() { _ = RunLaunch(cfg, inR, outW, launch) }()
 	t.Cleanup(func() { _ = inW.Close() })
 	d := newDriver(inW, outR)
 	args := map[string]any{"adapterID": "cappu"}

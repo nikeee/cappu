@@ -105,6 +105,9 @@ type Session struct {
 	terminal      net.Listener
 	control       *jdwp.Client
 	disconnected  bool
+	// launch is what a launch request runs when the program was chosen before
+	// the session began (RunLaunch), nil otherwise.
+	launch *dap.LaunchArguments
 	// attached is set for a VM the session attached to instead of starting
 	// it: a disconnect leaves it running unless asked to end it. attachLocal
 	// is set when that VM runs on this machine, so its paths are ours.
@@ -330,6 +333,13 @@ func (s *Session) onLaunch(raw json.RawMessage) (_ any, err error) {
 	_ = json.Unmarshal(raw, &args)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.launch != nil {
+		// The program was chosen before the session began: the client's launch
+		// starts it, with the debugger or without.
+		noDebug := args.NoDebug
+		args = *s.launch
+		args.NoDebug = noDebug
+	}
 	if err := s.claimProgram(); err != nil {
 		return nil, err
 	}
