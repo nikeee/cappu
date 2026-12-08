@@ -2,6 +2,7 @@ package bspserver
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -192,6 +193,35 @@ func TestCompileReportsWarnings(t *testing.T) {
 	}
 	if got := published[pathToURI(test)]; !slices.Equal(got, []int{2}) {
 		t.Errorf("published for MTest.java: severities %v, want one warning", got)
+	}
+}
+
+// The compile-report counts every warning javac found: its unlocated ones
+// (-Xlint:path) and, past the 100 it prints, the total it names.
+func TestCompileReportCountsAllWarnings(t *testing.T) {
+	if _, err := exec.LookPath("javac"); err != nil {
+		t.Skip("javac not available")
+	}
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "cappu.json"), `{"compilerOptions": {"javacOptions": ["-Xlint:rawtypes", "-Xlint:path", "-processorpath", "/nonexistent/p.jar"]}}`)
+	source := "package app;\nimport java.util.*;\npublic class M {\n"
+	for i := range 150 {
+		source += fmt.Sprintf("  List f%d;\n", i)
+	}
+	write(t, filepath.Join(dir, "src/main/java/app/M.java"), source+"}\n")
+	c := start(t, dir)
+	c.call("build/initialize", map[string]any{})
+	_, notes := c.call("buildTarget/compile", map[string]any{"targets": []targetID{{URI: pathToURI(dir) + "?id=main"}}, "originId": "o"})
+	var warnings []int
+	for _, task := range taskNotes(t, notes) {
+		if task.DataKind == "compile-report" {
+			var report compileReport
+			_ = json.Unmarshal(task.Data, &report)
+			warnings = append(warnings, report.Warnings)
+		}
+	}
+	if !slices.Equal(warnings, []int{151}) {
+		t.Errorf("compile-report warnings %v, want [151]", warnings)
 	}
 }
 

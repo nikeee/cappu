@@ -35,17 +35,19 @@ func javacProject(t *testing.T, files map[string]string) (string, *config.Config
 	return dir, cfg
 }
 
-// A javac build that succeeds prints javac's warnings (here -Xlint:rawtypes)
-// the way it prints the experimental compiler's, and exits 0.
+// A javac build that succeeds prints javac's warnings (here -Xlint:rawtypes,
+// and an unlocated -Xlint:path one) the way it prints the experimental
+// compiler's, and exits 0.
 func TestCompilePrintsJavacWarnings(t *testing.T) {
 	dir, cfg := javacProject(t, map[string]string{
-		"cappu.json":               `{"compilerOptions": {"output": "classes", "javacOptions": ["-Xlint:rawtypes"]}}`,
+		"cappu.json":               `{"compilerOptions": {"output": "classes", "javacOptions": ["-Xlint:rawtypes", "-Xlint:path", "-processorpath", "/nonexistent/p.jar"]}}`,
 		"src/main/java/app/M.java": "package app;\nimport java.util.*;\npublic class M { List l; }\n",
 	})
 	code, _, stderr := runCaptured(t, func() int { return RunCompile(nil, nil, "", true, cfg) })
 	want := filepath.Join(dir, "src/main/java/app/M.java") + ":3:"
-	if code != 0 || !strings.Contains(stderr, want) || !strings.Contains(stderr, ": warning: [rawtypes] found raw type: List") {
-		t.Errorf("exit %d, stderr %q, want the raw type warning at %s", code, stderr, want)
+	if code != 0 || !strings.Contains(stderr, want) || !strings.Contains(stderr, ": warning: [rawtypes] found raw type: List") ||
+		!strings.Contains(stderr, "\nwarning: [path] bad path element \"/nonexistent/p.jar\"") {
+		t.Errorf("exit %d, stderr %q, want the raw type warning at %s and the path warning", code, stderr, want)
 	}
 }
 

@@ -102,3 +102,62 @@ func TestParseJavacFailure(t *testing.T) {
 		t.Errorf("warnings only: %+v", got)
 	}
 }
+
+// javac's unlocated warnings ("warning: [options] ...") are warnings without
+// a file, and so is the line under a list it capped (-Xmaxwarns, 100 by
+// default), whose total Counts reports instead of the warnings shown.
+func TestParseJavacWarningsUnlocatedAndCapped(t *testing.T) {
+	stderr := "" +
+		"warning: [options] source value 8 is obsolete and will be removed in a future release\n" +
+		"/p/M.java:3: warning: [rawtypes] found raw type: List\n" +
+		"  List l;\n" +
+		"  ^\n" +
+		"  missing type arguments for generic class List<E>\n" +
+		"100 warnings\n" +
+		"only showing the first 100 warnings, of 153 total; use -Xmaxwarns if you would like to see more\n" +
+		"Note: Some input files use unchecked or unsafe operations.\n"
+	got := ParseJavacWarnings(stderr)
+	want := []CompileDiagnostic{
+		{Severity: "warning", Message: "[options] source value 8 is obsolete and will be removed in a future release"},
+		{Severity: "warning", File: "/p/M.java", Line: 3, Column: 3, Message: "[rawtypes] found raw type: List"},
+		{Severity: "warning", Message: "only showing the first 100 warnings, of 153 total; use -Xmaxwarns if you would like to see more"},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("ParseJavacWarnings =\n%+v\nwant\n%+v", got, want)
+	}
+	if errors, warnings := Counts(got); errors != 0 || warnings != 153 {
+		t.Errorf("Counts = %d errors, %d warnings, want 0 and 153", errors, warnings)
+	}
+	if errors, warnings := Counts(got[:2]); errors != 0 || warnings != 2 {
+		t.Errorf("Counts of an uncapped list = %d errors, %d warnings, want 0 and 2", errors, warnings)
+	}
+}
+
+// A failed run keeps the unlocated warnings too, out of its reason, and the
+// line under a capped list of errors counts for Counts.
+func TestParseJavacFailureUnlocatedAndCapped(t *testing.T) {
+	stderr := "" +
+		"warning: [path] bad path element \"/x.jar\": no such file or directory\n" +
+		"/p/M.java:1: error: cannot find symbol\n" +
+		"  int x = y;\n" +
+		"          ^\n" +
+		"100 errors\n" +
+		"only showing the first 100 errors, of 150 total; use -Xmaxerrs if you would like to see more\n" +
+		"1 warning\n"
+	got := ParseJavacFailure(stderr, "javac failed")
+	want := []CompileDiagnostic{
+		{Severity: "warning", Message: "[path] bad path element \"/x.jar\": no such file or directory"},
+		{Severity: "error", File: "/p/M.java", Line: 1, Column: 11, Message: "cannot find symbol"},
+		{Severity: "error", Message: "only showing the first 100 errors, of 150 total; use -Xmaxerrs if you would like to see more"},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("ParseJavacFailure =\n%+v\nwant\n%+v", got, want)
+	}
+	if errors, warnings := Counts(got); errors != 150 || warnings != 1 {
+		t.Errorf("Counts = %d errors, %d warnings, want 150 and 1", errors, warnings)
+	}
+	werror := "warning: [path] bad path element \"/x.jar\": no such file or directory\nerror: warnings found and -Werror specified\n1 error\n1 warning\n"
+	if got := ParseJavacFailure(werror, "javac failed"); len(got) != 2 || got[1] != (CompileDiagnostic{Severity: "error", Message: "warnings found and -Werror specified"}) {
+		t.Errorf("-Werror over an unlocated warning: %+v", got)
+	}
+}
