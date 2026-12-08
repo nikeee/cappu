@@ -76,7 +76,7 @@ Not a field: `quiet`. Use `cappu compile -q`.
 
 | Field | Type | Default | Notes |
 |---|---|---|---|
-| `outputFormat` | `"text"` \| `"junit"` | `"text"` | `junit` additionally writes JUnit XML into `reportsDir`; the text summary always streams to stdout |
+| `outputFormat` | `"text"` \| `"junit"` | `"text"` | `junit` additionally writes JUnit XML into `reportsDir` (not from a debug test launch); the text summary always streams to stdout |
 | `reportsDir` | string | `"./dist/test-results"` | |
 | `coverage` | boolean | `false` | attaches the JaCoCo agent and writes `jacoco.exec` into `reportsDir` |
 | `jvmArgs` | string[] | `[]` | JVM arguments of the test JVM (`-Xmx1g`, `-Dkey=value`, `--add-opens=...`, `-javaagent:...`), one array entry per argument, for `cappu test` and BSP `buildTarget/test`; `cappu test --jvm-arg=<arg>` values and a BSP request's `jvmOptions` come after them. An entry must not be empty |

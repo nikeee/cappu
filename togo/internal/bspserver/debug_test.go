@@ -501,3 +501,49 @@ func TestDebugSessionsBuildApartLive(t *testing.T) {
 		t.Errorf("%s is left behind after the sessions", left[0].Name())
 	}
 }
+
+// A debug session on the test target writes no JUnit reports, whatever
+// testOptions.outputFormat says: the project's reportsDir is the one
+// buildTarget/test empties before its run and reads back after it, and
+// nobody reads the reports of a debug run, whose results arrive as output.
+func TestDebugTestSessionWritesNoReportsLive(t *testing.T) {
+	if _, err := exec.LookPath("javac"); err != nil {
+		t.Skip("javac not available")
+	}
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "cappu.json"), `{"testOptions": {"outputFormat": "junit"}}`)
+	cfg, err := config.Load("", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	launcher, err := jtest.ConsoleLauncherJar(cfg)
+	if err != nil {
+		t.Skipf("could not fetch the console launcher: %v", err)
+	}
+	jar, err := os.ReadFile(launcher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "src/main/java/app/Calc.java"), debugCalcSource)
+	write(t, filepath.Join(dir, "src/test/java/app/CalcTest.java"), debugCalcTestSource)
+	write(t, filepath.Join(dir, ".cappu/lib/test-classes/junit.jar"), string(jar))
+	c := start(t, dir)
+	c.call("build/initialize", map[string]any{})
+	d := startDebugSession(t, c, map[string]any{
+		"targets":  []targetID{{URI: pathToURI(dir) + "?id=test"}},
+		"dataKind": "scala-test-suites",
+		"data":     []string{"app.CalcTest"},
+	})
+	d.request("initialize", map[string]any{"adapterID": "cappu"})
+	d.event("initialized")
+	d.request("launch", map[string]any{})
+	d.request("configurationDone", nil)
+	d.event("terminated")
+	d.request("disconnect", nil)
+	if !strings.Contains(d.output, "RAN adds") {
+		t.Fatalf("output %q, want the tests run", d.output)
+	}
+	if reports, _ := filepath.Glob(filepath.Join(cfg.ResolvePath(cfg.TestOptions.ReportsDir), "TEST-*.xml")); len(reports) != 0 {
+		t.Errorf("the debug run wrote %v into the project's reportsDir", reports)
+	}
+}

@@ -176,10 +176,14 @@ func ResolveMainClass(cfg *config.Config, args dap.LaunchArguments, advice strin
 // test-build in the debug build tree, for DebuggeeTestArgs and the class path
 // of the program it runs. Not `cappu test`'s: that one, the Run test lens and
 // the build server wipe it while the debuggee runs from it. Below
-// debug-build, which `cappu clean` removes.
+// debug-build, which `cappu clean` removes. A test launch writes no JUnit
+// reports, whatever testOptions.outputFormat says: the reportsDir is the one
+// `cappu test` and the build server's buildTarget/test clear and read back,
+// and the launch's results arrive as output.
 func DebugTestConfig(cfg *config.Config) *config.Config {
 	c := *cfg
 	c.TestBuildDir = filepath.Join(debugBuildRoot(cfg), "test-build")
+	c.TestOptions.OutputFormat = "text"
 	return &c
 }
 

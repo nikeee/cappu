@@ -299,7 +299,9 @@ debugger, over every test, the tests of `testClass` or its method
 usual, and the frames of test classes show their `src/test/java` source.
 
 - `exited { exitCode }` is the launcher's: `0` when every test passed, `1`
-  when one failed. Its report arrives as `output` events.
+  when one failed. Its report arrives as `output` events; it writes no JUnit
+  XML, whatever `testOptions.outputFormat` says (`reportsDir` belongs to
+  `cappu test` and the build server's test runs).
 - `vmArgs` come after `testOptions.jvmArgs` (not `runOptions.jvmArgs`), `env`
   over `testOptions.env`; `cwd`, `noDebug` and `console` work as for a main
   class. `mainClass`, `args`, `classPath` and `stopOnEntry` do not apply.
