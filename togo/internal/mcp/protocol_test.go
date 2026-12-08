@@ -430,6 +430,24 @@ func TestMcpCancelledCallIsNotAnswered(t *testing.T) {
 	}
 }
 
+// A cancelled project tool is let go at once although its package source still
+// waits, so Run returns at EOF without waiting for the network.
+func TestMcpCancelledProjectCallLetsGo(t *testing.T) {
+	c, source, server := startBlockingServer(t)
+	t.Cleanup(func() { close(source.release) })
+	cancelled := c.send(t, "tools/call", searchPackagesCall(nil))
+	<-source.entered
+	c.write(t, map[string]any{"method": "notifications/cancelled", "params": map[string]any{"requestId": cancelled}})
+	c.request(t, "ping", nil)
+	waitIdle(t, server)
+	_ = c.in.Close()
+	select {
+	case <-c.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run still waits at EOF for the cancelled call")
+	}
+}
+
 // A call that is cancelled while it waits for the server lock does no work.
 func TestMcpCancelledWhileQueuedDoesNotRun(t *testing.T) {
 	server := NewServer(nil)
@@ -470,7 +488,7 @@ func TestMcpProgressNotifications(t *testing.T) {
 	for len(c.notifications) < 3 {
 		c.read(t)
 	}
-	last := 0.0
+	last := -1.0
 	for _, n := range c.notifications {
 		params, _ := n["params"].(map[string]any)
 		progress, _ := params["progress"].(float64)
@@ -498,6 +516,33 @@ func TestMcpProgressNotifications(t *testing.T) {
 	c.request(t, "ping", nil)
 	if len(c.notifications) != 0 {
 		t.Errorf("progress without a token: %v", c.notifications)
+	}
+}
+
+// With a progressToken a call reports its start at once and its end, with the
+// total, right before the response, however short it is.
+func TestMcpProgressStartAndFinish(t *testing.T) {
+	previous := progressInterval
+	progressInterval = time.Hour
+	t.Cleanup(func() { progressInterval = previous })
+
+	c := startMcpTestServer(t, nil)
+	c.request(t, "tools/call", map[string]any{
+		"name":      "search_symbols",
+		"arguments": map[string]any{"query": "java.lang.String"},
+		"_meta":     map[string]any{"progressToken": 3},
+	})
+	// Both went out before the response, so both are read by now.
+	if len(c.notifications) != 2 {
+		t.Fatalf("notifications = %v, want a start and a finish", c.notifications)
+	}
+	start, _ := c.notifications[0]["params"].(map[string]any)
+	finish, _ := c.notifications[1]["params"].(map[string]any)
+	if start["progressToken"] != 3.0 || start["progress"] != 0.0 || start["total"] != nil || !strings.Contains(start["message"].(string), "search_symbols") {
+		t.Errorf("start = %v", start)
+	}
+	if finish["progressToken"] != 3.0 || finish["progress"] != 1.0 || finish["total"] != 1.0 || !strings.Contains(finish["message"].(string), "search_symbols") {
+		t.Errorf("finish = %v", finish)
 	}
 }
 

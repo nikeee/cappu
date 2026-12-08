@@ -945,6 +945,33 @@ are spelled out although the spec gives them meaning only next to
 that reads them anyway. `openWorldHint` is true for the six project tools,
 `dependency_tree` included, since it resolves from the package sources.
 
+Tool calls run on goroutines of their own, and so does `tools/list`, which
+waits for the lock that a ping must not wait for. `Server.mu` covers
+everything that touches the programs, as the compiler front end is not
+goroutine-safe; a project tool takes the `ProjectTools` pointer under it and
+does its network work outside. The read loop registers a call by id before it
+reads the next line, so a `notifications/cancelled` right behind it finds the
+call; a second call under an id that is still running is refused (-32600),
+since neither the client nor a cancellation could tell the two apart. A
+cancelled call is never answered. One that still waits for the lock does no
+work; a language tool already running finishes (the checker cannot be
+interrupted) and its result is dropped. A project tool waits on the network,
+which takes no context: as `install.SourcesJar` does for BSP, it runs on a
+goroutine of its own and the call selects on it and `ctx.Done()`, so a
+cancelled one is let go at once and its fetch finishes in the background.
+Otherwise `Run`, which waits at EOF for the calls in flight so that piped-in
+requests are all answered, would wait for an answer nobody reads, as long as
+the `httpx` transport timeouts allow. With a `progressToken` the call reports
+progress 0 when it starts, one more every `progressInterval` (no tool knows how
+far along it is, so the count is a heartbeat that keeps a client's timeout
+from firing on a slow `audit`), and a last one with `total` set to it right
+before the response. The reports go out from a goroutine of their own, the
+first too: written from the call's goroutine, a client that reads late (an
+`io.Pipe` in the tests reads nothing until asked) would hold up the call.
+Whether a call is answered is decided once, when it returns
+(`ctx.Err() == nil`), and that one decision sends or skips both the last
+report and the response, so no report follows a cancellation or a response.
+
 ## Source formatter (src/format -> internal/format)
 
 The google-java-format-compatible formatter (nikeee/cappu#24) is a Wadler/Leijen

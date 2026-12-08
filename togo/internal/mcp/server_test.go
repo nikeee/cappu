@@ -27,6 +27,8 @@ type mcpTestClient struct {
 	// the notifications the server sent, in order.
 	responses     map[int]map[string]any
 	notifications []map[string]any
+	// done is closed when the server's Run returns.
+	done chan struct{}
 }
 
 func startMcpTestServer(t *testing.T, cfg *config.Config) *mcpTestClient {
@@ -38,9 +40,10 @@ func serveMcpTestServer(t *testing.T, server *Server) *mcpTestClient {
 	t.Helper()
 	cin, sin := io.Pipe()
 	sout, cout := io.Pipe()
-	go func() { _ = server.Run(cin, cout) }()
+	done := make(chan struct{})
+	go func() { _ = server.Run(cin, cout); close(done) }()
 	t.Cleanup(func() { _ = sin.Close(); _ = sout.Close() })
-	return &mcpTestClient{in: sin, out: bufio.NewReader(sout), responses: map[int]map[string]any{}}
+	return &mcpTestClient{in: sin, out: bufio.NewReader(sout), responses: map[int]map[string]any{}, done: done}
 }
 
 func (c *mcpTestClient) write(t *testing.T, msg map[string]any) {

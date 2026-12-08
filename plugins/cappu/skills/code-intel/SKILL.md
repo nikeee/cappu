@@ -24,6 +24,9 @@ and comments.
   and the tools appear (`notifications/tools/list_changed`); no restart. The
   17 language and file tools always exist.
 - Calls run concurrently: a slow `audit` does not hold up `find_references`.
+  A cancelled call is not answered, and a cancelled project tool lets go at
+  once. A client that sends a `progressToken` hears when the call starts, every
+  second while it runs, and when it finishes.
   All tools are annotated read-only, and a client on protocol 2025-06-18 or
   later also gets each result as `structuredContent` with a declared
   `outputSchema` (the server answers a later revision with 2025-06-18).

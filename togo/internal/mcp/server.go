@@ -800,9 +800,9 @@ func (s *Server) handleToolsList(req mcpRequest) {
 
 // handleToolCall runs one tool call and answers it, unless the client
 // cancelled it meanwhile: then it gets no response. A cancelled call that
-// still waits for the lock does no work; one that is already running finishes
-// (neither the checker nor the package sources can be interrupted) and its
-// result is dropped.
+// still waits for the lock does no work, and a project tool is let go at once
+// (see callTool); a language tool that is already running finishes (the
+// checker cannot be interrupted) and its result is dropped.
 func (s *Server) handleToolCall(ctx context.Context, req mcpRequest) {
 	var params struct {
 		Name      string          `json:"name"`
@@ -814,9 +814,11 @@ func (s *Server) handleToolCall(ctx context.Context, req mcpRequest) {
 	sj(req.Params, &params)
 	stopProgress := s.reportProgress(ctx, params.Meta.ProgressToken, params.Name)
 	result, err := s.callTool(ctx, params.Name, params.Arguments)
-	stopProgress()
+	// Decided once, for the last progress report and the response alike.
+	answered := ctx.Err() == nil
+	stopProgress(answered)
 	switch {
-	case ctx.Err() != nil:
+	case !answered:
 	case err != nil:
 		s.replyError(req.ID, -32602, err.Error())
 	default:
@@ -852,7 +854,26 @@ func (s *Server) callTool(ctx context.Context, name string, args json.RawMessage
 		if t.project != nil {
 			project := s.project
 			unlock()
-			data, err = t.project(project, args)
+			// The package sources take no context. Like install.SourcesJar
+			// for BSP, the call waits for the tool or the cancellation,
+			// whichever comes first, and a cancelled tool finishes in the
+			// background, its result dropped: neither the client nor Run at
+			// EOF waits for a request nobody reads the answer of.
+			type outcome struct {
+				data any
+				err  error
+			}
+			done := make(chan outcome, 1)
+			go func() {
+				data, err := t.project(project, args)
+				done <- outcome{data, err}
+			}()
+			select {
+			case o := <-done:
+				data, err = o.data, o.err
+			case <-ctx.Done():
+				return nil, nil
+			}
 		} else {
 			if t.usesProgram {
 				s.refresh()
@@ -872,34 +893,49 @@ func (s *Server) callTool(ctx context.Context, name string, args json.RawMessage
 }
 
 // reportProgress sends notifications/progress for a call whose client passed
-// a progressToken, every progressInterval until the call is cancelled or the
-// returned stop is called (which is before the call is answered: a token is
-// only valid while its request runs). No tool knows how far along it is, so the progress is the
-// count of intervals the call has been running: a sign of life that lets the
-// client keep a slow `audit` from timing out.
-func (s *Server) reportProgress(ctx context.Context, token json.RawMessage, name string) (stop func()) {
+// a progressToken: progress 0 when the call starts, one more every
+// progressInterval until the call is cancelled or the returned stop is
+// called, and for a call that is answered a last one with the total, which
+// stop sends before the response (a token is only valid while its request
+// runs). No tool knows how far along it is, so the progress counts the
+// reports: a sign of life that lets the client keep a slow `audit` from
+// timing out.
+func (s *Server) reportProgress(ctx context.Context, token json.RawMessage, name string) (stop func(answered bool)) {
 	if len(token) == 0 || string(token) == "null" {
-		return func() {}
+		return func(bool) {}
+	}
+	report := func(params map[string]any) {
+		params["progressToken"] = token
+		s.notify("notifications/progress", params)
 	}
 	done := make(chan struct{})
+	progress := 0
 	var reporter sync.WaitGroup
+	// The reports go out from a goroutine of their own, the first one too,
+	// so a client that is slow to read holds up none of the call's work.
 	reporter.Go(func() {
+		report(map[string]any{"progress": 0, "message": name + " started"})
 		ticker := time.NewTicker(progressInterval)
 		defer ticker.Stop()
-		for progress := 1; ; progress++ {
+		for {
 			select {
 			case <-done:
 				return
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				s.notify("notifications/progress", map[string]any{"progressToken": token, "progress": progress, "message": name + " is running"})
+				progress++
+				report(map[string]any{"progress": progress, "message": name + " is running"})
 			}
 		}
 	})
-	return func() {
+	return func(answered bool) {
 		close(done)
 		reporter.Wait()
+		if answered {
+			progress++
+			report(map[string]any{"progress": progress, "total": progress, "message": name + " finished"})
+		}
 	}
 }
 
