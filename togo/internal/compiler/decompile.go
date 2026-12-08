@@ -8765,14 +8765,27 @@ func (d *bodyDecompiler) conditional(b *block, stop int) (int, error) {
 		merge = exitBlock
 	}
 
-	if merge != exitBlock {
-		value, found, err := d.tryTernary(condition, whenTrue, whenFalse, merge)
+	// Inside a loop the arms of a `?:` returned from it - `return c ? a : b;` -
+	// meet at the `return`, past the loop's body, where its merge points end:
+	// the method's say where. Only a `return` of the value and nothing else:
+	// what goes on from there is not the loop's to write.
+	valueMerge := merge
+	if merge == exitBlock {
+		if outer, ok := d.methodFollowOf[b.Start]; ok {
+			if r := d.blocks[outer]; r != nil && len(r.Instructions) == 1 &&
+				isBlockEndMnemonic(r.Instructions[0].Mnemonic) && len(r.Instructions[0].Mnemonic) == len("ireturn") {
+				valueMerge = outer
+			}
+		}
+	}
+	if valueMerge != exitBlock {
+		value, found, err := d.tryTernary(condition, whenTrue, whenFalse, valueMerge)
 		if err != nil {
 			return 0, err
 		}
 		if found {
 			d.push(value)
-			return merge, nil
+			return valueMerge, nil
 		}
 	}
 	// An arm that flows into the other one is an `if` without an `else`: the

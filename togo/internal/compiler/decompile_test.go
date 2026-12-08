@@ -1568,6 +1568,43 @@ func TestDecompileWritesConditionalOperandsInARowInATernaryArm(t *testing.T) {
 	wantNoText(t, source, "cappu:")
 }
 
+// A `?:` returned from inside a loop has its arms meet at the `return`, past
+// the loop's body: where the loop's own merge points end, the method's say
+// where the value goes (#75). Only for a `return`: a `?:` assigned before a
+// `break` still meets past the loop, where the code that follows is not the
+// loop's to write.
+func TestDecompileWritesATernaryReturnedInsideALoop(t *testing.T) {
+	source := roundTrip(t, "Returned", `public class Returned {
+  static boolean bit(char[] g, int pt) {
+    for (int i = 0; i < g.length; i++) { if (pt <= g[i]) return (g[i] & 2) != 0; }
+    return true;
+  }
+  static int pick(int[] g, int pt) {
+    int i = 0;
+    while (i < g.length) { if (pt <= g[i]) return g[i] > 2 ? 7 : 8; i++; }
+    return 0;
+  }
+  static boolean pairs(char[] g, int pt) {
+    if (g.length > 0) {
+      for (int i = 0; i < g.length; i += 2) {
+        if (pt <= g[i]) return (g[i + 1] & 2) != 0;
+      }
+      return true;
+    }
+    return pt > 3;
+  }
+  public static void main(String[] args) {
+    char[] g = {5, 2, 9, 0};
+    System.out.println(bit(g, 3) + " " + bit(g, 7) + " " + bit(g, 12) + " " + pick(new int[] {1, 5, 2}, 4) + " " +
+        pick(new int[] {1, 2}, 2) + " " + pick(new int[0], 1) + " " + pairs(g, 3) + " " + pairs(g, 7) + " " +
+        pairs(new char[0], 4));
+  }
+}
+`)
+	wantText(t, source, "return (arg0[var2] & 2) != 0;", "return arg0[var2] > 2 ? 7 : 8;")
+	wantNoText(t, source, "cappu:")
+}
+
 // `null` is of every reference type: `T x = null; ... x = get();` is one
 // variable, typed by the first real value, and `x = null` later does not begin
 // another one. Without a debug table the store's type was all a slot had to go
