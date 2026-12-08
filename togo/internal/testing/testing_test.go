@@ -145,8 +145,17 @@ func TestTestRuntimeOnlyIsOnTheRunClasspathOnly(t *testing.T) {
 // testAnnotationProcessor jars are the test compile's processor path, and
 // their sources go to a directory of their own; without any the test compile
 // gets neither.
+// The test compile runs the testAnnotationProcessor jars only: an
+// annotationProcessor jar is on neither its processor path nor its classpath.
 func TestCompileTestsArgsTestProcessors(t *testing.T) {
 	cfg := project(t)
+	mainProcessor := filepath.Join(cfg.ResolvePath(config.DefaultProcessorPath), "main-proc.jar")
+	if err := os.MkdirAll(filepath.Dir(mainProcessor), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mainProcessor, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if args := CompileTestsArgs(cfg, nil); slices.Contains(args, "-processorpath") || slices.Contains(args, "-s") {
 		t.Errorf("no test processors: %v", args)
 	}
@@ -166,6 +175,9 @@ func TestCompileTestsArgsTestProcessors(t *testing.T) {
 	}
 	if i := indexOf(args, "-s"); i < 0 || args[i+1] != GeneratedTestSourcesDir(cfg) {
 		t.Errorf("-s in %v, want %q", args, GeneratedTestSourcesDir(cfg))
+	}
+	if strings.Contains(strings.Join(args, " "), "main-proc.jar") {
+		t.Errorf("the annotationProcessor jar is in the test compile: %v", args)
 	}
 }
 

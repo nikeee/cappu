@@ -83,6 +83,11 @@ multi-module reactor, Kotlin or WAR support. `cappu config-schema` prints the sc
   `annotationProcessor`. Immutables: `org.immutables:value` in both. A
   processor only the tests need goes under `testAnnotationProcessor`
   (`.cappu/lib/test-processors`, the test compile's processor path only).
+  `annotationProcessor` never runs on the test compile, so a processor both
+  compiles need (Lombok used in tests too) goes under both. Once any
+  `testAnnotationProcessor` is installed, the test compile passes
+  `-processorpath`, and javac no longer finds processors on the test
+  classpath (Lombok under `compileOnly`, on JDK 22 and older), like Gradle.
 - **JUnit engines** and other jars only the test run needs (never referenced
   by test code) go under `dependencies.testRuntimeOnly`
   (`.cappu/lib/test-runtime-only`): on the launcher's classpath, off the test
