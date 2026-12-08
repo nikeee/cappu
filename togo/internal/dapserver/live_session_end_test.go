@@ -125,3 +125,63 @@ func TestClosedConnectionEndsTheProgramLive(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 }
+
+const parentSource = `package app;
+public class M {
+  public static void main(String[] a) throws Exception {
+    String java = System.getProperty("java.home") + "/bin/java";
+    new ProcessBuilder(java, "-cp", System.getProperty("java.class.path"), "app.Child", a[0]).inheritIO().start();
+    System.out.println("started");
+    while (true) Thread.sleep(100);
+  }
+}
+`
+
+const childSource = `package app;
+public class Child {
+  public static void main(String[] a) throws Exception {
+    java.nio.file.Files.writeString(java.nio.file.Path.of(a[0]), "" + ProcessHandle.current().pid());
+    Thread.sleep(60_000);
+  }
+}
+`
+
+// A process the program started with its own output (inheritIO) keeps the
+// output pipes open after the program is killed: the disconnect does not wait
+// for it, a client gives up after two seconds (VS Code), and the program's
+// build tree goes.
+func TestDisconnectDoesNotWaitForTheProgramsChildLive(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	d, dir := startFiles(t, map[string]string{
+		"cappu.json":                   `{}`,
+		"src/main/java/app/M.java":     parentSource,
+		"src/main/java/app/Child.java": childSource,
+	}, nil)
+	if launch := d.request(t, "launch", map[string]any{"mainClass": "app.M", "args": []string{pidFile}}); launch["success"] != true {
+		t.Fatalf("launch failed: %v", launch["message"])
+	}
+	d.request(t, "configurationDone", nil)
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(50 * time.Millisecond) {
+		if b, err := os.ReadFile(pidFile); err == nil && len(b) > 0 {
+			if pid, err := strconv.Atoi(string(b)); err == nil {
+				t.Cleanup(func() {
+					if p, err := os.FindProcess(pid); err == nil {
+						_ = p.Kill()
+					}
+				})
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the child did not start")
+		}
+	}
+	start := time.Now()
+	d.request(t, "disconnect", nil)
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("the disconnect was answered after %v", took)
+	}
+	if left, _ := os.ReadDir(filepath.Join(dir, ".cappu", "debug-build")); len(left) != 0 {
+		t.Errorf("%s is left behind after the disconnect", left[0].Name())
+	}
+}

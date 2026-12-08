@@ -665,10 +665,13 @@ stay byte-comparable, like the LSP pair.
   and before the disconnect is answered: VS Code never closes the adapter's
   stdin, it ends the adapter right after that answer (SIGTERM, `taskkill /F`
   on Windows), so a cleanup after `conn.Run` never ran there. `cappu dap`
-  also turns the first SIGTERM or SIGINT into the end of its input
+  also turns the first SIGTERM, SIGINT or SIGHUP into the end of its input
   (`endOnSignal`, an `io.Pipe` in front of stdin or the TCP connection), so
   a signal without a disconnect ends the session as a closed input does:
-  the launched program ends and its tree goes. The session
+  the launched program ends and its tree goes. It then exits with 128 plus
+  the signal's number, as a shell reports a process the signal ended; VS
+  Code treats that like the null exit code a SIGTERM kill gave before (any
+  code but 0 is an adapter that did not exit by itself). The session
   keeps the path it made and removes nothing without one (an empty path
   would resolve to the project). A per-session tree, not the build server's
   build lock: `buildTarget/run` and `buildTarget/test` hold that lock while
@@ -679,7 +682,11 @@ stay byte-comparable, like the LSP pair.
   session's, for the classes of an attached VM.
 - **`StdoutPipe`/`Wait` ordering:** the debuggee's stdout/stderr are pumped to DAP
   `output` events by two goroutines; a `sync.WaitGroup` waits for both to hit EOF
-  **before** `cmd.Wait()` (Go forbids `Wait` before pipe reads complete).
+  **before** `cmd.Wait()` (Go forbids `Wait` before pipe reads complete). EOF
+  comes when every writer is gone, and a process the program started with
+  its output (`inheritIO`) is one: after killing the program, `Session.end`
+  closes the read ends itself, so the pumps end and the wait for the program
+  ends once it is reaped, not when that process ends.
 - **A reverse request cannot be awaited on the read goroutine.** `runInTerminal`
   goes from the adapter to the client, and the client's response is read by
   `Conn.Run`, the goroutine every handler runs on: a handler that waits for it

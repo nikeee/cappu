@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -491,32 +492,41 @@ func (c *dapCmd) Run(a *appState) error {
 		defer func() { _ = conn.Close() }()
 		in, out = conn, conn
 	}
-	if serr := dapserver.Run(cfg, endOnSignal(in), out); serr != nil {
+	in, caught := endOnSignal(in)
+	if serr := dapserver.Run(cfg, in, out); serr != nil {
 		fmt.Fprintln(os.Stderr, "cappu:", serr)
 		return exit(1)
+	}
+	if sig, ok := caught().(syscall.Signal); ok {
+		return exit(128 + int(sig)) // as a shell reports a process the signal ended
 	}
 	return exit(0)
 }
 
-// endOnSignal is r until SIGTERM or SIGINT arrives, then at its end: a client
-// that ends `cappu dap` with a signal (VS Code sends SIGTERM after the
-// disconnect is answered, it never closes stdin) ends the session as a closed
-// input does, so the program it launched ends and its build tree goes. A
-// second signal is not caught.
-func endOnSignal(r io.Reader) io.Reader {
+// endOnSignal is r until SIGTERM, SIGINT or SIGHUP (the terminal closed)
+// arrives, then at its end: a client that ends `cappu dap` with a signal (VS
+// Code sends SIGTERM after the disconnect is answered, it never closes stdin)
+// ends the session as a closed input does, so the program it launched ends
+// and its build tree goes. caught is the signal, nil before one. A second
+// signal is not caught.
+func endOnSignal(r io.Reader) (in io.Reader, caught func() os.Signal) {
 	pr, pw := io.Pipe()
 	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, syscall.SIGTERM, os.Interrupt)
+	signal.Notify(signals, syscall.SIGTERM, os.Interrupt, syscall.SIGHUP)
+	var got atomic.Value
 	go func() {
 		_, err := io.Copy(pw, r)
 		_ = pw.CloseWithError(err)
 	}()
 	go func() {
-		<-signals
+		got.Store(<-signals)
 		signal.Stop(signals)
 		_ = pw.Close()
 	}()
-	return pr
+	return pr, func() os.Signal {
+		sig, _ := got.Load().(os.Signal)
+		return sig
+	}
 }
 
 // The build server (nikeee/cappu#48) exposes the project as BSP build targets
