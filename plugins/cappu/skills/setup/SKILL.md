@@ -166,6 +166,29 @@ into the package store (`CAPPU_PACKAGE_STORE`), skipping those without one
 `buildTarget/cleanCache` runs `cappu clean` for the whole project, whichever
 target it names.
 
+The server debugs too (`debugProvider` `languageIds: ["java"]`, `canDebug`
+on both targets). `debugSession/start { targets: [one target], dataKind?,
+data? }` answers `{ uri: "tcp://127.0.0.1:<port>" }`, where cappu's debug
+adapter (the one `cappu dap` runs, see the debug skill) takes one connection
+within 60 seconds and serves one DAP session. What its `launch` runs comes
+from the request, the client's launch arguments are not read except
+`noDebug`:
+
+- `main` without data: the main class `buildTarget/run` picks;
+  `scala-main-class` data `{ class, arguments, jvmOptions,
+  environmentVariables: ["NAME=value"] }` names it.
+- `test` without data: every JUnit test; `scala-test-suites` data
+  `["pkg.FooTest"]` one class; `scala-test-suites-selection` data
+  `{ suites: [{ className, tests: [] or [method] }], jvmOptions,
+  environmentVariables }` one class or one method.
+- `scala-attach-remote` on either target: no launch, the client's `attach`
+  request (`hostName`, `port`) says where the JVM runs.
+
+More than one target, test class or method, `scala-main-class` on `test`,
+test suites on `main` and any other `dataKind` fail with invalid params
+(-32602). Ending the server (or the client closing the connection without a
+`disconnect`) ends the session and its program.
+
 ## Agent mode
 
 When any of `CLAUDECODE`, `AGENT`, `CURSOR_AGENT`, `GEMINI_CLI` (and similar

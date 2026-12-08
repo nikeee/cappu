@@ -941,6 +941,22 @@ test-task and the answer, so a late cancel cannot answer 3 after a
 test-report. Task ids are a per-session counter; a test's location is a
 text match of its method in `src/test/java`, like `buildTarget/scalaTestClasses`.
 
+`debugSession/start` serves `dapserver` on a loopback listener of its own,
+one per request: it answers with `tcp://127.0.0.1:<port>`, accepts one
+connection (a deadline, `debugAcceptTimeout`, closes the listener when none
+comes) and runs `dapserver.RunLaunch` on it in a goroutine. The server keeps
+each listener and connection (`debugSessions`) and, when `Run` ends, closes
+them and waits: a session whose connection closes without a `disconnect`
+ends its program like a disconnect would, so no suspended JVM outlives the
+server. What runs is decided by the BSP request, not by the client's DAP
+`launch`: Metals proxies its editor's session to the address and sends a
+launch of its own, which Bloop's adapter also treats as "start" (only
+`noDebug` is read). `RunLaunch` carries the request's launch into the
+session, which replaces the client's arguments with it. The handler is
+`shared` (it only reads the config) and holds no build mutex: the session
+compiles into the debug build trees, of which only the processors' generated
+sources are the build server's too, as with a `cappu dap` beside it.
+
 `workspace/reload` swaps the session's `*config.Config`, so the config is
 shared state too. The reload is one more build request (async, under the
 build mutex): a build never sees the config change halfway through, and a

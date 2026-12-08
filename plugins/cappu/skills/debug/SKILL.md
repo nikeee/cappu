@@ -19,7 +19,9 @@ You read state through `variables` and `evaluate` and change it with
 `setVariable`. VS Code
 gets a `cappu` debugger type from cappu's `vscode-extension/`; from an agent
 you drive the protocol yourself, and a runnable Node client is in
-`references/dap-client.md`.
+`references/dap-client.md`. A build server client (Metals) gets the same
+adapter from `cappu bsp`'s `debugSession/start`, which also chooses what the
+launch runs (see the setup skill).
 
 ## When to use it
 
