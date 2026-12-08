@@ -3806,6 +3806,20 @@ func doWhileWrap(text string) string { return "} while (" + text + ");" }
 // compiled, so the comparison is written against an int until something proves
 // the variable is a boolean - and then this rewrites it.
 func (d *bodyDecompiler) renderCondition(condition expr) expr {
+	// A conditional used as a test has no Logic of its own, but its choice and
+	// its arms have: a local in an arm may have turned out a boolean while the
+	// conditional was folded, from a test after it. Both arms are tests, so the
+	// conditional over them can always be written.
+	if condition.Choice != nil && condition.Arms != nil {
+		choice := d.renderCondition(*condition.Choice)
+		if value, ok := ternaryExpr(choice, d.renderCondition(condition.Arms[0]), d.renderCondition(condition.Arms[1])); ok {
+			if value.Arms != nil {
+				value.Choice = &choice
+			}
+			return value
+		}
+		return condition
+	}
 	logic := condition.Logic
 	if logic == nil {
 		return condition
@@ -3847,6 +3861,8 @@ func (d *bodyDecompiler) renderCondition(condition expr) expr {
 		} else if isIntegerText(left.Text) && left.Type == "int" {
 			left = primary(coerce(left, right.Type), right.Type)
 		}
+		// Defensive, as a float comparison has no local to retype: keep the mark,
+		// since the conditional above may still negate this as its choice.
 		if logic.Unordered {
 			return unorderedCompare(left, logic.Op, right)
 		}
@@ -8999,6 +9015,14 @@ func (d *bodyDecompiler) chainFrom(
 		// and the ones the folds under it made: a rolled-back fold must leave
 		// no trace, or the slot stays taken and the attempt that is kept finds
 		// nothing left to bind.
+		//
+		// What the run learned about the types of locals stays (retype,
+		// settle, usedAsNumber, usedAsArray): it is what these instructions
+		// say wherever the block is written, about the same variables, as
+		// only the condition reaches it and no store is folded under
+		// speculation. Text written against an older type is rendered again
+		// (renderCondition) or refused (frozenCondition) - see GO-PATTERNS.md,
+		// "Speculative recursion".
 		d.unbindFrom(boundBefore)
 		for at := range folded {
 			delete(folded, at)

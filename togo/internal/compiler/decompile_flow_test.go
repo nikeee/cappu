@@ -831,3 +831,52 @@ func TestDecompileKeepsAnIfAtTheHeadOfAForeverLoop(t *testing.T) {
 	wantNoText(t, source, "cappu:")
 	wantText(t, source, "while (true) {")
 }
+
+// The arms of a conditional used as a test are rendered when the `if` is
+// written, against the types their locals have then: a later use can show
+// that a local compared with 0 is a boolean - even while the conditional is
+// still being folded, from a test after it.
+func TestDecompileRendersTheArmsOfATestConditionalLate(t *testing.T) {
+	source := roundTrip(t, "Late", `public class Late {
+  static StringBuilder log = new StringBuilder();
+  static boolean t(String s, boolean v) { log.append(s).append(v).append(';'); return v; }
+  static int after(int a, boolean c) {
+    boolean flag = true;
+    if (a > 0) flag = false;
+    if (c ? flag : a < -1) {
+      return 1;
+    }
+    return t("x", flag) ? 2 : 3;
+  }
+  static int within(int a, boolean c) {
+    boolean flag = a > 0;
+    boolean other = true;
+    if (a == 0) other = false;
+    if ((c ? other : flag) && t("y", other)) return 1;
+    return 0;
+  }
+  static int loop(int a, boolean c) {
+    boolean flag = false;
+    for (int i = 0; i < a; i++) flag = !flag;
+    int r = 0;
+    while (c ? !flag : a > 3) {
+      r++;
+      if (r > 2) break;
+    }
+    log.append(flag);
+    return r;
+  }
+  public static void main(String[] args) {
+    for (int a = -2; a <= 5; a++) {
+      for (boolean c : new boolean[] {false, true}) {
+        log.setLength(0);
+        String r = after(a, c) + " " + within(a, c) + " " + loop(a, c);
+        System.out.println(a + " " + c + " " + r + " | " + log);
+      }
+    }
+  }
+}
+`)
+	wantNoText(t, source, "cappu:")
+	wantText(t, source, "if (arg1 ? var2 : arg0 < -1) {", "if ((arg1 ? var3 : var2 != 0) && t(\"y\", var3)) {")
+}
