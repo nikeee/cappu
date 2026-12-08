@@ -301,6 +301,49 @@ func TestDecompileMapsAConditionToItsStatement(t *testing.T) {
 	})
 }
 
+// A body refused whole maps every line of it to the throw that stands in for
+// it; one written around a refused part maps the lines of the part to the
+// part's throw and the rest to what is written.
+func TestDecompileMapsARefusedBodyToItsThrow(t *testing.T) {
+	classes := compileJava(t, map[string]string{"Refused.java": `public class Refused {
+  static int whole(int[] a) {
+    int sum = 0;
+    for (int x : a) sum += x;
+    int r;
+    if (sum > 100) {
+      class Thrice { int of(int v) { return 3 * v; } }
+      r = new Thrice().of(sum);
+    } else {
+      r = -1;
+    }
+    return r + sum;
+  }
+  static int part(int[] a) {
+    if (a == null) return -1;
+    int sum = 0;
+    for (int x : a) sum += x;
+    if (sum > 100) {
+      class Twice { int of(int v) { return 2 * v; } }
+      sum = new Twice().of(sum);
+    }
+    return sum * 3;
+  }
+}
+`})
+	b := readClass(t, classes, "Refused")
+	text, lines, err := DecompileMapped(b, SiblingsBeside(filepath.Join(classes, "Refused.class"), "Refused"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := `"cappu: not decompiled"`
+	wantMappedLines(t, text, methodMap(lines, "Refused", "whole"), map[int]string{
+		3: refused, 4: refused, 6: refused, 8: refused, 10: refused, 12: refused,
+	})
+	wantMappedLines(t, text, methodMap(lines, "Refused", "part"), map[int]string{
+		15: "== null", 16: "= 0;", 20: "part not decompiled", 22: "* 3;",
+	})
+}
+
 // The markers survive a formatter that moves them around: one left alone on
 // a line marks the line after it, one behind a `case` label the line after
 // that, a line one method names twice goes to the later marker, and what is
