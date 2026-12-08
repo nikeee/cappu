@@ -3965,6 +3965,33 @@ func TestDecompileWritesAWidePostIncrementUsedAsAValue(t *testing.T) {
 	wantNoText(t, source, "cappu:")
 }
 
+// A pre-increment used as a value is an `iinc` and a load of the variable
+// behind it. Where the variable was read before, into a value still on the
+// stack, the increment is no statement of its own: that read is written to
+// its left and still reads the old value (#75).
+func TestDecompileWritesAPreIncrementUsedAsAValue(t *testing.T) {
+	source := roundTrip(t, "Pre", `public class Pre {
+  static int hash(byte[] val) {
+    int h = 0;
+    int i = val.length;
+    while (i > 0) h += i * val[--i];
+    return h;
+  }
+  static int up(int[] a) {
+    int i = 0;
+    int s = 0;
+    while (i < a.length - 1) s += i * a[++i];
+    return s;
+  }
+  public static void main(String[] args) {
+    System.out.println(hash(new byte[] {1, 2, 3, 4}) + " " + up(new int[] {5, 6, 7, 8}));
+  }
+}
+`)
+	wantText(t, source, "var1 = var1 + var2 * arg0[--var2];", "var2 = var2 + var1 * arg0[++var1];")
+	wantNoText(t, source, "cappu:")
+}
+
 // An increment is not a value that may be written twice or moved - and it is
 // not: an array element or a field assigned while the stack still wants the
 // value is written as the assignment it is, in place, and a receiver copied for

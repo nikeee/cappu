@@ -3470,6 +3470,11 @@ type bodyDecompiler struct {
 	// postIncrements are the pcs of the stores that end a post-increment used
 	// as a value that is no `iinc` (postIncrementStores).
 	postIncrements map[int]bool
+	// prefixedAt is one more than the pc of the load that reads a
+	// pre-increment used as a value, and prefixed the `++x` or `--x` it
+	// pushes instead of the variable (step's `iinc`).
+	prefixedAt int
+	prefixed   string
 	// captured are the locals a lambda or an anonymous class captured. Java
 	// takes only effectively final ones, and a variable this hoisted to the top
 	// of the method - or two of source that share one slot - may be written
@@ -10298,6 +10303,11 @@ func (d *bodyDecompiler) step(
 			return err
 		}
 		target.Reads++
+		if d.prefixedAt == pc+1 {
+			d.prefixedAt = 0
+			d.push(expr{Text: d.prefixed, Prec: precUnary, Type: target.Type, Effects: true})
+			return nil
+		}
 		d.push(primary(target.Name, target.Type))
 		return nil
 	}
@@ -10528,6 +10538,18 @@ func (d *bodyDecompiler) step(
 				slotOf(*previous) == instruction.Arg
 			top := len(d.stack) - 1
 			if (delta != 1 && delta != -1) || top < 0 || d.stack[top].Text != target.Name || !loaded {
+				// `--i` used as a value is the increment and then a load of the
+				// variable, which is what the expression reads. The read already on
+				// the stack was computed before, and is written to its left, so it
+				// still reads the old value.
+				if (delta == 1 || delta == -1) && next != nil && opBase(next.Mnemonic) == "iload" &&
+					slotOf(*next) == instruction.Arg {
+					d.prefixedAt, d.prefixed = next.Pc+1, "++"+target.Name
+					if delta == -1 {
+						d.prefixed = "--" + target.Name
+					}
+					return nil
+				}
 				return bail("an increment of a variable that is already on the stack")
 			}
 			suffix := "++"
