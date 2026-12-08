@@ -679,7 +679,11 @@ stay byte-comparable, like the LSP pair.
   session's, for the classes of an attached VM.
 - **`StdoutPipe`/`Wait` ordering:** the debuggee's stdout/stderr are pumped to DAP
   `output` events by two goroutines; a `sync.WaitGroup` waits for both to hit EOF
-  **before** `cmd.Wait()` (Go forbids `Wait` before pipe reads complete).
+  **before** `cmd.Wait()` (Go forbids `Wait` before pipe reads complete). EOF
+  comes when every writer is gone, and a process the program started with
+  its output (`inheritIO`) is one: after killing the program, `Session.end`
+  closes the read ends itself, so the pumps end and the wait for the program
+  ends once it is reaped, not when that process ends.
 - **A reverse request cannot be awaited on the read goroutine.** `runInTerminal`
   goes from the adapter to the client, and the client's response is read by
   `Conn.Run`, the goroutine every handler runs on: a handler that waits for it

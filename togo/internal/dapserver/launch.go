@@ -25,11 +25,13 @@ var listeningRe = regexp.MustCompile(`Listening for transport dt_socket at addre
 
 // Launched is a started debuggee. Stdout continues past the consumed listening
 // line (program output once resumed); Stderr is the raw stderr stream.
+// stdoutPipe is what Stdout reads.
 type Launched struct {
-	Cmd    *exec.Cmd
-	Stdout *bufio.Reader
-	Stderr io.ReadCloser
-	Port   int
+	Cmd        *exec.Cmd
+	Stdout     *bufio.Reader
+	Stderr     io.ReadCloser
+	Port       int
+	stdoutPipe io.ReadCloser
 }
 
 // LaunchOptions are the caller-supplied launch-request knobs.
@@ -112,5 +114,5 @@ func startJava(java string, args []string, opts LaunchOptions) (*Launched, error
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	return &Launched{Cmd: cmd, Stdout: bufio.NewReader(stdoutPipe), Stderr: stderrPipe}, nil
+	return &Launched{Cmd: cmd, Stdout: bufio.NewReader(stdoutPipe), Stderr: stderrPipe, stdoutPipe: stdoutPipe}, nil
 }
