@@ -694,6 +694,11 @@ stay byte-comparable, like the LSP pair.
   then it ends later, after a `continue`, with a `stopped` nobody asked for.
   So a stop of the stepping thread (`stepThread`), and a `pause`, clear it;
   another thread's stop leaves it under way.
+- **DAP lines and columns are the client's.** `initialize`'s `linesStartAt1`
+  and `columnsStartAt1` (true when absent) set `firstLine` and `firstColumn`.
+  A breakpoint's line is converted on the way in and on the way out
+  (`clientLine`), as is a frame's; an unknown line (0) stays 0, and
+  `Breakpoint.line` has no `omitempty`, since 0 is a line for such a client.
 - **`-g` loses to `-g:none`, `-g:source,lines,vars` does not.** javac treats
   `-g` and `-g:<kinds>` as two options, and `-g:none` or `-g:lines` among
   `javacOptions` beats a plain `-g` in either order. The debug build passes

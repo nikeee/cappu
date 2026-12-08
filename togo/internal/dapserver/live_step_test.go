@@ -259,26 +259,37 @@ func TestStackTracePaging(t *testing.T) {
 	d.request(t, "disconnect", nil)
 }
 
-// A frame's column is the first one: 1, or 0 for a client whose columns start
-// at 0.
-func TestStackFrameColumn(t *testing.T) {
+// Lines and columns are the client's numbers, which start at 1 unless its
+// initialize says they start at 0: a breakpoint's line both ways and a frame's
+// line, whose column is the first one.
+func TestClientLineAndColumnNumbers(t *testing.T) {
 	for _, tc := range []struct {
-		init map[string]any
-		want float64
+		init   map[string]any
+		line   float64 // `return 0;`, where n is 0 and the stack is the deepest
+		column float64
 	}{
-		{nil, 1},
-		{map[string]any{"columnsStartAt1": true}, 1},
-		{map[string]any{"columnsStartAt1": false}, 0},
+		{nil, 5, 1},
+		{map[string]any{"linesStartAt1": true, "columnsStartAt1": true}, 5, 1},
+		{map[string]any{"columnsStartAt1": false}, 5, 0},
+		{map[string]any{"linesStartAt1": false}, 4, 1},
+		{map[string]any{"linesStartAt1": false, "columnsStartAt1": false}, 4, 0},
 	} {
 		d, dir := startFiles(t, map[string]string{"cappu.json": `{}`, "src/main/java/app/M.java": deepSource}, tc.init)
-		d.setBreakpoints(t, filepath.Join(dir, "src", "main", "java", "app", "M.java"), 5)
+		if bps := d.setBreakpoints(t, filepath.Join(dir, "src", "main", "java", "app", "M.java"), int(tc.line)); bps[0]["line"] != tc.line {
+			t.Errorf("initialize %v: unverified breakpoint %v, want line %v", tc.init, bps[0], tc.line)
+		}
 		if launch := d.request(t, "launch", map[string]any{}); launch["success"] != true {
 			t.Fatalf("launch failed: %v", launch["message"])
 		}
 		d.request(t, "configurationDone", nil)
 		threadID, top := d.stoppedTop(t)
-		if top["column"] != tc.want {
-			t.Errorf("initialize %v: column = %v, want %v", tc.init, top["column"], tc.want)
+		_, total := d.frames(t, threadID, nil)
+		if top["line"] != tc.line || top["column"] != tc.column || total != 42 {
+			t.Errorf("initialize %v: stopped at line %v column %v with %d frames, want line %v column %v with 42", tc.init, top["line"], top["column"], total, tc.line, tc.column)
+		}
+		bp := d.event(t, "breakpoint")["body"].(map[string]any)["breakpoint"].(map[string]any)
+		if bp["verified"] != true || bp["line"] != tc.line {
+			t.Errorf("initialize %v: bound breakpoint %v, want line %v", tc.init, bp, tc.line)
 		}
 		d.runToEnd(t, threadID)
 		d.request(t, "disconnect", nil)

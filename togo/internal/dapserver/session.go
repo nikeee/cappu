@@ -140,8 +140,10 @@ type Session struct {
 	// stepDepth is the depth of the step the client asked for, for a step that
 	// has to go on from a synthetic method.
 	stepDepth int32
-	// firstColumn is the client's number for a line's first column.
-	firstColumn int
+	// firstLine and firstColumn are the client's numbers for a source's first
+	// line and a line's first column (initialize's linesStartAt1 and
+	// columnsStartAt1); the JVM's lines start at 1.
+	firstLine, firstColumn int
 
 	// stopOnEntry: a one-shot breakpoint on main()'s first line; its requestID
 	// is matched in the breakpoint event to report reason "entry".
@@ -250,6 +252,7 @@ func NewSession(conn *dap.Conn, cfg *config.Config) *Session {
 		exceptions:       map[uint64]exceptionStop{},
 		sourceRefByClass: map[string]int{},
 		nextBpID:         1,
+		firstLine:        1,
 		firstColumn:      1,
 		eventThreads:     map[uint64]bool{},
 		invoking:         map[uint64]int{},
@@ -294,6 +297,9 @@ func (s *Session) onInitialize(raw json.RawMessage) (any, error) {
 	_ = json.Unmarshal(raw, &args)
 	s.mu.Lock()
 	s.runInTerminal = args.SupportsRunInTerminalRequest
+	if args.LinesStartAt1 != nil && !*args.LinesStartAt1 {
+		s.firstLine = 0
+	}
 	if args.ColumnsStartAt1 != nil && !*args.ColumnsStartAt1 {
 		s.firstColumn = 0
 	}
@@ -715,7 +721,8 @@ func (s *Session) onSetBreakpoints(raw json.RawMessage) (any, error) {
 		boundTo: map[uint64]bool{},
 	}
 	for _, b := range requested {
-		bp := &requestedBp{line: int32(b.Line), actual: int32(b.Line), id: s.nextBpID}
+		line := int32(b.Line + 1 - s.firstLine)
+		bp := &requestedBp{line: line, actual: line, id: s.nextBpID}
 		bp.configure(b)
 		entry.requested = append(entry.requested, bp)
 		s.nextBpID++
@@ -1019,7 +1026,7 @@ func (s *Session) onStackTrace(raw json.RawMessage) (any, error) {
 			ID:     id,
 			Name:   fqcn + "." + methodName,
 			Source: src,
-			Line:   int(s.lineForLocation(f.Location)),
+			Line:   s.clientLine(s.lineForLocation(f.Location)),
 			Column: s.firstColumn,
 		})
 	}
@@ -1621,6 +1628,15 @@ func (s *Session) lineTable(classID, methodID uint64) []jdwp.LineTableEntry {
 		s.lineTables[key] = lines
 	}
 	return lines
+}
+
+// clientLine is the JVM's line in the client's numbering; 0, a line not
+// known, stays 0. Caller holds s.mu.
+func (s *Session) clientLine(line int32) int {
+	if line <= 0 {
+		return 0
+	}
+	return int(line) - 1 + s.firstLine
 }
 
 func (s *Session) lineForLocation(loc jdwp.Location) int32 {
