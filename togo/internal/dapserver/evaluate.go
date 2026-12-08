@@ -821,7 +821,11 @@ func (e *evaluator) member(left operand, name string) (operand, error) {
 			return operand{}, fmt.Errorf("%s hides field %s of %s, and which one javac reads depends on an erased type argument: cast the value to the type meant",
 				SignatureToType(s.classSignature(declaring[0])), name, SignatureToType(s.classSignature(declaring[1])))
 		}
-		if o, ok := e.field(left.v.ObjectID, typeID, name); ok {
+		from := typeID
+		if len(declaring) == 1 {
+			from = declaring[0] // not a private field of a class below it
+		}
+		if o, ok := e.field(left.v.ObjectID, from, name); ok {
 			return o, nil
 		}
 	}

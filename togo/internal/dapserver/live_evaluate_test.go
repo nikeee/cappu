@@ -504,8 +504,9 @@ public class M {
     A asA = b;
     Box<Base> hidden = new Box<>(new Sub());
     Box<PSub> notHidden = new Box<>(new PSub());
+    Box<HBase> skipsPrivate = new Box<>(new HLeaf());
     System.out.println(new M().new Inner().go() + Nested.run());
-    System.out.println(list.size() + box.get().name + bounded.value.extra + sb + obj + sh + asA + hidden.value.x + notHidden.value.y); // BREAK
+    System.out.println(list.size() + box.get().name + bounded.value.extra + sb + obj + sh + asA + hidden.value.x + notHidden.value.y + skipsPrivate.value.y); // BREAK
   }
 }
 
@@ -516,6 +517,16 @@ class PBase {
 class PSub extends PBase {
   int y = 2;
 }
+
+class HBase {
+  int y = 2;
+}
+
+class HMid extends HBase {
+  private int y = 1;
+}
+
+class HLeaf extends HMid {}
 `
 
 // What javac does with generics and overloads, the evaluator does too: a
@@ -582,6 +593,8 @@ func TestDebugEvaluateOverloadsAndGenericsLive(t *testing.T) {
 		{"((Base) hidden.value).x", "1"},
 		// A private field of a superclass is not inherited: nothing is hidden.
 		{"notHidden.value.y", "2"},
+		// ... and is not the field read either: javac reads HBase's y.
+		{"skipsPrivate.value.y", "2"},
 	})
 	d.evalErrors(t, top, "repl", [][2]string{
 		{"pair(1, 2)", "ambiguous"},
