@@ -2,6 +2,8 @@ package dapserver
 
 import (
 	"bytes"
+	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -172,5 +174,47 @@ func TestJavaArgsVMArgsBeforeMainClass(t *testing.T) {
 	}
 	if got[len(got)-1] != "-ea" {
 		t.Fatalf("program arg not after main class: %v", got)
+	}
+}
+
+// A session's build tree is a directory it makes, below .cappu/debug-build:
+// one that is there already (another process's, whose pid may be this one's
+// in another PID namespace, or reused) is not taken over, so the end of one
+// session never removes the tree another one runs from.
+func TestSessionTreesAreNew(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &config.Config{BaseDir: dir}
+	for n := 1; n <= 1000; n++ {
+		writeFiles(t, filepath.Join(dir, ".cappu", "debug-build", fmt.Sprintf("session-%d-%d", os.Getpid(), n)), map[string]string{"other": ""})
+	}
+	first, second := sessionConfig(cfg).DebugBuildDir, sessionConfig(cfg).DebugBuildDir
+	for _, tree := range []string{first, second} {
+		entries, err := os.ReadDir(cfg.ResolvePath(tree))
+		if err != nil || len(entries) != 0 {
+			t.Errorf("tree %s: %v %v, want a new empty directory", tree, entries, err)
+		}
+	}
+	if first == second {
+		t.Errorf("two sessions share %s", first)
+	}
+}
+
+// When no tree can be made (here .cappu/debug-build is a file), the session
+// builds where a build then fails on the same problem, and its end removes
+// nothing: not the project, as removing an empty tree path would.
+func TestSessionWithoutATreeRemovesNothing(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{".cappu/debug-build": "", "src/main/java/app/M.java": "package app; class M {}"})
+	cfg := &config.Config{BaseDir: dir}
+	if got := sessionConfig(cfg).DebugBuildDir; got != "" {
+		t.Errorf("tree %s below a file", got)
+	}
+	if err := RunLaunch(cfg, bytes.NewReader(nil), io.Discard, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{".cappu/debug-build", "src/main/java/app/M.java"} {
+		if _, err := os.Stat(filepath.Join(dir, file)); err != nil {
+			t.Errorf("the session's end removed %s: %v", file, err)
+		}
 	}
 }

@@ -219,6 +219,9 @@ func TestGeneratedSourcesOfTheSessionAndTheProject(t *testing.T) {
 	s, vm := attachedTo(t)
 	project := s.cfg
 	s.cfg = sessionConfig(project)
+	if rel, err := filepath.Rel(s.cfg.DebugBuildDir, processors.GeneratedSourcesDir(s.cfg)); err != nil || rel != filepath.Join("generated-sources", "sources") {
+		t.Fatalf("the session generates into %s, not into its tree %s", processors.GeneratedSourcesDir(s.cfg), s.cfg.DebugBuildDir)
+	}
 	vm.reply(jdwp.CSReferenceType, jdwp.RTSourceFile, jdwpStrings("G.java"))
 	for _, cfg := range []*config.Config{project, s.cfg} {
 		file := filepath.Join(processors.GeneratedSourcesDir(cfg), "gen", "G.java")

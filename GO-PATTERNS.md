@@ -655,16 +655,24 @@ stay byte-comparable, like the LSP pair.
   classes the first one's program ran from, and the debug compile wrote the
   annotation processors' output to `.cappu/generated-sources`, as the build
   server's own compile did at the same time. `Run`/`RunLaunch` hand the
-  session `sessionConfig(cfg)`, a copy whose `DebugBuildDir` is
-  `.cappu/debug-build/session-<pid>-<n>` and whose `GeneratedDir` (both no
-  JSON field, like `TestBuildDir`) is that tree's `generated-sources`;
-  `processors.GeneratedRoot` follows the latter, so every path of the
-  compile does. The session removes its tree when it ends. A per-session
-  tree, not the build server's build lock: `buildTarget/run` and
-  `buildTarget/test` hold that lock while their program runs, so a debug
-  launch would wait for them to end. Source lookup keeps the project's
-  `.cappu/generated-sources/sources` as a root next to the session's, for
-  the classes of an attached VM.
+  session `sessionConfig(cfg)`, a copy whose `DebugBuildDir` is a directory
+  `os.MkdirTemp` makes below `.cappu/debug-build` (`session-*`; a name from
+  the pid is not unique: another PID namespace, a reused pid) and whose
+  `GeneratedDir` (both no JSON field, like `TestBuildDir`) is that tree's
+  `generated-sources`; `processors.GeneratedRoot` follows the latter, so
+  every path of the compile does. `Session.end` removes the tree, after the
+  launched program is gone (Windows keeps the files a process runs from)
+  and before the disconnect is answered: VS Code never closes the adapter's
+  stdin, it ends the adapter right after that answer (SIGTERM, `taskkill /F`
+  on Windows), so a cleanup after `conn.Run` never ran there. The session
+  keeps the path it made and removes nothing without one (an empty path
+  would resolve to the project). A per-session tree, not the build server's
+  build lock: `buildTarget/run` and `buildTarget/test` hold that lock while
+  their program runs, so a debug launch would wait for them to end. Debug
+  builds no longer refresh `.cappu/generated-sources` for the LSP (`cappu
+  compile` and the build server's compile do). Source lookup keeps the
+  project's `.cappu/generated-sources/sources` as a root next to the
+  session's, for the classes of an attached VM.
 - **`StdoutPipe`/`Wait` ordering:** the debuggee's stdout/stderr are pumped to DAP
   `output` events by two goroutines; a `sync.WaitGroup` waits for both to hit EOF
   **before** `cmd.Wait()` (Go forbids `Wait` before pipe reads complete).

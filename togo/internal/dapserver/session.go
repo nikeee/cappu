@@ -108,6 +108,10 @@ type Session struct {
 	// launch is what a launch request runs when the program was chosen before
 	// the session began (RunLaunch), nil otherwise.
 	launch *dap.LaunchArguments
+	// tree is the session's build tree (sessionConfig), which its end
+	// removes; empty for none. cmdDone is closed once cmd has exited.
+	tree    string
+	cmdDone chan struct{}
 	// attached is set for a VM the session attached to instead of starting
 	// it: a disconnect leaves it running unless asked to end it. attachLocal
 	// is set when that VM runs on this machine, so its paths are ours.
@@ -415,6 +419,8 @@ func (s *Session) onLaunch(raw json.RawMessage) (_ any, err error) {
 		}
 	}
 	s.cmd = launched.Cmd
+	done := make(chan struct{})
+	s.cmdDone = done
 
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -423,6 +429,7 @@ func (s *Session) onLaunch(raw json.RawMessage) (_ any, err error) {
 	go func() {
 		wg.Wait()
 		_ = launched.Cmd.Wait()
+		close(done)
 		s.conn.SendEvent("exited", dap.ExitedEventBody{ExitCode: launched.Cmd.ProcessState.ExitCode()})
 		s.conn.SendEvent("terminated", nil)
 	}()
@@ -1292,7 +1299,11 @@ func (s *Session) onTerminate(json.RawMessage) (any, error) { return s.end(true)
 // end ends the session and the program with it. A program the session
 // attached to goes on running, detached (VirtualMachine.Dispose: its event
 // requests are cleared and its threads resumed), unless terminate is set. A
-// launched one always ends: its output is the adapter's pipes.
+// launched one always ends: its output is the adapter's pipes. Then the
+// session's build tree goes, before the disconnect is answered: a client
+// may end the adapter right after (VS Code sends SIGTERM, or taskkill /F on
+// Windows), and the tree must outlive the program, which Windows does not
+// let go of files it runs from.
 func (s *Session) end(terminate bool) (any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1320,10 +1331,23 @@ func (s *Session) end(terminate bool) (any, error) {
 	}
 	if s.cmd != nil && s.cmd.Process != nil {
 		_ = s.cmd.Process.Kill()
+		select {
+		case <-s.cmdDone:
+		case <-time.After(programEndTimeout):
+		}
+	}
+	if s.tree != "" {
+		_ = os.RemoveAll(s.tree)
+		s.tree = ""
 	}
 	s.stopEvents() // let the processEvents goroutine exit instead of leaking
 	return struct{}{}, nil
 }
+
+// programEndTimeout bounds the wait of end for a killed program to be gone:
+// that is known after the end of its output, which a process it started can
+// keep open.
+var programEndTimeout = 10 * time.Second
 
 // enqueueEvent is the JDWP event callback; it runs on the JDWP read goroutine
 // and must never block (see the evQueue comment), so it only appends.

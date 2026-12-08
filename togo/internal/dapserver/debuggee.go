@@ -17,7 +17,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 
 	"github.com/nikeee/cappu/internal/build"
 	"github.com/nikeee/cappu/internal/cli"
@@ -45,19 +44,28 @@ func DebugClassesDir(cfg *config.Config) string {
 	return cfg.ResolvePath(filepath.Join(debugBuildRoot(cfg), "classes"))
 }
 
-// sessions numbers the sessions of the process, for their build trees.
-var sessions atomic.Int64
-
-// sessionConfig is cfg with the debug build in a tree of the session's own
-// below .cappu/debug-build, the annotation processors' output of its builds
-// too: a later session (another debugSession/start, another `cappu dap`)
-// does not rebuild the classes this one's program runs from, and no other
-// build (a build server's compile) writes where its builds write. Run
-// removes the tree when the session ends.
+// sessionConfig is cfg with the debug build in a tree of the session's own,
+// a directory it makes below .cappu/debug-build, the annotation processors'
+// output of its builds too: a later session (another debugSession/start,
+// another `cappu dap`) does not rebuild the classes this one's program runs
+// from, and no other build (a build server's compile) writes where its
+// builds write. A new directory, not a name of its own: another process's
+// pid can be this one's (another PID namespace, a reused pid). The session
+// removes the tree when it ends (Session.end). Without one (it could not be
+// made) DebugBuildDir stays empty: the session builds in .cappu/debug-build,
+// where the build fails on the same problem.
 func sessionConfig(cfg *config.Config) *config.Config {
 	c := *cfg
-	c.DebugBuildDir = filepath.Join(debugBuild, fmt.Sprintf("session-%d-%d", os.Getpid(), sessions.Add(1)))
-	c.GeneratedDir = filepath.Join(c.DebugBuildDir, "generated-sources")
+	root := cfg.ResolvePath(debugBuild)
+	if os.MkdirAll(root, 0o755) != nil {
+		return &c
+	}
+	tree, err := os.MkdirTemp(root, "session-")
+	if err != nil {
+		return &c
+	}
+	c.DebugBuildDir = tree
+	c.GeneratedDir = filepath.Join(tree, "generated-sources")
 	return &c
 }
 

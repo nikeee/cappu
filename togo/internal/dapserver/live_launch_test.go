@@ -139,7 +139,8 @@ func sessionTree(t *testing.T, dir string, rel ...string) string {
 // the debug build runs javac with the build's -processorpath and -s, which is
 // in the session's own tree: no other build writes it (a build server's
 // compile, another session's), and the session's build writes no other's.
-// The tree goes when the session ends.
+// The tree is gone once the disconnect is answered: a client may end the
+// adapter right after (VS Code sends it SIGTERM, or taskkill on Windows).
 func TestDebugLaunchRunsAnnotationProcessors(t *testing.T) {
 	if _, err := exec.LookPath("javac"); err != nil {
 		t.Skip("javac not on PATH")
@@ -170,15 +171,8 @@ public class M {
 		t.Error("the debug build wrote the build's .cappu/generated-sources")
 	}
 	d.request(t, "disconnect", nil)
-	_ = d.in.(io.Closer).Close()
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-		left, _ := os.ReadDir(filepath.Join(dir, ".cappu", "debug-build"))
-		if len(left) == 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%s is left behind after the session", left[0].Name())
-		}
+	if left, _ := os.ReadDir(filepath.Join(dir, ".cappu", "debug-build")); len(left) != 0 {
+		t.Fatalf("%s is left behind after the disconnect", left[0].Name())
 	}
 }
 

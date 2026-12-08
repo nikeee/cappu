@@ -24,11 +24,12 @@ you drive the protocol yourself, and a runnable Node client is in
 chooses what the launch runs (see the setup skill); Metals does not send it
 for Java and runs its own adapter.
 
-Each session builds in a tree of its own, `.cappu/debug-build/session-<pid>-<n>`
-(its classes, what the annotation processors generate for it, a test
-launch's `test-build`), so that another session or build does not rebuild
-under its program, and removes it when the session ends. The tree of an
-adapter that was killed stays until `cappu clean`.
+Each session builds in a tree of its own, a new `.cappu/debug-build/session-*`
+directory (its classes, what the annotation processors generate for it, a
+test launch's `test-build`), so that another session or build does not
+rebuild under its program, and removes it when the session ends, before it
+answers the `disconnect`. The tree of an adapter that was killed stays
+until `cappu clean`.
 
 ## When to use it
 
