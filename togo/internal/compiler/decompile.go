@@ -1586,6 +1586,37 @@ func buildBlocks(instructions []Instruction, exceptions []ExceptionEntry, splits
 			}
 		}
 	}
+	// Where a `catch` range ends inside a run of code, the rest of the run is
+	// not covered by its handlers - the close javac writes after the body of a
+	// try-with-resources - and a block holding both would carry it into the
+	// `try`. javac's own jump or `return` out of the body cannot throw and is
+	// body in source: it stays. The catch-alls of a `finally` or a
+	// `synchronized` are cut where their copies begin, by the analyses that
+	// read them.
+	for _, entry := range exceptions {
+		end := int(entry.EndPc)
+		if entry.CatchType == "" || leaders[end] || within(end) {
+			continue
+		}
+		var rest []Instruction
+		for _, instruction := range instructions {
+			if instruction.Pc < end {
+				continue
+			}
+			if instruction.Pc > end && leaders[instruction.Pc] {
+				break
+			}
+			rest = append(rest, instruction)
+			mnemonic := instruction.Mnemonic
+			if conditionalBranches[mnemonic] || isGotoMnemonic(mnemonic) || isSwitchMnemonic(mnemonic) ||
+				isBlockEndMnemonic(mnemonic) {
+				break
+			}
+		}
+		if !instructionsCannotThrow(rest) {
+			leaders[end] = true
+		}
+	}
 	blocks := map[int]*block{}
 	var current []Instruction
 	start := entry
@@ -2236,7 +2267,20 @@ func nextBlockStart(blocks map[int]*block, start int) int {
 type tryRegion struct {
 	StartPc int
 	EndPc   int
+	// Ranges are what the handlers cover of [StartPc, EndPc): javac leaves out
+	// what runs on the way out of the body.
+	Ranges  [][2]int
 	Clauses []*clause
+}
+
+// covers reports whether the handlers of the statement cover pc.
+func (r *tryRegion) covers(pc int) bool {
+	for _, one := range r.Ranges {
+		if pc >= one[0] && pc < one[1] {
+			return true
+		}
+	}
+	return false
 }
 
 // tryRegions are the `try` statements of one method, from its exception table. A
@@ -2317,7 +2361,7 @@ func tryRegions(exceptions []ExceptionEntry, blocks map[int]*block, self string)
 		}
 		region := byRange[merged]
 		if region == nil {
-			region = &tryRegion{StartPc: merged[0], EndPc: merged[1]}
+			region = &tryRegion{StartPc: merged[0], EndPc: merged[1], Ranges: found.ranges}
 			byRange[merged] = region
 			guards[region] = guarded
 			regions = append(regions, region)
@@ -6435,7 +6479,7 @@ func (d *bodyDecompiler) tryStatement(region *tryRegion) (int, error) {
 	// Code the body wrote from outside the protected range runs under the
 	// catch now; that is only the same program when it cannot throw.
 	for start := range d.visited {
-		if !before[start] && (start < region.StartPc || start >= region.EndPc) && !d.cannotThrow(start) {
+		if !before[start] && !region.covers(start) && !d.blockCannotThrow(start) {
 			return 0, bail("a try whose body runs into code its handlers do not cover")
 		}
 	}
@@ -6526,9 +6570,12 @@ func (d *bodyDecompiler) returnsOnly(start int, region *tryRegion) bool {
 // it ends. When nothing leaves the body at all, the code after the statement is
 // whatever the handlers fall into.
 func (d *bodyDecompiler) tryFollow(region *tryRegion) (int, error) {
+	// What javac left out of the range between two parts of it is body in
+	// source when it only jumps or returns; what can throw there - the close
+	// of a try-with-resources before a `return` - runs after the statement.
 	inside := map[int]bool{}
 	for start := range d.blocks {
-		if start >= region.StartPc && start < region.EndPc {
+		if start >= region.StartPc && start < region.EndPc && (region.covers(start) || d.blockCannotThrow(start)) {
 			inside[start] = true
 		}
 	}
@@ -6596,7 +6643,7 @@ func (d *bodyDecompiler) tryFollow(region *tryRegion) (int, error) {
 	// statement would be caught there.
 	if len(follows) == 1 {
 		for exit := range exits {
-			if !d.cannotThrow(exit) {
+			if !d.blockCannotThrow(exit) {
 				return exit, nil
 			}
 		}
@@ -6613,22 +6660,26 @@ func (d *bodyDecompiler) tryFollow(region *tryRegion) (int, error) {
 	return exitBlock, nil
 }
 
-// cannotThrow reports whether nothing in a block can throw, past the copy of
-// a `finally` it starts with: it only loads, pushes constants, jumps and
-// returns. Inside a `try` or after it, it runs the same.
-func (d *bodyDecompiler) cannotThrow(start int) bool {
+// blockCannotThrow reports whether nothing in a block can throw, past the
+// copy of a `finally` it starts with. Inside a `try` or after it, it runs the
+// same.
+func (d *bodyDecompiler) blockCannotThrow(start int) bool {
 	b := d.blocks[start]
-	if b == nil {
-		return false
-	}
-	for _, in := range b.Instructions[d.skip[start]:] {
+	return b != nil && instructionsCannotThrow(b.Instructions[d.skip[start]:])
+}
+
+// instructionsCannotThrow reports whether the instructions only load, push
+// constants, jump and return - or release the monitor of a `synchronized`,
+// which is not written: javac releases it again where the block is left.
+func instructionsCannotThrow(instructions []Instruction) bool {
+	for _, in := range instructions {
 		m := in.Mnemonic
 		switch {
 		case strings.HasPrefix(m, "iload"), strings.HasPrefix(m, "lload"), strings.HasPrefix(m, "fload"),
 			strings.HasPrefix(m, "dload"), strings.HasPrefix(m, "aload"),
 			m == "aconst_null", strings.HasPrefix(m, "iconst_"), strings.HasPrefix(m, "lconst_"),
 			strings.HasPrefix(m, "fconst_"), strings.HasPrefix(m, "dconst_"), m == "bipush", m == "sipush",
-			m == "goto", m == "goto_w", m == "nop", strings.HasSuffix(m, "return"):
+			m == "goto", m == "goto_w", m == "nop", strings.HasSuffix(m, "return"), m == "monitorexit":
 		default:
 			return false
 		}

@@ -386,3 +386,109 @@ func TestDecompileKeepsWhatFollowsATryOutOfIt(t *testing.T) {
 `)
 	wantNoText(t, source, "cappu:")
 }
+
+// javac closes the resource of a try-with-resources after the protected
+// range, in the same run of code as the end of the body, or in a gap of the
+// range before a `return`: the close is not covered by the catch that closes
+// it again on a throw. Written into the body, a close that throws would run
+// twice and suppress itself. A `synchronized` block's catch-all is not cut
+// up that way, and its release on the way out of a `try` stays body.
+func TestDecompileClosesAResourceOutsideItsTry(t *testing.T) {
+	source := roundTrip(t, "Resources", `public class Resources {
+  static StringBuilder log = new StringBuilder();
+  static final Object LOCK = new Object();
+  static class R implements AutoCloseable {
+    final int mode;
+    final String name;
+    R(int mode) { this(mode, ""); }
+    R(int mode, String name) { this.mode = mode; this.name = name; log.append("open" + name + ";"); }
+    int read() { log.append("read" + name + ";"); if (mode == 1) throw new IllegalStateException("read" + name); return 7; }
+    public void close() { log.append("close" + name + ";"); if (mode == 2) throw new IllegalArgumentException("close" + name); }
+  }
+  static int ret(int mode) {
+    try (R r = new R(mode)) {
+      return r.read();
+    }
+  }
+  static int fall(int mode) {
+    int v;
+    try (R r = new R(mode)) {
+      v = r.read();
+    }
+    return v + 1;
+  }
+  static int given(R r, int k) {
+    int v = 0;
+    try (r) {
+      if (k > 0) {
+        v = r.read();
+      }
+    }
+    return v;
+  }
+  static int two(int first, int second) {
+    try (R a = new R(first, "a"); R b = new R(second, "b")) {
+      return a.read() + b.read();
+    }
+  }
+  static int caught(int mode) {
+    int v = -1;
+    try (R r = new R(mode)) {
+      v = r.read();
+    } catch (IllegalArgumentException e) {
+      log.append("caught;");
+      v = -2;
+    }
+    return v;
+  }
+  static int locked(int mode) {
+    synchronized (LOCK) {
+      log.append("in;");
+      if (mode == 1) {
+        throw new IllegalStateException("locked");
+      }
+      return mode * 3;
+    }
+  }
+  static int lockedTry(int mode) {
+    synchronized (LOCK) {
+      try {
+        return new R(mode).read();
+      } catch (IllegalStateException e) {
+        log.append("c;");
+      }
+      return -4;
+    }
+  }
+  static void show(int which, int mode) {
+    log.setLength(0);
+    String res;
+    try {
+      switch (which) {
+        case 0: res = "" + ret(mode); break;
+        case 1: res = "" + fall(mode); break;
+        case 2: res = "" + given(new R(mode), 1); break;
+        case 3: res = "" + given(new R(mode), 0); break;
+        case 4: res = "" + given(null, 0); break;
+        case 5: res = "" + two(mode, 0); break;
+        case 6: res = "" + two(0, mode); break;
+        case 7: res = "" + caught(mode); break;
+        case 8: res = "" + locked(mode); break;
+        default: res = "" + lockedTry(mode); break;
+      }
+    } catch (RuntimeException e) {
+      res = "threw " + e.getMessage() + " suppressed " + e.getSuppressed().length;
+    }
+    System.out.println(which + " " + mode + " " + res + " | " + log);
+  }
+  public static void main(String[] args) {
+    for (int which = 0; which <= 9; which++) {
+      for (int mode = 0; mode <= 2; mode++) {
+        show(which, mode);
+      }
+    }
+  }
+}
+`)
+	wantNoText(t, source, "cappu:")
+}
