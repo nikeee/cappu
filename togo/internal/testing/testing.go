@@ -30,23 +30,29 @@ import (
 	"github.com/nikeee/cappu/internal/sources"
 )
 
-// testBuildRoot is derived build state under .cappu (gitignored via /.cappu/).
-const testBuildRoot = ".cappu/test-build"
+// testBuildRoot is derived build state under .cappu (gitignored via /.cappu/):
+// .cappu/test-build unless cfg.TestBuildDir says otherwise.
+func testBuildRoot(cfg *config.Config) string {
+	if cfg.TestBuildDir != "" {
+		return cfg.TestBuildDir
+	}
+	return ".cappu/test-build"
+}
 
 // MainClassesDir is where the project's main classes compile to for a test run.
 func MainClassesDir(cfg *config.Config) string {
-	return cfg.ResolvePath(filepath.Join(testBuildRoot, "classes"))
+	return cfg.ResolvePath(filepath.Join(testBuildRoot(cfg), "classes"))
 }
 
 // TestClassesDir is where the compiled test classes go.
 func TestClassesDir(cfg *config.Config) string {
-	return cfg.ResolvePath(filepath.Join(testBuildRoot, "test-classes"))
+	return cfg.ResolvePath(filepath.Join(testBuildRoot(cfg), "test-classes"))
 }
 
 // GeneratedTestSourcesDir is where the testAnnotationProcessor jars write
 // their sources (javac's -s) during the test compile.
 func GeneratedTestSourcesDir(cfg *config.Config) string {
-	return cfg.ResolvePath(filepath.Join(testBuildRoot, "generated-sources"))
+	return cfg.ResolvePath(filepath.Join(testBuildRoot(cfg), "generated-sources"))
 }
 
 // FindTestSources lists all .java files under src/test/java.
@@ -338,7 +344,7 @@ public class CappuFailFastListener implements TestExecutionListener {
 
 // failFastDir holds the compiled fail-fast listener and its service entry.
 func failFastDir(cfg *config.Config) string {
-	return cfg.ResolvePath(filepath.Join(testBuildRoot, "fail-fast"))
+	return cfg.ResolvePath(filepath.Join(testBuildRoot(cfg), "fail-fast"))
 }
 
 // PrepareFailFast compiles the fail-fast listener against the launcher jar and

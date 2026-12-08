@@ -134,11 +134,25 @@ func ResolveMainClass(cfg *config.Config, args dap.LaunchArguments) (string, err
 	return mainClass, nil
 }
 
+// debugTestBuild is the tree a test launch builds in. Not `cappu test`'s: that
+// one, the Run test lens and the build server wipe it while the debuggee
+// runs from it. Below debug-build, which `cappu clean` removes.
+const debugTestBuild = ".cappu/debug-build/test-build"
+
+// DebugTestConfig is cfg with the test build in the test launch's own tree,
+// for DebuggeeTestArgs and the class path of the program it runs.
+func DebugTestConfig(cfg *config.Config) *config.Config {
+	c := *cfg
+	c.TestBuildDir = debugTestBuild
+	return &c
+}
+
 // DebuggeeTestArgs builds what a test launch runs like `cappu test` does: the
 // main classes (annotation processors and resources included), then the test
 // classes, both with their local variables unless the launch runs without
-// debugging. It returns the java arguments, without the JDWP agent, that run
-// the JUnit console launcher over the selected tests.
+// debugging, in cfg's test build tree (DebugTestConfig). It returns the java
+// arguments, without the JDWP agent, that run the JUnit console launcher over
+// the selected tests.
 func DebuggeeTestArgs(cfg *config.Config, args dap.LaunchArguments) ([]string, error) {
 	testSources := jtest.FindTestSources(cfg)
 	if len(testSources) == 0 {

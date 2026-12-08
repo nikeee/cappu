@@ -255,7 +255,8 @@ these sources.
 
 `launch { test: true, testClass?, testMethod? }` builds like `cappu test`
 does (the main classes, then `src/test/java`, both with their local
-variables; without `noDebug`) and runs the JUnit console launcher under the
+variables; without `noDebug`), in `.cappu/debug-build/test-build` so that a
+`cappu test` meanwhile does not rebuild under it, and runs the JUnit console launcher under the
 debugger, over every test, the tests of `testClass` or its method
 `testMethod`. Breakpoints in test code and in the main code it calls stop as
 usual, and the frames of test classes show their `src/test/java` source.

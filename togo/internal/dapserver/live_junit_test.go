@@ -133,9 +133,16 @@ func TestDebugTestLaunchLive(t *testing.T) {
 
 // A test launch exits with the launcher's exit code: 1 when a test fails. A
 // testClass alone runs every test of the class, and noDebug runs them without
-// the debugger.
+// the debugger. It builds in a tree of its own: `cappu test`, the Run test
+// lens and the build server wipe theirs while the debuggee runs.
 func TestDebugTestLaunchExitCodeLive(t *testing.T) {
-	d, _ := startJunitProject(t)
+	d, dir := startJunitProject(t)
+	cfg, err := config.Load("", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(jtest.TestClassesDir(cfg), "marker")
+	writeFiles(t, dir, map[string]string{strings.TrimPrefix(marker, dir+string(filepath.Separator)): "cappu test's"})
 	launch := d.request(t, "launch", map[string]any{"test": true, "testClass": "app.CalcTest", "noDebug": true})
 	if launch["success"] != true {
 		t.Fatalf("launch failed: %v", launch["message"])
@@ -147,6 +154,9 @@ func TestDebugTestLaunchExitCodeLive(t *testing.T) {
 	out := d.output()
 	if !strings.Contains(out, "RAN adds") || !strings.Contains(out, "RAN fails") || strings.Contains(out, "RAN other") {
 		t.Errorf("output = %q, want both tests of CalcTest only", out)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Errorf("the test launch built in cappu test's tree: %v", err)
 	}
 	d.request(t, "disconnect", nil)
 }

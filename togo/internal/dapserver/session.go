@@ -335,10 +335,11 @@ func (s *Session) onLaunch(raw json.RawMessage) (_ any, err error) {
 	var mainClass string
 	title := "tests"
 	if args.Test {
-		if program, err = DebuggeeTestArgs(s.cfg, args); err != nil {
+		testCfg := DebugTestConfig(s.cfg)
+		if program, err = DebuggeeTestArgs(testCfg, args); err != nil {
 			return nil, err
 		}
-		s.classPath = jtest.TestRuntimeClassPath(s.cfg)
+		s.classPath = jtest.TestRuntimeClassPath(testCfg)
 	} else {
 		for _, d := range CompileForDebug(s.cfg, !args.NoDebug) {
 			if d.Severity == "error" {

@@ -634,8 +634,14 @@ stay byte-comparable, like the LSP pair.
   context, which ends the dial and, through `context.AfterFunc`, the
   handshake read (a deadline of now). `terminated` follows `Client.Done`, as
   for a program in a terminal.
-- **A test launch builds into `cappu test`'s tree.** The main classes go to
-  `.cappu/test-build/classes` through `compile.RunCompile` (resources and
+- **A test launch builds like `cappu test`, in a tree of its own.** `cappu
+  test`, the Run test lens and the build server wipe `.cappu/test-build`
+  (`CompileTests` removes `test-classes` first) while a debuggee would run
+  from it, so the test launch passes `DebugTestConfig(cfg)`, a copy of the
+  config whose `TestBuildDir` (no JSON field) is
+  `.cappu/debug-build/test-build`; every path of the `testing` package
+  follows it, and `cappu clean` removes it with `debug-build`. The main
+  classes go to its `classes` through `compile.RunCompile` (resources and
   annotation processors as for `cappu test`), with `Options.DebugInfo`, which
   also forces javac like every debug build; the test classes through
   `testing.CompileTests` with `-g:source,lines,vars` in front. Frames of test

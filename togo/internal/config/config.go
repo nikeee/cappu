@@ -380,6 +380,10 @@ type Config struct {
 	// ConfigPath is the absolute path of the loaded cappu.json; empty when
 	// pure defaults. Mirrors CappuConfig.configPath.
 	ConfigPath string `json:"-"`
+	// TestBuildDir is the test build's tree, relative to BaseDir; empty for
+	// .cappu/test-build. Not from cappu.json: the debugger's test launch
+	// builds in a tree of its own.
+	TestBuildDir string `json:"-"`
 }
 
 // Load reads the config from explicitPath, or from cwd/cappu.json. A missing

@@ -167,7 +167,7 @@ In VS Code, the development extension in `vscode-extension/` (open that folder i
 ```
 A launch builds the program like `cappu compile` does (annotation processors included) and starts it like `cappu run`. "Run Without Debugging" (`noDebug`) starts a plain `java` without the debugger. In a terminal the program's exit code is not reported.
 
-With `"test": true` a launch debugs the JUnit tests instead: it builds them like `cappu test` does and runs them under the debugger, all of them, those of `"testClass"` (a name or `*` pattern, like `--class`) or its one method `"testMethod"`. The exit code is the test run's (1 when a test fails); `vmArgs` and `env` come after `testOptions.jvmArgs` and `testOptions.env`, and `mainClass`, `args`, `classPath` and `stopOnEntry` do not apply.
+With `"test": true` a launch debugs the JUnit tests instead: it builds them like `cappu test` does (in a tree of its own, so a `cappu test` meanwhile does not rebuild under it) and runs them under the debugger, all of them, those of `"testClass"` (a name or `*` pattern, like `--class`) or its one method `"testMethod"`. The exit code is the test run's (1 when a test fails); `vmArgs` and `env` come after `testOptions.jvmArgs` and `testOptions.env`, and `mainClass`, `args`, `classPath` and `stopOnEntry` do not apply.
 
 An attach configuration debugs a JVM that is already running with the JDWP agent listening (`java -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=5005 ...`, or `suspend=y` to have it wait for the debugger). Nothing is built; disconnecting leaves the program running, unless the client asks to end it (`terminateDebuggee`):
 ```jsonc
