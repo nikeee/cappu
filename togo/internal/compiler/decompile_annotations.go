@@ -48,7 +48,7 @@ func (a writtenAnnotation) source() string {
 type annotationReader struct {
 	c       *cursor
 	pool    []*Constant
-	self    string
+	self    typeScope
 	problem string
 	// depth counts the values being read inside one another. javac nests a
 	// handful; bytes that nest without end would otherwise run out of stack.
@@ -66,7 +66,7 @@ func sourceName(name string) bool {
 }
 
 func newAnnotationReader(b []byte, classFile *ClassFile) *annotationReader {
-	return &annotationReader{c: &cursor{b: b}, pool: classFile.Pool, self: selfOf(classFile)}
+	return &annotationReader{c: &cursor{b: b}, pool: classFile.Pool, self: scopeOf(classFile)}
 }
 
 func (r *annotationReader) refuse(format string, a ...any) {

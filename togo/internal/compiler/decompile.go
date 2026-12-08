@@ -649,28 +649,74 @@ var conversions = map[string]string{
 //
 // self is the class being declared. This file declares it under its binary name
 // (restoring the nesting needs the enclosing file, a later phase), so references
-// to it keep the `$` and still resolve.
-func sourceTypeText(text, self string) string {
+// to it keep the `$` and still resolve. Its InnerClasses says which `$` stands
+// before a member class: any other is part of a top-level class's name.
+func sourceTypeText(text string, self typeScope) string {
 	// Only the class itself keeps the binary name - a *sibling* nested class is
 	// a different type, and `Outer$Other` resolves to nothing.
-	if !strings.Contains(text, "$") || (self != "" && strings.ReplaceAll(text, "[]", "") == self) {
+	if !strings.Contains(text, "$") || (self.name != "" && strings.ReplaceAll(text, "[]", "") == self.name) {
 		return text
 	}
-	parts := strings.Split(text, "$")
-	out := parts[0]
+	name := strings.TrimRight(text, "[]")
+	parts := strings.Split(name, "$")
+	out, binary, unnamed := parts[0], parts[0], false
 	for _, part := range parts[1:] {
-		anonymous := part == "" || (part[0] >= '0' && part[0] <= '9')
-		if anonymous || strings.Contains(out, "$") {
+		binary += "$" + part
+		unnamed = unnamed || part == "" || (part[0] >= '0' && part[0] <= '9')
+		// `$` is a legal character of a top-level class's name: only what
+		// InnerClasses lists is a member, and with no InnerClasses at all
+		// there is nothing to go by but the `$`.
+		if unnamed || self.nested != nil && !self.nested[binary] {
 			out += "$" + part
 		} else {
 			out += "." + part
 		}
 	}
-	return out
+	return out + text[len(name):]
+}
+
+// typeScope is the class whose text a type is written into: its name as a
+// reference to itself spells it (selfOf), and the classes its InnerClasses
+// lists, nil when it has none.
+type typeScope struct {
+	name   string
+	nested map[string]bool
+}
+
+// scopeOf is the typeScope of classFile.
+func scopeOf(classFile *ClassFile) typeScope {
+	scope := typeScope{name: selfOf(classFile)}
+	if _, ok := FindAttribute(classFile.Attributes, "InnerClasses"); !ok {
+		return scope
+	}
+	if classFile.nested == nil {
+		classFile.nested = map[string]bool{}
+		for inner := range InnerClassFlags(classFile) {
+			classFile.nested[strings.ReplaceAll(inner, "/", ".")] = true
+		}
+	}
+	scope.nested = classFile.nested
+	return scope
+}
+
+// with is the scope with what other's InnerClasses lists as well, for the
+// names other's own constant pool holds: the supertypes of an anonymous class
+// are listed in its InnerClasses, not in the one of the class creating it.
+// One of the two without InnerClasses has nothing to go by but the `$`.
+func (s typeScope) with(other *ClassFile) typeScope {
+	more := scopeOf(other).nested
+	if s.nested == nil || more == nil {
+		s.nested = nil
+		return s
+	}
+	both := maps.Clone(s.nested)
+	maps.Copy(both, more)
+	s.nested = both
+	return s
 }
 
 // typeName renders a `Foo$Bar` binary name as a source type reference.
-func typeName(internal, self string) string {
+func typeName(internal string, self typeScope) string {
 	text := strings.ReplaceAll(internal, "/", ".")
 	if strings.HasPrefix(internal, "[") {
 		text, _ = DescriptorType(internal, 0)
@@ -697,7 +743,7 @@ func typeName(internal, self string) string {
 //
 // alone says the class is a nested one written on its own, outside the class
 // whose private types its bounds may name.
-func classTypeParameters(signature, self string, alone bool) (string, bool) {
+func classTypeParameters(signature string, self typeScope, alone bool) (string, bool) {
 	formals, ok := formalParameters(signature)
 	if !ok {
 		return "", false
@@ -974,7 +1020,7 @@ func withTypeVariablesErased(signature string, erasures map[string]string) (stri
 	return out.String(), rewrote
 }
 
-func classSignatureTypes(signature, self string) (string, []string, bool) {
+func classSignatureTypes(signature string, self typeScope) (string, []string, bool) {
 	if signature == "" || strings.HasPrefix(signature, "<") {
 		return "", nil, false
 	}
@@ -996,7 +1042,7 @@ func classSignatureTypes(signature, self string) (string, []string, bool) {
 
 // classTypeSignature renders one `Lpkg/Outer<Args>.Inner<Args>;` from at, and
 // reports where it ends.
-func classTypeSignature(signature string, at int, self string) (string, int, bool) {
+func classTypeSignature(signature string, at int, self typeScope) (string, int, bool) {
 	if at >= len(signature) || signature[at] != 'L' {
 		return "", 0, false
 	}
@@ -1040,7 +1086,7 @@ func classTypeSignature(signature string, at int, self string) (string, int, boo
 }
 
 // typeArguments renders `<A, B>` from the `<` at at, and reports where it ends.
-func typeArguments(signature string, at int, self string) (string, int, bool) {
+func typeArguments(signature string, at int, self typeScope) (string, int, bool) {
 	at++ // the `<`
 	var written []string
 	for at < len(signature) && signature[at] != '>' {
@@ -1059,7 +1105,7 @@ func typeArguments(signature string, at int, self string) (string, int, bool) {
 
 // typeArgument renders one argument of a type: a type, a wildcard, or a
 // wildcard with a bound.
-func typeArgument(signature string, at int, self string) (string, int, bool) {
+func typeArgument(signature string, at int, self typeScope) (string, int, bool) {
 	switch signature[at] {
 	case '*':
 		return "?", at + 1, true
@@ -1079,7 +1125,7 @@ func typeArgument(signature string, at int, self string) (string, int, bool) {
 }
 
 // fieldTypeSignature renders a class type, an array of one, or a type variable.
-func fieldTypeSignature(signature string, at int, self string) (string, int, bool) {
+func fieldTypeSignature(signature string, at int, self typeScope) (string, int, bool) {
 	if at >= len(signature) {
 		return "", 0, false
 	}
@@ -1110,7 +1156,7 @@ func fieldTypeSignature(signature string, at int, self string) (string, int, boo
 }
 
 // descriptorSourceType renders a descriptor as a source type reference.
-func descriptorSourceType(descriptor, self string) string {
+func descriptorSourceType(descriptor string, self typeScope) string {
 	text, _ := DescriptorType(descriptor, 0)
 	return sourceTypeText(text, self)
 }
@@ -1158,7 +1204,7 @@ func negatablePrec(text string) int {
 	return precPrimary
 }
 
-func constantExpr(pool []*Constant, index uint16, self string) (expr, error) {
+func constantExpr(pool []*Constant, index uint16, self typeScope) (expr, error) {
 	entry := PoolAt(pool, index)
 	if entry == nil {
 		return expr{}, bail("a constant #%d the pool does not hold", index)
@@ -2327,7 +2373,7 @@ func (r *tryRegion) covers(pc int) bool {
 // clause is one handler with the types that reach it (a multi-catch reaches the
 // table as one entry per type); the clauses guarding the same range are one
 // statement, in source order.
-func tryRegions(exceptions []ExceptionEntry, blocks map[int]*block, self string) ([]*tryRegion, error) {
+func tryRegions(exceptions []ExceptionEntry, blocks map[int]*block, self typeScope) ([]*tryRegion, error) {
 	type clauseRanges struct {
 		types  []string
 		ranges [][2]int
@@ -3540,6 +3586,9 @@ type bodyDecompiler struct {
 // self is the class being decompiled, as its references have to spell it.
 func (d *bodyDecompiler) self() string { return selfOf(d.classFile) }
 
+// scope is the typeScope of the class being decompiled.
+func (d *bodyDecompiler) scope() typeScope { return scopeOf(d.classFile) }
+
 // coerceInto renders value as it has to read in a target-typed position. A local
 // the bytecode only says is an int, used where a boolean/char/byte/short
 // belongs, *is* one - the store opcode is the same for all of them - so its
@@ -4066,7 +4115,7 @@ func (d *bodyDecompiler) staticRef(owner, name string) string {
 	if owner == d.classFile.ThisClass && !d.names[name] {
 		return name
 	}
-	return typeName(owner, d.self()) + "." + name
+	return typeName(owner, d.scope()) + "." + name
 }
 
 func (d *bodyDecompiler) push(e expr) { d.stack = append(d.stack, e) }
@@ -4223,7 +4272,7 @@ func (d *bodyDecompiler) local(slot, pc int, fallbackType string, isStore bool) 
 	}
 	created := &local{
 		Name:          d.freshName(wanted),
-		Type:          sourceTypeText(declared, d.self()),
+		Type:          sourceTypeText(declared, d.scope()),
 		Origin:        scoped,
 		Authoritative: authoritative,
 		Guessed:       !authoritative && erasedToInt[declared] && declared != "boolean",
@@ -4338,8 +4387,8 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 		if guessed, ok := d.byName[value.Text]; ok && text == value.Text && !guessed.Authoritative &&
 			d.declaredInThisFile(owner, name, descriptor) &&
 			!primitiveTypeNames[target] && !primitiveTypeNames[guessed.Type] &&
-			sourceTypeText(target, d.self()) != guessed.Type {
-			text = "(" + sourceTypeText(target, d.self()) + ") " + text
+			sourceTypeText(target, d.scope()) != guessed.Type {
+			text = "(" + sourceTypeText(target, d.scope()) + ") " + text
 		}
 		// Java narrows an int constant implicitly when it is assigned, but never
 		// when it is passed: `f((byte) 3)` is the only way to write the call.
@@ -4359,7 +4408,7 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 			rawReceiver = true
 		}
 		if narrows || (text == "null" && target == "java.lang.Object") {
-			text = "(" + sourceTypeText(target, d.self()) + ") " + text
+			text = "(" + sourceTypeText(target, d.scope()) + ") " + text
 		}
 		// A char, byte or short passed where a wider integral type is declared
 		// is the same widening in bytecode and possibly another overload in
@@ -4373,7 +4422,7 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 	}
 	if rawReceiver {
 		receiver := d.stack[len(d.stack)-1]
-		ownerType := typeName(owner, d.self())
+		ownerType := typeName(owner, d.scope())
 		receiver.Text = "(" + ownerType + ") " + at(receiver, precUnary)
 		receiver.Prec, receiver.Type = precUnary, ownerType
 		d.stack[len(d.stack)-1] = receiver
@@ -4503,7 +4552,7 @@ func (d *bodyDecompiler) typeSwitch(bootstrap BootstrapMethod) error {
 			// constant) is not a type, and the number is no label for it.
 			return bail("a pattern-matching switch over constants")
 		}
-		labels[index] = typeName(name, d.self())
+		labels[index] = typeName(name, d.scope())
 	}
 	if len(labels) == 0 {
 		return bail("a pattern-matching switch without cases")
@@ -4629,7 +4678,7 @@ func (d *bodyDecompiler) lambda(siteDescriptor string, bootstrap BootstrapMethod
 		if erased[i].Type == wanted[i].Type {
 			passed = append(passed, parameters[i])
 		} else {
-			passed = append(passed, "("+sourceTypeText(wanted[i].Type, d.self())+") "+parameters[i])
+			passed = append(passed, "("+sourceTypeText(wanted[i].Type, d.scope())+") "+parameters[i])
 		}
 	}
 	// What kind of call the handle is decides both forms below; an unknown one is
@@ -4641,7 +4690,7 @@ func (d *bodyDecompiler) lambda(siteDescriptor string, bootstrap BootstrapMethod
 	}
 	// The interface the lambda stands for is a type like any other: written
 	// nested, it is named the way the file declares it.
-	sourceType := sourceTypeText(methodReturnType(siteDescriptor), d.self())
+	sourceType := sourceTypeText(methodReturnType(siteDescriptor), d.scope())
 	// A body javac generated is the lambda source wrote: inlining it is what
 	// brings that source back, and javac generates the same method from it.
 	if target.Owner == d.classFile.ThisClass {
@@ -4675,7 +4724,7 @@ func (d *bodyDecompiler) lambda(siteDescriptor string, bootstrap BootstrapMethod
 		if len(passed) != implParams {
 			return bail("a lambda that binds differently")
 		}
-		call = "new " + typeName(target.Owner, d.self()) + "(" + strings.Join(passed, ", ") + ")"
+		call = "new " + typeName(target.Owner, d.scope()) + "(" + strings.Join(passed, ", ") + ")"
 	case 5, 7, 9:
 		// The receiver is the captured value, or - for an unbound reference like
 		// `String::length` - the first parameter.
@@ -4699,9 +4748,9 @@ func (d *bodyDecompiler) lambda(siteDescriptor string, bootstrap BootstrapMethod
 		}
 	}
 	if reference {
-		written := typeName(target.Owner, d.self()) + "::" + target.Name
+		written := typeName(target.Owner, d.scope()) + "::" + target.Name
 		if handle.RefKind == 8 {
-			written = typeName(target.Owner, d.self()) + "::new"
+			written = typeName(target.Owner, d.scope()) + "::new"
 		}
 		// A method reference takes its type from where it is written, exactly as
 		// a lambda does, so it needs the interface named in the same places.
@@ -4753,7 +4802,7 @@ func (d *bodyDecompiler) inlineLambda(body Member, captures, passed []string, yi
 		return "", bail("a lambda without a body")
 	}
 	localTable := readLocalVariables(code, d.classFile.Pool)
-	locals := buildLocals(body, d.classFile, localTable, isStatic, d.self())
+	locals := buildLocals(body, d.classFile, localTable, isStatic, d.scope())
 	slots := parameterSlots(body.Descriptor, isStatic)
 	if len(slots) != len(bound) {
 		return "", bail("a lambda that binds differently")
@@ -4982,7 +5031,7 @@ func (d *bodyDecompiler) staticCallee(owner, name string) string {
 	if owner == d.classFile.ThisClass {
 		return name
 	}
-	return typeName(owner, d.self()) + "." + name
+	return typeName(owner, d.scope()) + "." + name
 }
 
 // receiverCallee names an instance call, with the receiver the bytecode pushed
@@ -5001,7 +5050,7 @@ func (d *bodyDecompiler) receiverCallee(mnemonic, owner, name string, iface bool
 	}
 	if entry, ok := d.byName[receiver.Text]; ok && (entry.Open || entry.Tentative) && mnemonic != "invokespecial" {
 		if owner != "java/lang/Object" {
-			if err := d.settle(entry, typeName(owner, d.self()), false); err != nil {
+			if err := d.settle(entry, typeName(owner, d.scope()), false); err != nil {
 				return "", err
 			}
 		} else if entry.Open {
@@ -5027,7 +5076,7 @@ func (d *bodyDecompiler) receiverCallee(mnemonic, owner, name string, iface bool
 		return "", bail("unsupported instruction invokespecial")
 	}
 	if iface {
-		return typeName(owner, d.self()) + ".super." + name, nil
+		return typeName(owner, d.scope()) + ".super." + name, nil
 	}
 	return "super." + name, nil
 }
@@ -5140,26 +5189,27 @@ func (d *bodyDecompiler) anonymousBody(
 			target, _ := DescriptorType(keptTypes[i], 0)
 			if guessed, ok := d.byName[arg]; ok && !guessed.Authoritative &&
 				!primitiveTypeNames[target] && !primitiveTypeNames[guessed.Type] &&
-				sourceTypeText(target, d.self()) != guessed.Type {
-				kept[i] = "(" + sourceTypeText(target, d.self()) + ") " + arg
+				sourceTypeText(target, d.scope()) != guessed.Type {
+				kept[i] = "(" + sourceTypeText(target, d.scope()) + ") " + arg
 			}
 		}
 	}
 	// A generic supertype is written with its type arguments - `new
 	// Function<A, B>() { .. }` - and without them the body's method does not
 	// override the erased one it came from. They are in the class's signature.
-	superType := typeName(anonymous.SuperClass, d.self())
+	scope := d.scope().with(anonymous)
+	superType := typeName(anonymous.SuperClass, scope)
 	interfaces := make([]string, len(anonymous.Interfaces))
 	for i, one := range anonymous.Interfaces {
-		interfaces[i] = typeName(one, d.self())
+		interfaces[i] = typeName(one, scope)
 	}
 	if signature := SignatureOf(anonymous.Attributes, anonymous.Pool); signature != "" {
-		generic, genericInterfaces, ok := classSignatureTypes(signature, d.self())
+		generic, genericInterfaces, ok := classSignatureTypes(signature, scope)
 		// A type variable of the method or class around it has no name here -
 		// the members are written erased - so it is written as what it erases
 		// to: the body's methods take exactly that, and override what they did.
 		if erased, rewritten := withTypeVariablesErased(signature, d.typeErasures); !ok && rewritten {
-			generic, genericInterfaces, ok = classSignatureTypes(erased, d.self())
+			generic, genericInterfaces, ok = classSignatureTypes(erased, scope)
 		}
 		// A local or anonymous class among the type arguments has only its
 		// binary name, which no source can write.
@@ -5667,7 +5717,7 @@ func (d *bodyDecompiler) construct(target MemberRef) error {
 			// `other.super(..)`.
 			sameOuter := d.classFile.DeclaredInner &&
 				enclosingOf(target.Owner) == enclosingOf(d.classFile.ThisClass) &&
-				qualifier == typeName(enclosingOf(d.classFile.ThisClass), d.self())+".this"
+				qualifier == typeName(enclosingOf(d.classFile.ThisClass), d.scope())+".this"
 			if qualifier != "" && !sameOuter {
 				keyword = qualifier + ".super"
 			}
@@ -5861,7 +5911,7 @@ func checkDuplicable(value expr) error {
 // Object it is.
 func (d *bodyDecompiler) settle(entry *local, typ string, tentative bool) error {
 	entry.Open, entry.Tentative = false, tentative
-	typ = sourceTypeText(typ, d.self())
+	typ = sourceTypeText(typ, d.scope())
 	if typ != "" && typ != entry.Type {
 		return d.retype(entry, typ)
 	}
@@ -6294,7 +6344,7 @@ func (d *bodyDecompiler) run(instructions []Instruction, exceptions []ExceptionE
 	d.monitors = monitors
 	d.finallys = finallys
 	d.activeFinallys = map[*finallyRegion]bool{}
-	regions, err := tryRegions(rest, blocks, d.self())
+	regions, err := tryRegions(rest, blocks, d.scope())
 	if err != nil {
 		return err
 	}
@@ -7103,7 +7153,7 @@ func (d *bodyDecompiler) catchName(c *clause) (string, func(), error) {
 	}
 	entry := &local{
 		Name:          d.freshName(name),
-		Type:          sourceTypeText(declared, d.self()),
+		Type:          sourceTypeText(declared, d.scope()),
 		Declared:      true,
 		Origin:        scoped,
 		Authoritative: true, // the clause says what the parameter's type is
@@ -7967,7 +8017,7 @@ func (d *bodyDecompiler) enumSwitch(selector expr) (expr, map[int]string, error)
 	if len(labels) == 0 || enumType == "" {
 		return expr{}, nil, bail("an enum switch")
 	}
-	return primary(value, typeName(enumType, d.self())), labels, nil
+	return primary(value, typeName(enumType, d.scope())), labels, nil
 }
 
 // intConstant is the value an instruction pushes, when it pushes an int.
@@ -8039,7 +8089,7 @@ func (d *bodyDecompiler) stringSwitch(b *block, body []Instruction, stop int) (i
 				javaHashCode(PoolUtf8(d.classFile.Pool, constant.Index)) != int32(entry.Key) {
 				return 0, false, nil
 			}
-			literal, err := constantExpr(d.classFile.Pool, uint16(ins[1].Arg), d.self())
+			literal, err := constantExpr(d.classFile.Pool, uint16(ins[1].Arg), d.scope())
 			if err != nil {
 				return 0, false, nil
 			}
@@ -8444,7 +8494,7 @@ func (d *bodyDecompiler) takeOverBinding(start int, typ string) (string, bool) {
 		opBase(store.Mnemonic) != "astore" {
 		return "", false
 	}
-	if typeName(orDefault(PoolClassName(d.classFile.Pool, uint16(cast.Arg))), d.self()) != typ {
+	if typeName(orDefault(PoolClassName(d.classFile.Pool, uint16(cast.Arg))), d.scope()) != typ {
 		return "", false
 	}
 	slot := slotOf(store)
@@ -9415,7 +9465,7 @@ func (d *bodyDecompiler) bindingAt(b *block, condition expr) (*patternBinding, b
 		!strings.HasPrefix(store.Mnemonic, "astore") {
 		return nil, false
 	}
-	typ := typeName(orDefault(PoolClassName(d.classFile.Pool, uint16(cast.Arg))), d.self())
+	typ := typeName(orDefault(PoolClassName(d.classFile.Pool, uint16(cast.Arg))), d.scope())
 	source, err := d.local(slotOf(load), load.Pc, "", false)
 	if err != nil || source == nil {
 		return nil, false
@@ -10272,7 +10322,7 @@ func (d *bodyDecompiler) step(
 		d.push(intLiteral(instruction.Arg))
 		return nil
 	case mnemonic == "ldc" || mnemonic == "ldc_w" || mnemonic == "ldc2_w":
-		constant, err := constantExpr(pool, uint16(instruction.Arg), d.self())
+		constant, err := constantExpr(pool, uint16(instruction.Arg), d.scope())
 		if err != nil {
 			return err
 		}
@@ -10401,7 +10451,7 @@ func (d *bodyDecompiler) step(
 					// it names the class exactly, an argument or return a bound.
 					switch {
 					case existing.Owner != "":
-						if err := d.settle(existing, typeName(existing.Owner, d.self()), false); err != nil {
+						if err := d.settle(existing, typeName(existing.Owner, d.scope()), false); err != nil {
 							return err
 						}
 					case existing.Asked != "":
@@ -10652,7 +10702,7 @@ func (d *bodyDecompiler) step(
 		if !ok {
 			return bail("bad field reference")
 		}
-		fieldType := descriptorSourceType(field.Descriptor, d.self())
+		fieldType := descriptorSourceType(field.Descriptor, d.scope())
 		if mnemonic == "getstatic" {
 			value := primary(d.staticRef(field.Owner, field.Name), fieldType)
 			// Only javac's own flag turns an `if` back into an `assert`; a
@@ -10676,14 +10726,14 @@ func (d *bodyDecompiler) step(
 		// source's.
 		if enclosing, ok := enclosingField(d.classFile); d.classFile.DeclaredNested && ok &&
 			target.Text == "this" && field.Name == enclosing.Name && field.Owner == d.classFile.ThisClass {
-			outer := typeName(d.classFile.ThisClass[:strings.LastIndex(d.classFile.ThisClass, "$")], d.self())
+			outer := typeName(d.classFile.ThisClass[:strings.LastIndex(d.classFile.ThisClass, "$")], d.scope())
 			d.push(expr{Text: outer + ".this", Prec: precPrimary, Type: outer})
 			return nil
 		}
 		// A variable whose type is still open is of the class the field read
 		// from it belongs to.
 		if entry, ok := d.byName[target.Text]; ok && (entry.Open || entry.Tentative) {
-			if err := d.settle(entry, typeName(field.Owner, d.self()), false); err != nil {
+			if err := d.settle(entry, typeName(field.Owner, d.scope()), false); err != nil {
 				return err
 			}
 			target = primary(entry.Name, entry.Type)
@@ -10753,7 +10803,7 @@ func (d *bodyDecompiler) step(
 				builtEnumConstant{Name: field.Name, Arguments: arguments, Body: d.enumBodies[value.Text], Lines: lines})
 			return nil
 		}
-		fieldType := descriptorSourceType(field.Descriptor, d.self())
+		fieldType := descriptorSourceType(field.Descriptor, d.scope())
 		target := d.staticRef(field.Owner, field.Name)
 		if mnemonic == "putfield" {
 			receiver, err := d.popShared()
@@ -10895,7 +10945,7 @@ func (d *bodyDecompiler) step(
 		return nil
 	}
 	if mnemonic == "anewarray" {
-		element := typeName(orDefault(PoolClassName(pool, uint16(instruction.Arg))), d.self())
+		element := typeName(orDefault(PoolClassName(pool, uint16(instruction.Arg))), d.scope())
 		length, err := d.pop()
 		if err != nil {
 			return err
@@ -10916,7 +10966,7 @@ func (d *bodyDecompiler) step(
 		return nil
 	}
 	if mnemonic == "multianewarray" {
-		typ := typeName(PoolClassName(pool, uint16(instruction.Arg)), d.self())
+		typ := typeName(PoolClassName(pool, uint16(instruction.Arg)), d.scope())
 		rank := strings.Count(typ, "[]")
 		sizes := make([]string, instruction.Arg2)
 		for i := instruction.Arg2 - 1; i >= 0; i-- {
@@ -10943,7 +10993,7 @@ func (d *bodyDecompiler) step(
 
 	// Casts.
 	if mnemonic == "checkcast" {
-		typ := typeName(orDefault(PoolClassName(pool, uint16(instruction.Arg))), d.self())
+		typ := typeName(orDefault(PoolClassName(pool, uint16(instruction.Arg))), d.scope())
 		value, err := d.pop()
 		if err != nil {
 			return err
@@ -10961,7 +11011,7 @@ func (d *bodyDecompiler) step(
 		return nil
 	}
 	if mnemonic == "instanceof" {
-		typ := typeName(orDefault(PoolClassName(pool, uint16(instruction.Arg))), d.self())
+		typ := typeName(orDefault(PoolClassName(pool, uint16(instruction.Arg))), d.scope())
 		value, err := d.pop()
 		if err != nil {
 			return err
@@ -10986,7 +11036,7 @@ func (d *bodyDecompiler) step(
 		d.push(expr{
 			Text:    "",
 			Prec:    precPrimary,
-			Type:    typeName(name, d.self()),
+			Type:    typeName(name, d.scope()),
 			Pending: d.pendingCount,
 		})
 		return nil
@@ -11010,7 +11060,7 @@ func (d *bodyDecompiler) step(
 			return err
 		}
 		text := callee + "(" + strings.Join(args, ", ") + ")"
-		typ := sourceTypeText(methodReturnType(target.Descriptor), d.self())
+		typ := sourceTypeText(methodReturnType(target.Descriptor), d.scope())
 		if typ == "void" {
 			d.emit(text + ";")
 			return nil
@@ -11279,7 +11329,7 @@ func constantValue(field Member, classFile *ClassFile) (expr, bool) {
 	if !ok || len(attribute.Bytes) < 2 {
 		return expr{}, false
 	}
-	value, err := constantExpr(classFile.Pool, binary.BigEndian.Uint16(attribute.Bytes), selfOf(classFile))
+	value, err := constantExpr(classFile.Pool, binary.BigEndian.Uint16(attribute.Bytes), scopeOf(classFile))
 	if err != nil {
 		return expr{}, false
 	}
@@ -11287,7 +11337,7 @@ func constantValue(field Member, classFile *ClassFile) (expr, bool) {
 }
 
 func fieldSource(field Member, classFile *ClassFile, keepFinal bool) string {
-	fieldType := descriptorSourceType(field.Descriptor, selfOf(classFile))
+	fieldType := descriptorSourceType(field.Descriptor, scopeOf(classFile))
 	modifiers := accessModifiers(field.Flags)
 	if field.Flags&accStatic != 0 {
 		modifiers = append(modifiers, "static")
@@ -11414,7 +11464,7 @@ func (classFile *ClassFile) qualifiers() map[string]bool {
 
 // buildLocals seeds the parameter (and `this`) slots, named from the debug table
 // when there is one, and from what `-parameters` recorded when there is not.
-func buildLocals(method Member, classFile *ClassFile, localTable []localEntry, isStatic bool, self string) map[int]*local {
+func buildLocals(method Member, classFile *ClassFile, localTable []localEntry, isStatic bool, self typeScope) map[int]*local {
 	locals := map[int]*local{}
 	recorded := parameterNames(method, classFile)
 	// The constructor of an anonymous class is javac's, and what is read back
@@ -11649,9 +11699,9 @@ func chainCallStub(instructions []Instruction, classFile *ClassFile) string {
 		// `this(...)` keeps it, as construct does.
 		qualifier := ""
 		if cut := strings.LastIndexByte(target.Owner, '$'); isSuper && cut > 0 && len(params) > 0 &&
-			sourceTypeText(params[0].Type, selfOf(classFile)) == typeName(target.Owner[:cut], selfOf(classFile)) {
+			sourceTypeText(params[0].Type, scopeOf(classFile)) == typeName(target.Owner[:cut], scopeOf(classFile)) {
 			if access, ok := InnerClassFlags(classFile)[target.Owner]; ok && access&accStatic == 0 {
-				qualifier = "((" + sourceTypeText(params[0].Type, selfOf(classFile)) + ") null)."
+				qualifier = "((" + sourceTypeText(params[0].Type, scopeOf(classFile)) + ") null)."
 				params = params[1:]
 			}
 		}
@@ -11660,7 +11710,7 @@ func chainCallStub(instructions []Instruction, classFile *ClassFile) string {
 		}
 		args := make([]string, len(params))
 		for i, parameter := range params {
-			args[i] = defaultValue(sourceTypeText(parameter.Type, selfOf(classFile)))
+			args[i] = defaultValue(sourceTypeText(parameter.Type, scopeOf(classFile)))
 		}
 		keyword := "this"
 		if isSuper {
@@ -11713,7 +11763,7 @@ func methodSource(method Member, classFile *ClassFile, reserved map[string]bool)
 // annotations - apart from the method itself, whose first line is its head.
 func methodParts(method Member, classFile *ClassFile, reserved map[string]bool) (front, lines []string, reconstructed bool, err error) {
 	isStatic := method.Flags&accStatic != 0
-	self := selfOf(classFile)
+	scope := scopeOf(classFile)
 	code, err := ReadCode(method, classFile.Pool)
 	if err != nil {
 		return nil, nil, false, err
@@ -11724,7 +11774,7 @@ func methodParts(method Member, classFile *ClassFile, reserved map[string]bool) 
 	}
 	// A pass over the body changes its locals, so every pass starts from new ones.
 	methodLocals := func() map[int]*local {
-		locals := buildLocals(method, classFile, localTable, isStatic, self)
+		locals := buildLocals(method, classFile, localTable, isStatic, scope)
 		renameReserved(locals, reserved)
 		// A record's canonical constructor has to name its parameters after the
 		// components - Java checks that, and a class file without a debug table
@@ -11762,13 +11812,13 @@ func methodParts(method Member, classFile *ClassFile, reserved map[string]bool) 
 		} else {
 			returned := method.Descriptor[strings.LastIndex(method.Descriptor, ")")+1:]
 			parts = append(parts,
-				notes.typed(sourceTypeText(methodReturnType(method.Descriptor), self), returned, targetReturn, 0, notes.decl),
+				notes.typed(sourceTypeText(methodReturnType(method.Descriptor), scope), returned, targetReturn, 0, notes.decl),
 				method.Name+"("+parameterList(method, locals, isStatic, 0, notes)+")")
 		}
 		head = strings.Join(parts, " ")
 		var thrown []string
 		for index, name := range ReadThrownExceptions(method, classFile.Pool) {
-			thrown = append(thrown, notes.typed(typeName(name, self), "L"+name+";", targetThrows, index, nil))
+			thrown = append(thrown, notes.typed(typeName(name, scope), "L"+name+";", targetThrows, index, nil))
 		}
 		if len(thrown) > 0 {
 			head += " throws " + strings.Join(thrown, ", ")
@@ -11900,7 +11950,7 @@ func decompileBody(
 		classFile:   classFile,
 		locals:      locals,
 		localTable:  localTable,
-		returnType:  sourceTypeText(methodReturnType(method.Descriptor), selfOf(classFile)),
+		returnType:  sourceTypeText(methodReturnType(method.Descriptor), scopeOf(classFile)),
 		isStatic:    isStatic,
 		names:       map[string]bool{},
 		byName:      map[string]*local{},
@@ -11926,7 +11976,7 @@ func decompileBody(
 	// body reads that instance as source does.
 	if method.Name == "<init>" && classFile.DeclaredInner {
 		cut := strings.LastIndex(classFile.ThisClass, "$")
-		outer := typeName(classFile.ThisClass[:cut], selfOf(classFile))
+		outer := typeName(classFile.ThisClass[:cut], scopeOf(classFile))
 		if first, ok := locals[1]; ok && cut > 0 && first.Type == outer {
 			first.Name = outer + ".this"
 		}
@@ -12067,7 +12117,7 @@ func recordComponents(classFile *ClassFile) []decompiledRecordComponent {
 		}
 		components = append(components, decompiledRecordComponent{
 			Name:       name,
-			Type:       descriptorSourceType(descriptor, selfOf(classFile)),
+			Type:       descriptorSourceType(descriptor, scopeOf(classFile)),
 			Descriptor: descriptor,
 			Attributes: own,
 		})
@@ -12334,7 +12384,7 @@ func classHead(classFile *ClassFile, components []decompiledRecordComponent, not
 	isInterface := classFile.Flags&accInterface != 0
 	isAnnotation := classFile.Flags&accAnnotation != 0
 	isEnum := isEnumDeclaration(classFile)
-	self := selfOf(classFile)
+	scope := scopeOf(classFile)
 	keyword := "class"
 	switch {
 	case isAnnotation:
@@ -12387,7 +12437,7 @@ func classHead(classFile *ClassFile, components []decompiledRecordComponent, not
 	// arguments has nothing to apply them to.
 	name := simpleClassName(classFile.ThisClass)
 	alone := strings.Contains(name, "$") && !classFile.DeclaredNested
-	if parameters, ok := classTypeParameters(SignatureOf(classFile.Attributes, classFile.Pool), self, alone); ok {
+	if parameters, ok := classTypeParameters(SignatureOf(classFile.Attributes, classFile.Pool), scope, alone); ok {
 		name += parameters
 	}
 	head = append(head, keyword, name)
@@ -12398,7 +12448,7 @@ func classHead(classFile *ClassFile, components []decompiledRecordComponent, not
 		var declared []string
 		for index, one := range components {
 			own := recordComponentAnnotations(classFile, one)
-			typ := own.typed(sourceTypeText(one.Type, selfOf(classFile)), one.Descriptor, targetField, 0, own.decl)
+			typ := own.typed(sourceTypeText(one.Type, scopeOf(classFile)), one.Descriptor, targetField, 0, own.decl)
 			// A variable arity component is one of a variable arity canonical
 			// constructor, and the other way around.
 			if index == len(components)-1 && strings.HasSuffix(typ, "[]") && canonicalIsVarargs(classFile, components) {
@@ -12413,12 +12463,12 @@ func classHead(classFile *ClassFile, components []decompiledRecordComponent, not
 	implicit := map[string]bool{"java/lang/Object": true, "java/lang/Enum": true, "java/lang/Record": true}
 	if !isInterface && classFile.SuperClass != "" && !implicit[classFile.SuperClass] {
 		head = append(head, "extends",
-			notes.typed(typeName(classFile.SuperClass, self), "L"+classFile.SuperClass+";", targetSupertype, superclassIndex, nil))
+			notes.typed(typeName(classFile.SuperClass, scope), "L"+classFile.SuperClass+";", targetSupertype, superclassIndex, nil))
 	}
 	var interfaces []string
 	for index, name := range classFile.Interfaces {
 		if name != "java/lang/annotation/Annotation" {
-			interfaces = append(interfaces, notes.typed(typeName(name, self), "L"+name+";", targetSupertype, index, nil))
+			interfaces = append(interfaces, notes.typed(typeName(name, scope), "L"+name+";", targetSupertype, index, nil))
 		}
 	}
 	if len(interfaces) > 0 {
@@ -12432,7 +12482,7 @@ func classHead(classFile *ClassFile, components []decompiledRecordComponent, not
 	if namesPermits {
 		var named []string
 		for _, one := range permits {
-			named = append(named, typeName(one, self))
+			named = append(named, typeName(one, scope))
 		}
 		head = append(head, "permits", strings.Join(named, ", "))
 	}

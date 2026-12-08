@@ -1624,3 +1624,17 @@ on PATH whenever that JDK is one of those releases (a subset check, so every
 leg of the CI matrix that has jmods runs it) and `UPDATE_BASELINES=1` merges
 that JDK in. And the code refuses to answer from it for a class file newer
 than its newest release, as it does for a class the table does not list.
+
+## Nested class names: from InnerClasses, never from the `$`
+
+`$` is a legal character of any class name, so `lib/Lib$Gen` may be a
+top-level class as well as a member of `Lib`. Only the InnerClasses attribute
+tells them apart: javac lists there every nested class a class file names.
+The decompiler writes a `$` as a `.` only before a class that list holds
+(`sourceTypeText`, through the `typeScope` every type rendering takes), and
+the simple-name pass cuts the top-level class out of a name at the same place
+(`namedClasses`). The list is the one of the class file whose constant pool
+holds the name: the supertypes of an anonymous class are listed in the
+anonymous class's own, not in the one of the class that creates it, so its
+`new Super() {` is written with both (`typeScope.with`). A class file without
+InnerClasses has nothing to go by, and there the `$` still splits.

@@ -38,7 +38,7 @@ func TestClassSignatureTypes(t *testing.T) {
 		{"", "", nil, false},
 		{"Ljava/util/List<Ljava/lang/String;", "", nil, false},
 	} {
-		super, interfaces, ok := classSignatureTypes(one.signature, "")
+		super, interfaces, ok := classSignatureTypes(one.signature, typeScope{})
 		if ok != one.ok || super != one.super || len(interfaces) != len(one.interfaces) {
 			t.Errorf("classSignatureTypes(%q) = %q, %q, %v; want %q, %q, %v",
 				one.signature, super, interfaces, ok, one.super, one.interfaces, one.ok)
@@ -85,18 +85,18 @@ func TestClassTypeParameters(t *testing.T) {
 		"<T:L1;>Ljava/lang/Object;":                     "<T>",
 		"<T:La/do;>Ljava/lang/Object;":                  "<T>",
 	} {
-		got, ok := classTypeParameters(signature, "", false)
+		got, ok := classTypeParameters(signature, typeScope{}, false)
 		if !ok || got != want {
 			t.Errorf("%s -> %q %v, want %q", signature, got, ok, want)
 		}
 	}
 	// A nested class written on its own.
-	if got, _ := classTypeParameters("<T:Ljava/lang/Number;>Ljava/lang/Object;", "", true); got != "<T>" {
+	if got, _ := classTypeParameters("<T:Ljava/lang/Number;>Ljava/lang/Object;", typeScope{}, true); got != "<T>" {
 		t.Errorf("written alone: %q, want <T>", got)
 	}
 	// A class with none says none, and so does a member's signature.
 	for _, signature := range []string{"Ljava/lang/Object;", "(I)V", "", "<T:Ljava/lang/Object;", "<:Ljava/lang/Object;>Ljava/lang/Object;"} {
-		if got, ok := classTypeParameters(signature, "", false); ok {
+		if got, ok := classTypeParameters(signature, typeScope{}, false); ok {
 			t.Errorf("%q -> %q, want none", signature, got)
 		}
 	}

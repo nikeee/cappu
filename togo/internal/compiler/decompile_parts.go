@@ -280,7 +280,7 @@ var catchesAPart = []string{
 // `synchronized`, let it pass - unless the `finally` ends the program first
 // (exitsTheProgram), so the throw never gets out.
 func (d *bodyDecompiler) caughtAround(region map[int]bool) bool {
-	self := d.self()
+	scope := d.scope()
 	starts := slices.Collect(maps.Keys(region))
 	for try := range d.activeTries {
 		if !slices.ContainsFunc(starts, try.covers) {
@@ -288,7 +288,7 @@ func (d *bodyDecompiler) caughtAround(region map[int]bool) bool {
 		}
 		for _, c := range try.Clauses {
 			for _, caught := range catchesAPart {
-				if slices.Contains(c.Types, typeName(caught, self)) {
+				if slices.Contains(c.Types, typeName(caught, scope)) {
 					return true
 				}
 			}

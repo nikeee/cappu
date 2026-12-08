@@ -200,6 +200,35 @@ public class Mem {
 	}
 }
 
+// `$` is a legal character of a top-level class's name: `lib.Lib$Gen` is no
+// member of Lib unless an InnerClasses says so, and only those names are
+// written with a `.` (#72). The supertype of an anonymous class is listed in
+// the anonymous class's.
+func TestDecompileKeepsTheDollarOfATopLevelClassName(t *testing.T) {
+	if !hasTool("javac") {
+		t.Skip("no JDK (javac)")
+	}
+	dir, _ := decompileProgram(t, map[string]string{
+		"Lib$Gen.java": "package lib;\npublic class Lib$Gen { public static int v() { return 7; } }\n",
+		"Lib.java": `package lib;
+public class Lib {
+  static class In { static int w() { return 2; } }
+  static int f(Lib$Gen g) {
+    java.util.Map.Entry<Integer, Integer> e = java.util.Map.entry(1, 2);
+    return Lib$Gen.v() + In.w() + e.getKey();
+  }
+  static Object g() { return new java.util.AbstractMap.SimpleEntry<Integer, Integer>(1, 2) { }; }
+}
+`})
+	got, err := DecompileWith(readFile(t, dir+"/lib/Lib.class"), siblingsIn(dir+"/lib"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, got, "f(Lib$Gen arg0)", "Lib$Gen.v()", "Map.Entry ", "Lib.In.w()",
+		"new AbstractMap.SimpleEntry<Integer, Integer>(")
+	wantNoText(t, got, "Lib.Gen")
+}
+
 func TestJavaTokensLeaveOutLiteralsAndComments(t *testing.T) {
 	var got []string
 	for _, token := range javaTokens(`a.b /* x.y */ "q.r\"" 'c' 1.5e-3f 0x1p-2 .5 x... // z.w` + "\n" + `"""` + "\nt.u\n" + `""" v 0xe-1 '"' '\'' w /* open`) {
