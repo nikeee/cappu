@@ -808,7 +808,10 @@ func (e *evaluator) member(left operand, name string) (operand, error) {
 	if start != typeID {
 		var declaring []uint64
 		for id := typeID; id != start && id != 0; id = s.superclass(id) {
-			if slices.ContainsFunc(s.declaredFields(id), func(f jdwp.FieldInfo) bool { return f.Name == name }) {
+			// A private field of a superclass is not inherited: it hides nothing.
+			if slices.ContainsFunc(s.declaredFields(id), func(f jdwp.FieldInfo) bool {
+				return f.Name == name && (id == typeID || f.ModBits&jdwp.ModBitPrivate == 0)
+			}) {
 				declaring = append(declaring, id)
 			}
 		}
