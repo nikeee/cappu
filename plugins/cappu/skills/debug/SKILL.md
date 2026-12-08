@@ -42,7 +42,8 @@ the trace are usually enough.
 1. **Know the main class.** `compilerOptions.mainClass`, or exactly one `main`
    in the sources; otherwise pass `mainClass` in the launch request.
 2. **Start the adapter** from the project root: `cappu dap` (stdio,
-   `Content-Length`-framed JSON) or `cappu dap -p 4711` (TCP).
+   `Content-Length`-framed JSON) or `cappu dap -p 4711` (TCP on 127.0.0.1
+   only; one connection, the first, without authentication).
 3. **Drive the session** in this order (the order cappu's own tests use):
 
    | # | Request | Notes |

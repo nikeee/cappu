@@ -151,6 +151,7 @@ echo "cappu.json" >> .git/info/exclude
 [DAP](https://microsoft.github.io/debug-adapter-protocol//) is like LSP, but for debuggers. Cappu comes with DAP support, so you (or your LLM) has a standardized Interface for debugging your application.
 ```sh
 cappu dap
+# optional --port: TCP on 127.0.0.1 instead of stdio (no authentication, the first connection gets the session)
 ```
 In VS Code, the development extension in `vscode-extension/` (open that folder in VS Code and start "Run javalsp extension on examples/debug-app") contributes the `cappu` debugger type and runs `cappu dap` out of `togo/dist/cappu` (`cd togo && make build`). F5 on a Java file under `src/main/java` debugs its `main` (any other file: `compilerOptions.mainClass`); a launch configuration takes the launch request's fields:
 ```jsonc
