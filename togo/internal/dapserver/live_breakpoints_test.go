@@ -81,6 +81,10 @@ func TestLogSegments(t *testing.T) {
 		`c=\{i\} {i}`: {{"c={i} ", false}, {"i", true}},
 		`\{{i}\}`:     {{"{", false}, {"i", true}, {"}", false}},
 		`a\b \n`:      {{`a\b \n`, false}},
+		// Two backslashes are one, which leaves a brace after them its meaning.
+		`d=\\{i}`:  {{`d=\`, false}, {"i", true}},
+		`e=\\\{i}`: {{`e=\{i}`, false}},
+		`C:\\dir`:  {{`C:\dir`, false}},
 	} {
 		if got := logSegments(message); !reflect.DeepEqual(got, want) {
 			t.Errorf("%q: %+v, want %+v", message, got, want)

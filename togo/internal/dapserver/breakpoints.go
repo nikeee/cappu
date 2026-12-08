@@ -235,13 +235,14 @@ type logSegment struct {
 // logSegments splits a log message at its {expressions}. Braces nest, so an
 // expression can hold an array initializer or a lambda's block, and a brace
 // in one of its string or char literals does not count. A brace that is never
-// closed, and empty braces, are text; so is a brace after a backslash.
+// closed, and empty braces, are text; so is a brace after a backslash, and two
+// backslashes are one.
 func logSegments(message string) []logSegment {
 	var out []logSegment
 	var text strings.Builder
 	for i := 0; i < len(message); i++ {
 		switch c := message[i]; {
-		case c == '\\' && i+1 < len(message) && (message[i+1] == '{' || message[i+1] == '}'):
+		case c == '\\' && i+1 < len(message) && strings.IndexByte(`{}\`, message[i+1]) >= 0:
 			i++
 			text.WriteByte(message[i])
 			continue

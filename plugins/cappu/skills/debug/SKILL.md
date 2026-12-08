@@ -109,7 +109,8 @@ Fields of a breakpoint in `setBreakpoints`, next to `line`:
   strings without quotes, objects by their `toString()`, arrays as `int[3]`.
   An expression that fails stays as `{expr: reason}`; `{}` is text. A brace
   in a string or char literal of an expression does not end it
-  (`{s.equals("}")}`); `\{` and `\}` are literal braces.
+  (`{s.equals("}")}`); `\{` and `\}` are literal braces, `\\` is a
+  backslash (`\\{i}` is a backslash and the value of `i`).
 - A `condition` that is no Java expression or a `hitCondition` of another form
   is not set: the breakpoint is answered `verified: false` with the reason in
   `message`.
