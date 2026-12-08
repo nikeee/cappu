@@ -102,6 +102,86 @@ func classLines(classFile *ClassFile, marks *lineMethods) []methodLine {
 	return out
 }
 
+// madeLines are the source lines of the code that instructions create and the
+// text writes nowhere once they are left as bytecode: the lambdas of
+// classFile, and the anonymous and local classes declared in it, each with
+// what its own code creates in turn. A copy of a `finally` in a refused part
+// creates what the `finally` written after it does, whose markers come later
+// and win.
+func madeLines(classFile *ClassFile, instructions []Instruction, marks *lineMethods, depth int) []methodLine {
+	// A class file javac wrote cannot nest them without end, one edited could.
+	if depth > 16 {
+		return nil
+	}
+	bootstraps := ReadBootstrapMethods(classFile)
+	var out []methodLine
+	seen := map[string]bool{}
+	for _, one := range instructions {
+		key, lambda, nested := made(classFile, bootstraps, one)
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		owner, methods := classFile, []Member{}
+		if lambda != nil {
+			out = append(out, methodLines(*lambda, classFile, marks)...)
+			methods = append(methods, *lambda)
+		} else {
+			out = append(out, classLines(nested, marks)...)
+			owner, methods = nested, nested.Methods
+		}
+		for _, method := range methods {
+			code, err := ReadCode(method, owner.Pool)
+			if err != nil || code == nil {
+				continue
+			}
+			if body, err := DecodeInstructions(owner, code.Code); err == nil {
+				out = append(out, madeLines(owner, body, marks, depth+1)...)
+			}
+		}
+	}
+	return out
+}
+
+// made is what one instruction creates whose code the text writes where it is
+// created: the method of a lambda of classFile, or an anonymous or local class
+// declared in it, which javac names for the method with a number. key tells
+// them apart, and is empty for anything else.
+func made(classFile *ClassFile, bootstraps []BootstrapMethod, one Instruction) (string, *Member, *ClassFile) {
+	switch one.Mnemonic {
+	case "invokedynamic":
+		entry := PoolAt(classFile.Pool, uint16(one.Arg))
+		if entry == nil || entry.Tag != TagInvokeDynamic || int(entry.Bootstrap) >= len(bootstraps) {
+			return "", nil, nil
+		}
+		for _, index := range bootstraps[entry.Bootstrap].ArgumentIndexes {
+			handle := PoolAt(classFile.Pool, index)
+			if handle == nil || handle.Tag != TagMethodHandle {
+				continue
+			}
+			target, ok := PoolMemberRef(classFile.Pool, handle.RefIndex)
+			if !ok || target.Owner != classFile.ThisClass || !strings.HasPrefix(target.Name, "lambda$") {
+				continue
+			}
+			for i, method := range classFile.Methods {
+				if method.Name == target.Name && method.Descriptor == target.Descriptor {
+					return target.Name + target.Descriptor, &classFile.Methods[i], nil
+				}
+			}
+		}
+	case "new":
+		name := PoolClassName(classFile.Pool, uint16(one.Arg))
+		tail, ok := strings.CutPrefix(name, classFile.ThisClass+"$")
+		if !ok || tail == "" || tail[0] < '0' || tail[0] > '9' || classFile.Siblings == nil {
+			return "", nil, nil
+		}
+		if nested, ok := SiblingClass(classFile.Siblings, name); ok {
+			return name, nil, nested
+		}
+	}
+	return "", nil, nil
+}
+
 // methodLines are the source lines of a method's code.
 func methodLines(method Member, classFile *ClassFile, marks *lineMethods) []methodLine {
 	code, err := ReadCode(method, classFile.Pool)

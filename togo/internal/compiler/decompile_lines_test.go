@@ -322,7 +322,9 @@ func TestDecompileMapsAConditionToItsStatement(t *testing.T) {
 
 // A body refused whole maps every line of it to the throw that stands in for
 // it; one written around a refused part maps the lines of the part to the
-// part's throw and the rest to what is written.
+// part's throw and the rest to what is written. The lambdas and the local and
+// anonymous classes in what is refused, which the text writes nowhere, go to
+// the throw too.
 func TestDecompileMapsARefusedBodyToItsThrow(t *testing.T) {
 	classes := compileJava(t, map[string]string{"Refused.java": `public class Refused {
   static int whole(int[] a) {
@@ -347,6 +349,25 @@ func TestDecompileMapsARefusedBodyToItsThrow(t *testing.T) {
     }
     return sum * 3;
   }
+  static int made(int[] a) {
+    int sum = 0;
+    for (int x : a) sum += x;
+    int r;
+    if (sum > 100) {
+      class Four { int of(int v) { return 4 * v; } }
+      java.util.function.IntUnaryOperator f = v -> {
+        java.util.function.IntSupplier w = () -> v + 1;
+        return w.getAsInt() * 2;
+      };
+      Object o = new Object() {
+        public String toString() { return "o"; }
+      };
+      r = f.applyAsInt(new Four().of(sum)) + o.hashCode();
+    } else {
+      r = -1;
+    }
+    return r + sum;
+  }
 }
 `})
 	b := readClass(t, classes, "Refused")
@@ -361,6 +382,23 @@ func TestDecompileMapsARefusedBodyToItsThrow(t *testing.T) {
 	wantMappedLines(t, text, methodMap(lines, "Refused", "part"), map[int]string{
 		15: "== null", 16: "= 0;", 20: "part not decompiled", 22: "* 3;",
 	})
+	wantMappedLines(t, text, methodMap(lines, "Refused$1Thrice", "of"), map[int]string{7: refused})
+	wantMappedLines(t, text, methodMap(lines, "Refused$1Twice", "of"), map[int]string{19: "part not decompiled"})
+	wantMappedLines(t, text, methodMap(lines, "Refused", "made"), map[int]string{25: refused, 37: refused})
+	wantMappedLines(t, text, methodMap(lines, "Refused$1Four", "of"), map[int]string{29: refused})
+	wantMappedLines(t, text, methodMap(lines, "Refused", "lambda$made$"), map[int]string{31: refused, 32: refused})
+	// The lambda inside that lambda too, whichever number javac gives each.
+	made := 0
+	for key, of := range lines {
+		if key.Class == "Refused" && strings.HasPrefix(key.Name, "lambda$made$") {
+			made++
+			wantMappedLines(t, text, of, map[int]string{31: refused})
+		}
+	}
+	if made != 2 {
+		t.Errorf("%d lambdas of made have lines, want 2: %v", made, lines)
+	}
+	wantMappedLines(t, text, classMap(lines, "Refused$1"), map[int]string{34: refused, 35: refused})
 }
 
 // The statement that creates an anonymous class holds the lines of its

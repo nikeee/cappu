@@ -1430,7 +1430,9 @@ initializer blocks are not, since the heuristics that read them back would see
 the markers. Enum constants carry the lines of `<clinit>` that build them (a
 line several are built on, the first's). A
 body refused whole maps every line to its throw, a refused part its lines to
-the part's throw. A method the text leaves out (a bridge, one of an anonymous
+the part's throw, and so do the lambdas and the local and anonymous classes
+created in them, which the text writes nowhere (`madeLines`, following what
+those create in turn). A method the text leaves out (a bridge, one of an anonymous
 class too, `values`, a record accessor, an implicit constructor) has no lines
 rather than a guess - except an anonymous class's constructor, whose lines
 are the statement that creates it (`classLines`, which skips the bridges and

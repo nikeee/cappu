@@ -105,6 +105,9 @@ func (d *bodyDecompiler) cutAt(at, stop int, kind, reason string) (int, error) {
 			lines = append(lines, methodLine{d.lineMethod, entry.Line})
 		}
 	}
+	if marks := d.classFile.marks; marks != nil {
+		lines = append(lines, madeLines(d.classFile, instructions, marks, 0)...)
+	}
 	if len(lines) > 0 {
 		d.noteWritten(lines)
 	}

@@ -11800,12 +11800,14 @@ func methodParts(method Member, classFile *ClassFile, reserved map[string]bool) 
 		if method.Name == "<clinit>" {
 			thrown = "if (true) " + thrown
 		}
-		// Every line of a body not written is where it throws.
+		// Every line of a body not written is where it throws, and so is every
+		// line of the code it creates.
 		if marks != nil {
 			var all []methodLine
 			for _, entry := range readLineNumbers(code) {
 				all = append(all, methodLine{marks.method, entry.Line})
 			}
+			all = append(all, madeLines(classFile, instructions, classFile.marks, 0)...)
 			slices.SortFunc(all, compareMethodLines)
 			thrown = lineMarker(slices.Compact(all)) + thrown
 		}
