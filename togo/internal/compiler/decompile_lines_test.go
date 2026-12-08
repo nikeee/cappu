@@ -241,6 +241,20 @@ func TestDecompileMapsAJumpToItsStatement(t *testing.T) {
     }
     return n;
   }
+  static int tern(double x, double y, boolean p) {
+    int g = 0;
+    while (x != 0.0) {
+      if (++g > 6) break;
+      if (!(p ? x + g > y : x >= y)) {
+        break;
+      }
+      for (;;) {
+        if (++g > 6) break;
+        System.out.println(g);
+      }
+    }
+    return g;
+  }
 }
 `})
 	b := readClass(t, classes, "Jumps")
@@ -259,6 +273,8 @@ func TestDecompileMapsAJumpToItsStatement(t *testing.T) {
 		34: "+ ",       // the jump back: the statement before it
 		41: "\"bad\"",  // the catch head: the first statement of the clause
 		46: "parseInt", // the way out past the finally: the statement before it
+		// The `break` a test of the condition lands on, past the arm before it.
+		54: "break;",
 	})
 }
 

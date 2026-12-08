@@ -1172,7 +1172,9 @@ notes the pc it was written at (`stmt.Pc`, one more than the pc, zero for a
 brace - but the `}` of a `synchronized`, at the `goto` past its handler, since
 javac puts the release on that line), a statement written after its body - an
 `if`, a loop test, a `switch` - at the branch that opens it, a `break` or
-`continue` at its `goto`, and
+`continue` at its `goto` (one that is a whole arm of an `if` at the `goto`
+the condition lands on, or else at the branch: never where the arm before it
+ended, `armPc`), and
 `bodyDecompiler.pc` goes back with the stack wherever a speculation is undone.
 `stmt.Upto` ends the tests folded into a condition, so every line of a
 condition that goes on over several lines is the `if` or loop that holds it.

@@ -8920,17 +8920,21 @@ func (d *bodyDecompiler) conditional(b *block, stop int) (int, error) {
 		// The arm still ends where the statement around it does: `stop` is the
 		// end of the `try` or the loop body this `if` sits in, not always the
 		// method.
+		d.pc = d.armPc(b, taken, whenTrue)
 		exiting, err := d.capture(func() error { return d.structure(whenTrue, stop) })
 		if err != nil {
 			return 0, err
 		}
 		d.pushIf(b, taken, condition, exiting, nil)
+		d.pc = d.armPc(b, taken, whenFalse)
 		return whenFalse, nil
 	}
+	d.pc = d.armPc(b, taken, whenTrue)
 	thenStatements, err := d.capture(func() error { return d.structure(whenTrue, follow) })
 	if err != nil {
 		return 0, err
 	}
+	d.pc = d.armPc(b, taken, whenFalse)
 	elseStatements, err := d.capture(func() error { return d.structure(whenFalse, follow) })
 	if err != nil {
 		return 0, err
@@ -8941,6 +8945,19 @@ func (d *bodyDecompiler) conditional(b *block, stop int) (int, error) {
 	}
 	d.pushIf(b, taken, condition, thenStatements, elseStatements)
 	return follow, nil
+}
+
+// armPc is where an arm that is only a `break` or a `continue` is written, so
+// that its line is the jump's (stmt.Pc): at the `goto` among the tests folded
+// into the condition that jumps there - the one source wrote - and else at the
+// branch that ends b, not wherever the arm before it ended.
+func (d *bodyDecompiler) armPc(b *block, taken []int, arm int) int {
+	for _, start := range taken {
+		if one := d.blocks[start]; one != nil && one.Kind == blockGoto && len(one.Successors) > 0 && one.Successors[0] == arm {
+			return one.Instructions[len(one.Instructions)-1].Pc + 1
+		}
+	}
+	return b.Instructions[len(b.Instructions)-1].Pc + 1
 }
 
 // pushIf writes an `if` after its arms, at the branch that ends b; taken are
