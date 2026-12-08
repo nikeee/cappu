@@ -1131,10 +1131,14 @@ it learns nothing from them and has nothing to undo. At the statement,
 written around that is decided on the graph, before anything is written: one
 entry, one way on, nothing on the stack, no variable read after the statement
 that it stores first, and no `try` around it that catches the throw (a clause
-for UnsupportedOperationException or a supertype, or the catch-all of a
-`finally` that cannot complete normally): the program would go on in the
-handler, where the original never went, and compute a wrong value with no word
-of it. When the answer is no, the refusal is raised again for
+for UnsupportedOperationException or a supertype, the catch-all of a
+`finally` that cannot complete normally, or a `finally` that calls
+System.exit, Runtime.exit or Runtime.halt before its rethrow): the program
+would go on in the handler, where the original never went, and compute a wrong
+value with no word of it. `caughtAround` sees only the method itself: a caller
+that catches RuntimeException around a call of a body refused whole or in part
+swallows the throw just the same, so there the refusal is silent too. When the
+answer is no, the refusal is raised again for
 the statement around it, and the next pass leaves that one out instead. A
 constructor whose left-out statement holds its `super(...)` is refused whole:
 only the implicit `super()` would stand in for the call.

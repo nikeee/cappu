@@ -274,11 +274,13 @@ var catchesAPart = []string{
 // `finally` that does not let it pass among them, which is written as one
 // that catches Throwable. The program would go on in that clause, where the
 // original never went, with no word of it. A `finally` that rethrows, and a
-// `synchronized`, let it pass.
+// `synchronized`, let it pass - unless the `finally` ends the program first
+// (exitsTheProgram), so the throw never gets out.
 func (d *bodyDecompiler) caughtAround(region map[int]bool) bool {
 	self := d.self()
+	starts := slices.Collect(maps.Keys(region))
 	for try := range d.activeTries {
-		if !slices.ContainsFunc(slices.Collect(maps.Keys(region)), try.covers) {
+		if !slices.ContainsFunc(starts, try.covers) {
 			continue
 		}
 		for _, c := range try.Clauses {
@@ -287,6 +289,27 @@ func (d *bodyDecompiler) caughtAround(region map[int]bool) bool {
 					return true
 				}
 			}
+		}
+	}
+	for finally := range d.activeFinallys {
+		if slices.ContainsFunc(starts, finally.protects) && d.exitsTheProgram(finally.Body) {
+			return true
+		}
+	}
+	return false
+}
+
+// exitsTheProgram reports whether instructions call System.exit,
+// Runtime.exit or Runtime.halt, which end the program where they run.
+func (d *bodyDecompiler) exitsTheProgram(instructions []Instruction) bool {
+	for _, one := range instructions {
+		if one.Mnemonic != "invokestatic" && one.Mnemonic != "invokevirtual" {
+			continue
+		}
+		target, ok := PoolMemberRef(d.classFile.Pool, uint16(one.Arg))
+		if ok && (target.Owner == "java/lang/System" && target.Name == "exit" ||
+			target.Owner == "java/lang/Runtime" && (target.Name == "exit" || target.Name == "halt")) {
+			return true
 		}
 	}
 	return false
