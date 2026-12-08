@@ -155,6 +155,9 @@ type expr struct {
 	// Arms are a conditional's two values: a variable with an open type read
 	// in one is typed by what the conditional is asked for.
 	Arms *[2]expr
+	// Choice is the condition of a conditional whose arms are tests, which is
+	// negated in its arms: `!(c ? a : b)` is `c ? !a : !b`.
+	Choice *expr
 	// Untyped is set on a conditional whose reference arms are of different
 	// types: the type is their least upper bound, which needs a class hierarchy
 	// this has not got. Where the value is target-typed (a return, an argument,
@@ -290,6 +293,12 @@ var flippedComparison = map[string]string{
 // operator and a `&&`/`||` goes through De Morgan, because the bytecode always
 // carries the negated form of what was written.
 func negate(e expr) expr {
+	if e.Choice != nil && e.Arms != nil {
+		if flipped, ok := ternaryExpr(*e.Choice, negate(e.Arms[0]), negate(e.Arms[1])); ok && flipped.Arms != nil {
+			flipped.Choice = e.Choice
+			return flipped
+		}
+	}
 	if e.Logic == nil {
 		return notExpr(e)
 	}
@@ -3341,7 +3350,8 @@ type bodyDecompiler struct {
 	pendingCount int
 	// speculating counts the folds under way that may still be undone: a chain
 	// under a test that does not line up yet, a conditional that may not be a
-	// ternary, or a switch that may not be a switch expression. A store in a
+	// ternary, the arms of a test that may not be a conditional, or a switch
+	// that may not be a switch expression. A store in a
 	// test is not folded under one (chainFrom): not every undo takes back the
 	// declaration it hoists and the write it records.
 	speculating int
@@ -8695,9 +8705,98 @@ func (d *bodyDecompiler) jumpConditionOf(b *block, taken *[]int, folded map[int]
 			}
 		}
 		if !merged {
-			return jump{Condition: condition, Target: target, Fallthrough: fallthrough_}, nil
+			// No test shares one outcome with this one; it may still choose
+			// between two tests that share both.
+			chosen, found, err := d.conditionTernary(condition, target, fallthrough_, taken, inChain)
+			if err != nil {
+				return jump{}, err
+			}
+			if !found {
+				return jump{Condition: condition, Target: target, Fallthrough: fallthrough_}, nil
+			}
+			condition, target, fallthrough_ = chosen.Condition, chosen.Target, chosen.Fallthrough
 		}
 	}
+}
+
+// conditionTernary folds a conditional used as a test - `if (e == null ?
+// end != null : !e.equals(end))`, `a && (p ? x : y)`: each way out of the
+// test runs into a test of its own, and those two end in the same two
+// places. The `goto` javac jumps over the other arm with is part of it. The
+// arms are speculative: they are taken back when they do not line up, with
+// the names a lambda in them took.
+func (d *bodyDecompiler) conditionTernary(condition expr, target, fallthrough_ int, taken *[]int, folded map[int]bool) (jump, bool, error) {
+	depth := len(d.stack)
+	for _, deep := range []bool{false, true} {
+		namesBefore := maps.Clone(d.names)
+		var undos []func()
+		back := func() {
+			for i := len(undos) - 1; i >= 0; i-- {
+				undos[i]()
+			}
+			maps.DeleteFunc(d.names, func(name string, _ bool) bool { return !namesBefore[name] })
+		}
+		arm := func(start, other int) (jump, bool, error) {
+			d.speculating++
+			defer func() { d.speculating-- }()
+			test, found, undo, bind, err := d.chainFrom(start, other, taken, folded, deep, condition)
+			if err != nil || !found {
+				return jump{}, false, err
+			}
+			undos = append(undos, undo)
+			return test, bind == nil && len(d.stack) == depth, nil
+		}
+		whenFalse, found, err := arm(fallthrough_, target)
+		if err != nil {
+			return jump{}, false, err
+		}
+		if !found {
+			back()
+			continue
+		}
+		whenTrue, found, err := arm(target, fallthrough_)
+		if err != nil {
+			return jump{}, false, err
+		}
+		if !found {
+			back()
+			continue
+		}
+		var hops []int
+		land := func(start int) int {
+			b := d.blocks[start]
+			if b != nil && b.Kind == blockGoto && len(b.Instructions) == 1 && !d.visited[start] && !folded[start] &&
+				d.predecessorsOf(start, folded) == 0 {
+				hops = append(hops, start)
+				return b.Successors[0]
+			}
+			return start
+		}
+		yes, no := land(whenFalse.Target), land(whenFalse.Fallthrough)
+		trueYes, trueNo := land(whenTrue.Target), land(whenTrue.Fallthrough)
+		second := whenTrue.Condition
+		if trueYes != yes {
+			second = negate(second)
+			trueYes, trueNo = trueNo, trueYes
+		}
+		// javac tests the condition source wrote and jumps to the second arm
+		// when it does not hold: the arm it falls into is the first.
+		choice := negate(condition)
+		value, ok := ternaryExpr(choice, whenFalse.Condition, second)
+		if !ok || trueYes != yes || trueNo != no || yes == no || folded[yes] || folded[no] {
+			back()
+			continue
+		}
+		if value.Arms != nil {
+			value.Choice = &choice
+		}
+		for _, hop := range hops {
+			folded[hop] = true
+			*taken = append(*taken, hop)
+		}
+		return jump{Condition: value, Target: yes, Fallthrough: no}, true, nil
+	}
+	return jump{}, false, nil
 }
 
 // chainFrom reports the branch start amounts to once its own chain is folded, or
