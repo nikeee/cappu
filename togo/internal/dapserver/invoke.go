@@ -98,7 +98,7 @@ func (s *Session) invoke(thread uint64, start func() (<-chan jdwp.Reply, error))
 			default:
 			}
 			s.timedOut[thread] = true
-			go s.lateReturn(thread, ch, s.releases, w.removed)
+			go s.lateReturn(thread, ch)
 			return jdwp.Value{}, fmt.Errorf("the call did not return within %s (it may wait for a lock that a suspended thread holds); the thread keeps running it", invokeTimeout)
 		}
 	}
@@ -148,23 +148,46 @@ func (s *Session) ofInvocation(comp jdwp.Composite) bool {
 }
 
 // lateReturn waits for an invocation that was given up on. When it returns
-// the VM suspends the thread again, as it was. If the stop or event the call
-// belongs to was released since (releases moved on: a continue, or the
-// resume that answered a logpoint), nobody would ever resume that thread.
-// Otherwise the thread is still stopped there, and gets back the other
-// suspensions the call took off.
-func (s *Session) lateReturn(thread uint64, ch <-chan jdwp.Reply, releases, removed int) {
+// the VM suspends the thread again, once. It should have what every thread
+// has (Session.held): one suspension for each stop or pause in effect (the
+// one the call was made for no more when a continue, or the resume that
+// answered a logpoint, released it) and for each queued composite that
+// suspended the VM, the ones whose suspensions the call took off included. A
+// composite the VM sent that is not queued yet when the count is read is on
+// the thread but not in what it should have: the thread is resumed once too
+// often, and runs during the stop that composite may make.
+func (s *Session) lateReturn(thread uint64, ch <-chan jdwp.Reply) {
 	reply := <-ch
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.timedOut, thread)
-	switch {
-	case reply.Err != nil:
-	case s.releases != releases:
-		_ = jdwp.ThreadResume(s.client, thread)
-	default:
-		s.suspend(thread, removed)
+	if reply.Err != nil {
+		return
 	}
+	count, err := jdwp.ThreadSuspendCount(s.client, thread)
+	if err != nil {
+		return
+	}
+	want := int32(s.held + s.queuedSuspensions())
+	for ; count < want; count++ {
+		_ = jdwp.ThreadSuspend(s.client, thread)
+	}
+	for ; count > want; count-- {
+		_ = jdwp.ThreadResume(s.client, thread)
+	}
+}
+
+// queuedSuspensions counts the queued composites that suspended the VM.
+func (s *Session) queuedSuspensions() int {
+	s.evMu.Lock()
+	defer s.evMu.Unlock()
+	n := 0
+	for _, data := range s.evQueue {
+		if comp, ok := decodeEvent(data, s.client.IDSizes); ok && comp.SuspendPolicy == jdwp.SuspendAll {
+			n++
+		}
+	}
+	return n
 }
 
 // resumeVM takes one suspension off every thread: the answer to an event that

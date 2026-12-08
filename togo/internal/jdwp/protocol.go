@@ -148,12 +148,13 @@ const (
 
 // ThreadReference commands.
 const (
-	TRName       byte = 1
-	TRSuspend    byte = 2
-	TRResume     byte = 3
-	TRStatus     byte = 4
-	TRFrames     byte = 6
-	TRFrameCount byte = 7
+	TRName         byte = 1
+	TRSuspend      byte = 2
+	TRResume       byte = 3
+	TRStatus       byte = 4
+	TRFrames       byte = 6
+	TRFrameCount   byte = 7
+	TRSuspendCount byte = 12
 )
 
 // ArrayReference commands.

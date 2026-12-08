@@ -695,6 +695,17 @@ func ThreadResume(c *Client, threadID uint64) error {
 	return err
 }
 
+// ThreadSuspendCount is the number of suspensions a thread has.
+func ThreadSuspendCount(c *Client, threadID uint64) (int32, error) {
+	w := &Writer{}
+	w.ID(threadID, c.IDSizes.ObjectID)
+	data, err := c.Send(CSThreadReference, TRSuspendCount, w.Buffer())
+	if err != nil {
+		return 0, err
+	}
+	return NewReader(data).I4(), nil
+}
+
 // ReferenceTypeInterfaces are the interfaces a class implements or an
 // interface extends directly.
 func ReferenceTypeInterfaces(c *Client, classID uint64) ([]uint64, error) {

@@ -177,8 +177,9 @@ request fails). The answer is `result`, `type` and, for an object or array, a
   type argument, and the evaluation fails: cast the value (`((Base)
   box.value).x`). A thrown exception is the request's error (`java.lang.IllegalStateException: boom`).
   A call that does not return within 5 seconds fails (it may need a lock a
-  suspended thread holds); the thread keeps running it, so until the next
-  `continue` its frames cannot be read and further calls on it are refused.
+  suspended thread holds); the thread keeps running it, so until it returns
+  its frames cannot be read, and further calls and steps on it are refused
+  (`an earlier call on this thread has not returned yet`).
   While a call runs, every other request waits for it, up to those 5 seconds.
   Calls need a thread that stopped at a breakpoint, step or exception, not one
   stopped by `pause`. A breakpoint inside a called method does not stop.
@@ -208,6 +209,10 @@ is source to show:
   from a callback it called, leaves it in one go and stops in its caller: the
   callback's further calls from that frame are not stepped into, set a
   breakpoint for those.
+
+One step is under way at a time. When another thread stops before a step has
+ended (a breakpoint), the step stays under way until the next step, which
+drops it.
 
 ## Launch request fields
 

@@ -682,12 +682,21 @@ stay byte-comparable, like the LSP pair.
   `continue`/a step resumes until `held` is 0 (a `pause` on top of a stop
   included) and hands them to `processEvents` with `conn.AfterResponse`: a
   `stopped` of one of them before the `continue` response would be overtaken
-  by the client's own "continued". One whose breakpoint the client removed
-  meanwhile passes. A call given up on belongs to the stop or the event it
-  was made for; its late return asks `Session.releases`, bumped where the VM
-  is resumed for those (continue, step, the resume that answers a logpoint),
-  whether to resume the thread, not a counter of stops: a condition that
-  timed out stops, and the program must stay where it stopped.
+  by the client's own "continued". A held composite is matched against the
+  breakpoints and filters in effect when it is handled, by its location and
+  the kind of exception, not by its request id: the client sends a file's
+  breakpoints again whenever one of them changes, which gives them new
+  requests, and only a hit with no breakpoint left at its location passes. A
+  step event passes when its request is not the one in effect: one step at a
+  time, and the next one drops a step that another thread's stop came
+  before, which would otherwise stop on every line. The late return of a call
+  given up on sets the thread's suspend count (`ThreadReference.SuspendCount`)
+  to `held` plus the queued composites that suspended the VM, what every
+  thread has: a counter of releases missed the composites the call had taken
+  off, which became stops later. The caveat of the bullet before holds there:
+  a composite the VM has sent and that is not queued yet is in the count, and
+  the thread is resumed once too often. That window is short and the path
+  rare; without the count, the thread ran during every such later stop.
 - **A hit count of `== n` is a JDWP `Count` modifier** on the breakpoint
   request (the VM stays silent for the first n-1 hits and the request expires
   after the n-th); every other form, and any hit count next to a condition, is

@@ -113,6 +113,7 @@ type Session struct {
 	breakpoints   map[string]*sourceBreakpoints
 	classPrepared map[string]bool
 	bpByRequest   map[int32]*requestedBp
+	bpLocations   map[int32]jdwp.Location
 	nextBpID      int
 	stepRequestID int32
 	hasStep       bool
@@ -140,17 +141,12 @@ type Session struct {
 	// suspended, the only ones a method can be invoked on. invoking are the
 	// threads running an invocation that is waited for, timedOut the ones
 	// whose invocation was given up on and has not returned yet. frameGen
-	// counts a thread's invocations (see frameHandle). releases counts the
-	// resumes that end a stop (continue, a step) or answer an event that
-	// stopped nothing: a call belongs to the stop or the event in effect when
-	// it is made, and the late return of one given up on tells by it whether
-	// that was released (lateReturn). pinned are the objects kept from the
-	// collector until the next resume.
+	// counts a thread's invocations (see frameHandle). pinned are the objects
+	// kept from the collector until the next resume.
 	eventThreads map[uint64]bool
 	invoking     map[uint64]int
 	timedOut     map[uint64]bool
 	frameGen     map[uint64]int
-	releases     int
 	pinned       []uint64
 	// held counts the suspensions of the whole VM that are in effect: one of
 	// each event that suspended it and was not answered with a resume yet, and
@@ -215,6 +211,7 @@ func NewSession(conn *dap.Conn, cfg *config.Config) *Session {
 		breakpoints:   map[string]*sourceBreakpoints{},
 		classPrepared: map[string]bool{},
 		bpByRequest:   map[int32]*requestedBp{},
+		bpLocations:   map[int32]jdwp.Location{},
 		exceptions:    map[uint64]exceptionStop{},
 		nextBpID:      1,
 		firstColumn:   1,
@@ -517,6 +514,7 @@ func (s *Session) onSetBreakpoints(raw json.RawMessage) (any, error) {
 		for _, requestID := range prev.requestIDs {
 			_ = jdwp.EventRequestClear(s.client, jdwp.EKBreakpoint, requestID)
 			delete(s.bpByRequest, requestID)
+			delete(s.bpLocations, requestID)
 		}
 	}
 
@@ -705,9 +703,8 @@ func (s *Session) bindClasses(entry *sourceBreakpoints, classes []classRef) {
 			}
 		}
 		for _, t := range targets {
-			modifiers := []jdwp.Modifier{{Kind: jdwp.ModLocationOnly, Location: jdwp.Location{
-				TypeTag: t.refTypeTag, ClassID: t.typeID, MethodID: t.loc.MethodID, Index: t.loc.Index,
-			}}}
+			location := jdwp.Location{TypeTag: t.refTypeTag, ClassID: t.typeID, MethodID: t.loc.MethodID, Index: t.loc.Index}
+			modifiers := []jdwp.Modifier{{Kind: jdwp.ModLocationOnly, Location: location}}
 			if bp.countedByVM() {
 				modifiers = append(modifiers, jdwp.Modifier{Kind: jdwp.ModCount, Count: int32(bp.hit.n)})
 			}
@@ -717,6 +714,7 @@ func (s *Session) bindClasses(entry *sourceBreakpoints, classes []classRef) {
 			}
 			entry.requestIDs = append(entry.requestIDs, requestID)
 			s.bpByRequest[requestID] = bp
+			s.bpLocations[requestID] = location
 			if !bp.bound {
 				bp.bound = true
 				bp.actual = t.loc.Line
@@ -938,7 +936,6 @@ func (s *Session) onContinue(json.RawMessage) (any, error) {
 // response is written: a `stopped` event of one of them must not overtake it.
 // Caller holds s.mu.
 func (s *Session) release() error {
-	s.releases++
 	s.conn.AfterResponse(s.endStop)
 	for s.held > 0 {
 		if err := s.resumeVM(); err != nil {
@@ -971,6 +968,11 @@ func (s *Session) onStep(raw json.RawMessage, depth int32) (any, error) {
 	if !ok {
 		return nil, fmt.Errorf("unknown thread %d", args.ThreadID)
 	}
+	if s.timedOut[jid] {
+		// It runs that call, not the line the client sees: a step would end
+		// in the call, where it is passed over, and be lost.
+		return nil, errStillRunning
+	}
 	if err := s.requestStep(jid, depth); err != nil {
 		return nil, err
 	}
@@ -991,6 +993,9 @@ func (s *Session) requestStep(threadID uint64, depth int32) error {
 	for _, pattern := range s.cfg.DapOptions.StepFilters {
 		modifiers = append(modifiers, jdwp.Modifier{Kind: jdwp.ModClassExclude, Pattern: pattern})
 	}
+	// One step at a time: the step of a thread that another thread's stop
+	// came before is given up, or it would stop the program on every line.
+	s.clearStep()
 	requestID, err := jdwp.EventRequestSet(s.client, jdwp.EKSingleStep, jdwp.SuspendAll, modifiers)
 	if err != nil {
 		return err
@@ -998,6 +1003,14 @@ func (s *Session) requestStep(threadID uint64, depth int32) error {
 	s.stepRequestID = requestID
 	s.hasStep = true
 	return nil
+}
+
+// clearStep removes the step request in effect. Caller holds s.mu.
+func (s *Session) clearStep() {
+	if s.hasStep {
+		_ = jdwp.EventRequestClear(s.client, jdwp.EKSingleStep, s.stepRequestID)
+		s.hasStep = false
+	}
 }
 
 // continueStep asks for another step when JDWP ended one at loc where there
@@ -1181,14 +1194,14 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 	// composite stops there.
 	stepsOn := false
 	// passed: an event that suspended the VM and stops nothing, like a
-	// breakpoint in a method the debugger itself invoked (invoked).
-	// evaluated: one of them was a breakpoint whose condition or log message
-	// was evaluated.
-	passed, invoked, evaluated := false, false, false
+	// breakpoint in a method the debugger itself invoked. evaluated: one of
+	// them was a breakpoint whose condition or log message was evaluated.
+	// checked: the breakpoints whose hit was looked at.
+	passed, evaluated := false, false
+	checked := map[*requestedBp]bool{}
 	defer func() {
 		if stepsOn && stopped {
-			_ = jdwp.EventRequestClear(s.client, jdwp.EKSingleStep, s.stepRequestID)
-			s.hasStep = false
+			s.clearStep()
 		}
 		if evaluated && !stopped && !s.anyInvocation() {
 			// What the condition or the log message created. Not while a call
@@ -1198,9 +1211,6 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 		if classPrepared || ((stepsOn || passed) && !stopped) {
 			_ = s.resumeVM()
 		}
-		if passed && !invoked && !stopped {
-			s.releases++ // what a condition or a log message called belongs to it
-		}
 	}()
 	if comp.SuspendPolicy == jdwp.SuspendAll {
 		s.held++
@@ -1209,7 +1219,7 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 		if (ev.Kind == jdwp.EKBreakpoint || ev.Kind == jdwp.EKSingleStep || ev.Kind == jdwp.EKException) && s.inInvocation(ev.Thread) {
 			// The method runs for an evaluation: it returns to where the thread
 			// was stopped, and there is nothing to show before that.
-			passed, invoked = true, true
+			passed = true
 			continue
 		}
 		switch ev.Kind {
@@ -1221,22 +1231,9 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 			if stopped {
 				continue
 			}
-			bp := s.bpByRequest[ev.RequestID]
-			if bp == nil && !entry {
-				// The client removed the breakpoint since the VM reported the
-				// hit (the event waited for a stop to end).
+			if !entry && !s.hitStops(ev, checked, &evaluated) {
 				passed = true
 				continue
-			}
-			if !entry {
-				// The condition may call methods, which only a thread that an
-				// event suspended can.
-				s.eventThreads[ev.Thread] = true
-				if !s.breakpointStops(bp, ev.Thread) {
-					delete(s.eventThreads, ev.Thread)
-					passed, evaluated = true, true
-					continue
-				}
 			}
 			stopped = true
 			reason := "breakpoint"
@@ -1248,10 +1245,13 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 			s.eventThreads[ev.Thread] = true
 			s.conn.SendEvent("stopped", dap.StoppedEventBody{Reason: reason, ThreadID: s.threadDapID(ev.Thread), AllThreadsStopped: true})
 		case jdwp.EKSingleStep:
-			if s.hasStep {
-				_ = jdwp.EventRequestClear(s.client, jdwp.EKSingleStep, s.stepRequestID)
-				s.hasStep = false
+			if !s.hasStep || ev.RequestID != s.stepRequestID {
+				// A step that the client replaced by another since the VM
+				// reported it (the event waited for a stop to end).
+				passed = true
+				continue
 			}
+			s.clearStep()
 			if stopped {
 				continue
 			}
@@ -1269,10 +1269,11 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 				continue
 			}
 			uncaught := ev.CatchLocation.ClassID == 0
-			// Passed over too: an exception of filters the client changed since
-			// the VM reported it (the event waited for a stop to end).
-			stale := !s.hasExceptionRequest || ev.RequestID != s.exceptionRequestID
-			if stale || (!uncaught && s.inFilteredClass(ev.CatchLocation) && s.inFilteredClass(ev.Location)) {
+			// Passed over too: an exception that the filters do not cover since
+			// the client changed them after the VM reported it (the event
+			// waited for a stop to end).
+			covered := uncaught && s.breakOnUncaught || !uncaught && s.breakOnCaught
+			if !covered || (!uncaught && s.inFilteredClass(ev.CatchLocation) && s.inFilteredClass(ev.Location)) {
 				passed = true
 				continue
 			}

@@ -1,6 +1,7 @@
 package dapserver
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -76,12 +77,20 @@ public class M {
 // one waits: the stop in effect keeps its frames, there is no second `stopped`
 // before the client resumed, and one `continue` resumes the program. Every
 // one of the 24 hits is a stop of its own.
-func twoThreadsStop(t *testing.T, inspect func(d *driver, top map[string]any)) {
-	d, path := startProject(t, twoStopsSource)
+func twoThreadsStop(t *testing.T, inspect func(d *driver, path string, top map[string]any)) {
+	twoThreadsStopIn(t, twoStopsSource, func(d *driver, path string) {
+		d.setBreakpoints(t, path, markerLine(t, twoStopsSource, "BREAK"))
+	}, inspect)
+}
+
+// twoThreadsStopIn is twoThreadsStop with a program whose two threads stop
+// 24 times in all where arm asks them to.
+func twoThreadsStopIn(t *testing.T, source string, arm func(d *driver, path string), inspect func(d *driver, path string, top map[string]any)) {
+	d, path := startProject(t, source)
 	if d.request(t, "launch", map[string]any{})["success"] != true {
 		t.Fatal("launch failed")
 	}
-	d.setBreakpoints(t, path, markerLine(t, twoStopsSource, "BREAK"))
+	arm(d, path)
 	d.request(t, "configurationDone", nil)
 	stops := 0
 	for {
@@ -95,7 +104,7 @@ func twoThreadsStop(t *testing.T, inspect func(d *driver, top map[string]any)) {
 		threadID := int(m["body"].(map[string]any)["threadId"].(float64))
 		frames, _ := d.frames(t, threadID, nil)
 		top := frames[0]
-		inspect(d, top)
+		inspect(d, path, top)
 		if m, ok := d.within("stopped", 50*time.Millisecond); ok {
 			t.Fatalf("stop %d: a second stopped event before the client resumed: %v", stops, m["body"])
 		}
@@ -113,7 +122,7 @@ func twoThreadsStop(t *testing.T, inspect func(d *driver, top map[string]any)) {
 }
 
 func TestDebugTwoThreadsStopVariablesLive(t *testing.T) {
-	twoThreadsStop(t, func(d *driver, top map[string]any) {
+	twoThreadsStop(t, func(d *driver, _ string, top map[string]any) {
 		scopes, _ := d.scopeRefs(t, top)
 		locals, _ := d.vars(t, scopes["Locals"], nil)
 		if got := locals["one"]["value"]; got != "java.util.ImmutableCollections$List12 (size=1)" {
@@ -123,13 +132,144 @@ func TestDebugTwoThreadsStopVariablesLive(t *testing.T) {
 }
 
 func TestDebugTwoThreadsStopEvaluateLive(t *testing.T) {
-	twoThreadsStop(t, func(d *driver, top map[string]any) {
+	twoThreadsStop(t, func(d *driver, _ string, top map[string]any) {
 		d.evalResults(t, top, [][2]string{{"late() + one.size()", "10"}})
 	})
 }
 
 func TestDebugTwoThreadsStopPlainLive(t *testing.T) {
-	twoThreadsStop(t, func(*driver, map[string]any) {})
+	twoThreadsStop(t, func(*driver, string, map[string]any) {})
+}
+
+// The client sends all breakpoints of a file again whenever one of them
+// changes, and they get new requests: the hit that waits is one of a
+// breakpoint that is still there, and stops.
+func TestDebugTwoThreadsStopBreakpointsSetAgainLive(t *testing.T) {
+	twoThreadsStop(t, func(d *driver, path string, top map[string]any) {
+		d.evalResults(t, top, [][2]string{{"late() + one.size()", "10"}})
+		d.setBreakpoints(t, path, markerLine(t, twoStopsSource, "BREAK"))
+	})
+}
+
+const twoThrowsSource = `package app;
+
+import java.util.List;
+import java.util.concurrent.CyclicBarrier;
+
+public class M {
+  public static void main(String[] a) throws Exception {
+    CyclicBarrier start = new CyclicBarrier(2);
+    Runnable work = () -> {
+      try {
+        start.await();
+      } catch (Exception e) {
+        throw new IllegalStateException(e);
+      }
+      List<Integer> one = List.of(1);
+      int sum = 0;
+      for (int i = 0; i < 12; i++) {
+        try {
+          throw new IllegalArgumentException("x" + i);
+        } catch (IllegalArgumentException e) {
+          sum += i;
+        }
+      }
+    };
+    Thread one = new Thread(work);
+    Thread two = new Thread(work);
+    one.start();
+    two.start();
+    one.join();
+    two.join();
+    System.out.println("end");
+  }
+}
+`
+
+// The same for the exception filters, which the client sends again too.
+func TestDebugTwoThreadsExceptionFiltersSetAgainLive(t *testing.T) {
+	caught := map[string]any{"filters": []string{"caught"}}
+	twoThreadsStopIn(t, twoThrowsSource, func(d *driver, _ string) {
+		d.request(t, "setExceptionBreakpoints", caught)
+	}, func(d *driver, _ string, top map[string]any) {
+		d.evalResults(t, top, [][2]string{{"one.size()", "1"}})
+		d.request(t, "setExceptionBreakpoints", caught)
+	})
+}
+
+const stepBehindStopSource = `package app;
+
+import java.util.concurrent.CyclicBarrier;
+
+public class M {
+  static void await(CyclicBarrier b) {
+    try {
+      b.await();
+    } catch (Exception e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  public static void main(String[] a) throws Exception {
+    CyclicBarrier both = new CyclicBarrier(2);
+    Runnable work = () -> {
+      int sum = 0;
+      await(both); // BREAK
+      for (int i = 0; i < 5; i++) {
+        sum += i;
+      }
+      System.out.println("sum " + sum);
+    };
+    Thread one = new Thread(work);
+    Thread two = new Thread(work);
+    one.start();
+    two.start();
+    one.join();
+    two.join();
+    System.out.println("end");
+  }
+}
+`
+
+// A step of one thread that another thread's stop came before (the step waits
+// in the barrier for the other thread, which stops at the breakpoint first)
+// gives way to the step the client asks for then: it does not stay behind and
+// stop the program on every line.
+func TestDebugStepAfterOtherThreadStopLive(t *testing.T) {
+	d, path := startProject(t, stepBehindStopSource)
+	if d.request(t, "launch", map[string]any{})["success"] != true {
+		t.Fatal("launch failed")
+	}
+	d.setBreakpoints(t, path, markerLine(t, stepBehindStopSource, "BREAK"))
+	d.request(t, "configurationDone", nil)
+	first, _ := d.stoppedTop(t)
+	d.request(t, "next", map[string]any{"threadId": first})
+	body := d.event(t, "stopped")["body"].(map[string]any)
+	other := int(body["threadId"].(float64))
+	if body["reason"] != "breakpoint" || other == first {
+		t.Fatalf("after the step of thread %d: %v", first, body)
+	}
+	d.setBreakpoints(t, path)
+	d.request(t, "next", map[string]any{"threadId": other})
+	stops := 0
+	for {
+		m := d.take(t, func(m map[string]any) bool {
+			return m["type"] == "event" && (m["event"] == "stopped" || m["event"] == "terminated")
+		})
+		if m["event"] == "terminated" {
+			break
+		}
+		stops++
+		body := m["body"].(map[string]any)
+		threadID := int(body["threadId"].(float64))
+		if stops > 1 || body["reason"] != "step" || threadID != other {
+			t.Fatalf("stop %d after the second step: %v", stops, body)
+		}
+		d.request(t, "continue", map[string]any{"threadId": threadID})
+	}
+	if stops != 1 || !strings.Contains(d.output(), "end") {
+		t.Fatalf("stops = %d, want 1; output %q", stops, d.output())
+	}
 }
 
 const otherConditionSource = `package app;
@@ -299,5 +439,130 @@ func TestDebugLogpointTimeoutGoesOnLive(t *testing.T) {
 	}
 	if out := d.output(); !strings.Contains(out, "v={slowText(): the call did not return within 300ms") || !strings.Contains(out, "after 3") {
 		t.Fatalf("program output = %q", out)
+	}
+}
+
+// A step of a thread that still runs a call given up on is refused: the
+// thread is not where the client sees it, and the step would be lost. Once
+// the call returned, it steps.
+func TestDebugStepWhileCallRunsLive(t *testing.T) {
+	invokeTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { invokeTimeout = 5 * time.Second })
+	d, path := startProject(t, slowSource)
+	if d.request(t, "launch", map[string]any{})["success"] != true {
+		t.Fatal("launch failed")
+	}
+	d.setSourceBreakpoints(t, path, []map[string]any{
+		{"line": markerLine(t, slowSource, "COND"), "condition": "slow(i)"},
+	})
+	d.request(t, "configurationDone", nil)
+	body := d.event(t, "stopped")["body"].(map[string]any)
+	threadID := int(body["threadId"].(float64))
+	resp := d.request(t, "next", map[string]any{"threadId": threadID})
+	if resp["success"] != false || !strings.Contains(fmt.Sprint(resp["message"]), "has not returned yet") {
+		t.Fatalf("next while the call runs: %v %v", resp["success"], resp["message"])
+	}
+	if _, ok := d.within("terminated", 1500*time.Millisecond); ok {
+		t.Fatalf("the program went on; output %q", d.output())
+	}
+	if resp := d.request(t, "next", map[string]any{"threadId": threadID}); resp["success"] != true {
+		t.Fatalf("next after the call returned: %v", resp["message"])
+	}
+	_, top := d.stoppedTop(t)
+	if int(top["line"].(float64)) != markerLine(t, slowSource, "LOG") {
+		t.Fatalf("the step ended at %v", top)
+	}
+	d.runToEnd(t, threadID)
+}
+
+const calledThenHeldSource = `package app;
+
+import java.util.concurrent.CyclicBarrier;
+
+public class M {
+  static int count;
+
+  static synchronized void bump() {
+    count++;
+  }
+
+  static int slowCall() {
+    try {
+      Thread.sleep(800);
+    } catch (InterruptedException e) {
+    }
+    return 1;
+  }
+
+  public static void main(String[] a) throws Exception {
+    CyclicBarrier step = new CyclicBarrier(2);
+    Runnable work = () -> {
+      for (int i = 0; i < 4; i++) {
+        try {
+          step.await();
+        } catch (Exception e) {
+          throw new IllegalStateException(e);
+        }
+        int s = i; // BREAK
+        bump();
+      }
+    };
+    Thread one = new Thread(work);
+    Thread two = new Thread(work);
+    one.start();
+    two.start();
+    one.join();
+    two.join();
+    System.out.println("end " + count);
+  }
+}
+`
+
+// A call on one thread is given up on while the other thread's hit waits;
+// after the continue, that hit stops. The thread of the call stays suspended
+// during that stop once its call returned.
+func TestDebugCallGivenUpOnThenOtherStopLive(t *testing.T) {
+	invokeTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { invokeTimeout = 5 * time.Second })
+	d, path := startProject(t, calledThenHeldSource)
+	if d.request(t, "launch", map[string]any{})["success"] != true {
+		t.Fatal("launch failed")
+	}
+	d.setBreakpoints(t, path, markerLine(t, calledThenHeldSource, "BREAK"))
+	d.request(t, "configurationDone", nil)
+	stopOrEnd := func(m map[string]any) bool {
+		return m["type"] == "event" && (m["event"] == "stopped" || m["event"] == "terminated")
+	}
+	for {
+		m := d.take(t, stopOrEnd)
+		if m["event"] == "terminated" {
+			break
+		}
+		called := int(m["body"].(map[string]any)["threadId"].(float64))
+		frames, _ := d.frames(t, called, nil)
+		if resp := d.eval(t, frames[0], "slowCall()", "watch"); resp["success"] != false {
+			t.Fatalf("slowCall() returned in time: %v", resp["body"])
+		}
+		d.request(t, "continue", map[string]any{"threadId": called})
+		m, ok := d.within("stopped", 200*time.Millisecond)
+		if !ok {
+			continue
+		}
+		other := int(m["body"].(map[string]any)["threadId"].(float64))
+		if other == called {
+			d.buf = append(d.buf, m) // the next round
+			continue
+		}
+		frames, _ = d.frames(t, other, nil)
+		before := d.evalOK(t, frames[0], "count")["result"]
+		// The call returns meanwhile.
+		time.Sleep(time.Second)
+		if after := d.evalOK(t, frames[0], "count")["result"]; after != before {
+			t.Fatalf("the thread of the call ran during the stop of the other one: count %v, then %v", before, after)
+		}
+		d.request(t, "continue", map[string]any{"threadId": other})
+	}
+	if !strings.Contains(d.output(), "end 8") {
+		t.Fatalf("output %q", d.output())
 	}
 }

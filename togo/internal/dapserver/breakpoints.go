@@ -6,11 +6,13 @@ package dapserver
 // logpoints use the expression evaluator (evaluate.go). All callers hold s.mu.
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -138,6 +140,45 @@ func (s *Session) topFrame(thread uint64) (frameHandle, error) {
 		return frameHandle{}, errors.New("the thread has no frame")
 	}
 	return frameHandle{threadID: thread, frameID: frames[0].FrameID, location: frames[0].Location, gen: s.frameGen[thread]}, nil
+}
+
+// hitStops reports whether a breakpoint event stops: whether a breakpoint of
+// the client that it is a hit of does (breakpointStops). That is the one of
+// its request, or when the client set the file's breakpoints again since the
+// VM reported the hit (the event waited for a stop to end), the ones at its
+// location now; none when the client removed them. One whose hit count the VM
+// counts is not of them, as its new request counts from zero. A breakpoint is
+// looked at once in a composite (checked); evaluated is set when the
+// condition, hit count or log message of one lets the hit go on.
+func (s *Session) hitStops(ev jdwp.Event, checked map[*requestedBp]bool, evaluated *bool) bool {
+	var bps []*requestedBp
+	if bp := s.bpByRequest[ev.RequestID]; bp != nil {
+		bps = []*requestedBp{bp}
+	} else {
+		for id, loc := range s.bpLocations {
+			bp := s.bpByRequest[id]
+			at := loc.ClassID == ev.Location.ClassID && loc.MethodID == ev.Location.MethodID && loc.Index == ev.Location.Index
+			if at && !bp.countedByVM() && !slices.Contains(bps, bp) {
+				bps = append(bps, bp)
+			}
+		}
+		slices.SortFunc(bps, func(a, b *requestedBp) int { return cmp.Compare(a.id, b.id) })
+	}
+	for _, bp := range bps {
+		if checked[bp] {
+			continue
+		}
+		checked[bp] = true
+		// The condition may call methods, which only a thread that an event
+		// suspended can.
+		s.eventThreads[ev.Thread] = true
+		if s.breakpointStops(bp, ev.Thread) {
+			return true
+		}
+		delete(s.eventThreads, ev.Thread)
+		*evaluated = true
+	}
+	return false
 }
 
 // breakpointStops decides what a hit of the breakpoint on the thread does. It
