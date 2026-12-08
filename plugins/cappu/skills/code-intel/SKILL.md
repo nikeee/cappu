@@ -24,8 +24,13 @@ and comments.
   and the tools appear (`notifications/tools/list_changed`); no restart. The
   17 language and file tools always exist.
 - Calls run concurrently: a slow `audit` does not hold up `find_references`.
-  All tools are annotated read-only, and a 2025-06-18 client also gets each
-  result as `structuredContent` with a declared `outputSchema`.
+  A cancelled call is not answered, and a cancelled project tool lets go at
+  once. A client that sends a `progressToken` hears when the call starts, every
+  second while it runs, and when it finishes.
+  All tools are annotated read-only, and a client on protocol 2025-06-18 or
+  later also gets each result as `structuredContent` with a declared
+  `outputSchema` (asked for a revision it does not speak, older or newer, the
+  server answers with its newest).
 - The server re-reads changed `.java` files (and drops deleted ones) and
   `cappu.json` on every call; no restart after editing or after `cappu install`.
 - `src/test/java` is indexed too (against the test dependencies), so
@@ -155,6 +160,7 @@ inside method bodies (casts, locals) are not written.
 ## Gotchas checklist
 
 - [ ] MCP answers, you edit: nothing from `rename_symbol`, `organize_imports`, `code_actions` or `format` is written for you.
+- [ ] A missing or mistyped argument comes back as a tool error (`isError`, `invalid arguments for <tool>: ...` naming the argument), not a protocol error: fix the call and retry.
 - [ ] `code_actions` positions are 1-based lines and columns; `file` arguments are absolute paths (`format` and `decompile` also take one relative to the server's working directory).
 - [ ] Project tools missing? There is no `cappu.json` at or above the directory the server started in; run `cappu init` there (no restart), or restart the server in the project root.
 - [ ] `diagnostics` is cappu's checker, not javac; confirm with `cappu compile`.
