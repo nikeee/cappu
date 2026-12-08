@@ -178,7 +178,7 @@ func RunAdd(configurationArg string, specs []string, opts AddOptions, configPath
 		case version == "" && !platform && isManaged:
 			// written as "": the platform's version, moving with the platform
 		case !looksExact(version):
-			picked, ok, err := install.PickAddVersion(working, coord.key, version, srcs, managed)
+			picked, ok, err := install.PickAddVersion(working, configuration, coord.key, version, srcs, managed)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "cappu: %s\n", err)
 				emitAnnotation("error", err.Error(), AnnotationLocation{})

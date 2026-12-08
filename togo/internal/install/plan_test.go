@@ -16,7 +16,7 @@ func TestPickAddVersionNewestCompatible(t *testing.T) {
 		},
 		versions: map[string][]string{"org.x:y": {"1.0", "2.0"}},
 	}
-	picked, ok, err := PickAddVersion(cfg, "org.x:y", "", []packages.PackageSource{src}, nil)
+	picked, ok, err := PickAddVersion(cfg, "implementation", "org.x:y", "", []packages.PackageSource{src}, nil)
 	if err != nil || !ok {
 		t.Fatalf("PickAddVersion ok=%v err=%v", ok, err)
 	}
@@ -32,7 +32,7 @@ func TestPickAddVersionRespectsSpec(t *testing.T) {
 		meta:     map[packages.CoordinateString]packages.PackageMetadata{"org.x:y:1.5": meta("org.x:y:1.5")},
 		versions: map[string][]string{"org.x:y": {"1.5", "2.0"}},
 	}
-	picked, ok, err := PickAddVersion(cfg, "org.x:y", "1", []packages.PackageSource{src}, nil)
+	picked, ok, err := PickAddVersion(cfg, "implementation", "org.x:y", "1", []packages.PackageSource{src}, nil)
 	if err != nil || !ok {
 		t.Fatalf("ok=%v err=%v", ok, err)
 	}
@@ -58,7 +58,7 @@ func conflictSource() *fakeSource {
 
 func TestPickAddVersionFallsToCompatible(t *testing.T) {
 	cfg := project(t, `{"dependencies":{"implementation":{"org.x:base":"1.0"}}}`)
-	picked, ok, err := PickAddVersion(cfg, "org.x:lib", "", []packages.PackageSource{conflictSource()}, nil)
+	picked, ok, err := PickAddVersion(cfg, "implementation", "org.x:lib", "", []packages.PackageSource{conflictSource()}, nil)
 	if err != nil || !ok {
 		t.Fatalf("ok=%v err=%v", ok, err)
 	}
@@ -72,7 +72,7 @@ func TestPickAddVersionFallsToCompatible(t *testing.T) {
 func TestPickAddVersionIncompatible(t *testing.T) {
 	cfg := project(t, `{"dependencies":{"implementation":{"org.x:base":"1.0"}}}`)
 	// spec "2" matches only 2.0, which always conflicts -> newest match, flagged.
-	picked, ok, err := PickAddVersion(cfg, "org.x:lib", "2", []packages.PackageSource{conflictSource()}, nil)
+	picked, ok, err := PickAddVersion(cfg, "implementation", "org.x:lib", "2", []packages.PackageSource{conflictSource()}, nil)
 	if err != nil || !ok {
 		t.Fatalf("ok=%v err=%v", ok, err)
 	}
@@ -81,10 +81,39 @@ func TestPickAddVersionIncompatible(t *testing.T) {
 	}
 }
 
+// A candidate is checked in the graph its configuration joins: the main
+// graph, the test graph (testImplementation + testRuntimeOnly), or the
+// processors' own. lib:2.0 needs base:2.0, so it conflicts only where base:1.0
+// is pinned in the same graph.
+func TestPickAddVersionChecksTheConfigurationsGraph(t *testing.T) {
+	for _, tc := range []struct {
+		pinned, added, want string
+	}{
+		{"implementation", "implementation", "1.0"},
+		{"implementation", "testRuntimeOnly", "2.0"},
+		{"implementation", "annotationProcessor", "2.0"},
+		{"testImplementation", "testRuntimeOnly", "1.0"},
+		{"testRuntimeOnly", "testImplementation", "1.0"},
+		{"testImplementation", "implementation", "2.0"},
+		{"annotationProcessor", "annotationProcessor", "1.0"},
+		{"annotationProcessor", "testAnnotationProcessor", "2.0"},
+		{"testAnnotationProcessor", "testAnnotationProcessor", "1.0"},
+	} {
+		cfg := project(t, `{"dependencies":{"`+tc.pinned+`":{"org.x:base":"1.0"}}}`)
+		picked, ok, err := PickAddVersion(cfg, tc.added, "org.x:lib", "", []packages.PackageSource{conflictSource()}, nil)
+		if err != nil || !ok {
+			t.Fatalf("%s into %s: ok=%v err=%v", tc.pinned, tc.added, ok, err)
+		}
+		if picked.Version != tc.want || !picked.Compatible {
+			t.Errorf("base pinned in %s, lib added to %s: picked %+v, want {%s true}", tc.pinned, tc.added, picked, tc.want)
+		}
+	}
+}
+
 func TestPickAddVersionNoMatch(t *testing.T) {
 	cfg := project(t, `{}`)
 	src := &fakeSource{name: "test", versions: map[string][]string{}}
-	if _, ok, err := PickAddVersion(cfg, "org.x:y", "", []packages.PackageSource{src}, nil); ok || err != nil {
+	if _, ok, err := PickAddVersion(cfg, "implementation", "org.x:y", "", []packages.PackageSource{src}, nil); ok || err != nil {
 		t.Errorf("expected no match (ok=false), got ok=%v err=%v", ok, err)
 	}
 }

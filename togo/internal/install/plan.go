@@ -28,12 +28,13 @@ type PickedVersion struct {
 	Compatible bool
 }
 
-// PickAddVersion chooses the version for key given an absent or partial spec:
-// the newest published version matching spec whose transitive resolution -
-// together with everything already configured, under the platform-managed
+// PickAddVersion chooses the version for key, added to configuration, given an
+// absent or partial spec: the newest published version matching spec whose
+// transitive resolution - together with what is already configured in the
+// graph the configuration joins (graphRootsOf), under the platform-managed
 // versions - is conflict-free. When no candidate is clean, the newest match is
 // returned flagged incompatible. ok is false when nothing matches at all.
-func PickAddVersion(cfg *config.Config, key, spec string, srcs []packages.PackageSource, managed map[packages.PackageKey]string) (PickedVersion, bool, error) {
+func PickAddVersion(cfg *config.Config, configuration, key, spec string, srcs []packages.PackageSource, managed map[packages.PackageKey]string) (PickedVersion, bool, error) {
 	groupID, artifactID, _ := strings.Cut(key, ":")
 	published, err := listVersions(groupID, artifactID, srcs)
 	if err != nil {
@@ -47,7 +48,7 @@ func PickAddVersion(cfg *config.Config, key, spec string, srcs []packages.Packag
 	// The new dependency joins the existing roots (any previous entry for the
 	// same key is superseded by the candidate).
 	var existing []packages.DependencyDeclaration
-	for _, c := range sources.MainRoots(cfg) {
+	for _, c := range graphRootsOf(cfg, configuration) {
 		if string(c.Coordinates.GAV().Key()) != key {
 			existing = append(existing, c)
 		}
@@ -64,6 +65,21 @@ func PickAddVersion(cfg *config.Config, key, spec string, srcs []packages.Packag
 		}
 	}
 	return PickedVersion{Version: candidates[0], Compatible: false}, true, nil
+}
+
+// graphRootsOf is the graph install resolves a configuration's entries in, like
+// PlanUpdates' graphRoots: the processors' own, the test graph for the two
+// test classpath configurations, else the main graph.
+func graphRootsOf(cfg *config.Config, configuration string) []packages.DependencyDeclaration {
+	switch configuration {
+	case "annotationProcessor":
+		return sources.ProcessorRoots(cfg)
+	case "testAnnotationProcessor":
+		return sources.TestProcessorRoots(cfg)
+	case "testImplementation", "testRuntimeOnly":
+		return sources.TestGraphRoots(cfg)
+	}
+	return sources.MainRoots(cfg)
 }
 
 // DependencyBump is one dependency move planned by `cappu update`.
