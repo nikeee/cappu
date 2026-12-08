@@ -49,7 +49,8 @@ type ExceptionDetails struct {
 // InitializeArguments is what the adapter reads of the client's capabilities.
 type InitializeArguments struct {
 	SupportsRunInTerminalRequest bool `json:"supportsRunInTerminalRequest,omitempty"`
-	// ColumnsStartAt1 is true when absent.
+	// LinesStartAt1 and ColumnsStartAt1 are true when absent.
+	LinesStartAt1   *bool `json:"linesStartAt1,omitempty"`
 	ColumnsStartAt1 *bool `json:"columnsStartAt1,omitempty"`
 }
 
@@ -140,7 +141,7 @@ type SetBreakpointsArguments struct {
 type Breakpoint struct {
 	ID       int    `json:"id,omitempty"`
 	Verified bool   `json:"verified"`
-	Line     int    `json:"line,omitempty"`
+	Line     int    `json:"line"` // 0 is a line for a client whose lines start at 0
 	Message  string `json:"message,omitempty"`
 }
 

@@ -136,11 +136,14 @@ type Session struct {
 	nextBpID      int
 	stepRequestID int32
 	hasStep       bool
+	stepThread    uint64 // the thread of the step in effect
 	// stepDepth is the depth of the step the client asked for, for a step that
 	// has to go on from a synthetic method.
 	stepDepth int32
-	// firstColumn is the client's number for a line's first column.
-	firstColumn int
+	// firstLine and firstColumn are the client's numbers for a source's first
+	// line and a line's first column (initialize's linesStartAt1 and
+	// columnsStartAt1); the JVM's lines start at 1.
+	firstLine, firstColumn int
 
 	// stopOnEntry: a one-shot breakpoint on main()'s first line; its requestID
 	// is matched in the breakpoint event to report reason "entry".
@@ -197,7 +200,7 @@ type Session struct {
 	// of each top-level class (0 for one without a source) and the source of
 	// each reference, the JDK's src.zip entries and its jmods.
 	classPath        []string
-	classJars        map[string][]string
+	classJars        map[string][]classJar
 	sourceRefByClass map[string]int
 	sourceRefs       []librarySource
 	jdkSources       map[string]string
@@ -249,6 +252,7 @@ func NewSession(conn *dap.Conn, cfg *config.Config) *Session {
 		exceptions:       map[uint64]exceptionStop{},
 		sourceRefByClass: map[string]int{},
 		nextBpID:         1,
+		firstLine:        1,
 		firstColumn:      1,
 		eventThreads:     map[uint64]bool{},
 		invoking:         map[uint64]int{},
@@ -293,6 +297,9 @@ func (s *Session) onInitialize(raw json.RawMessage) (any, error) {
 	_ = json.Unmarshal(raw, &args)
 	s.mu.Lock()
 	s.runInTerminal = args.SupportsRunInTerminalRequest
+	if args.LinesStartAt1 != nil && !*args.LinesStartAt1 {
+		s.firstLine = 0
+	}
 	if args.ColumnsStartAt1 != nil && !*args.ColumnsStartAt1 {
 		s.firstColumn = 0
 	}
@@ -714,7 +721,8 @@ func (s *Session) onSetBreakpoints(raw json.RawMessage) (any, error) {
 		boundTo: map[uint64]bool{},
 	}
 	for _, b := range requested {
-		bp := &requestedBp{line: int32(b.Line), actual: int32(b.Line), id: s.nextBpID}
+		line := int32(b.Line + 1 - s.firstLine)
+		bp := &requestedBp{line: line, actual: line, id: s.nextBpID}
 		bp.configure(b)
 		entry.requested = append(entry.requested, bp)
 		s.nextBpID++
@@ -1018,7 +1026,7 @@ func (s *Session) onStackTrace(raw json.RawMessage) (any, error) {
 			ID:     id,
 			Name:   fqcn + "." + methodName,
 			Source: src,
-			Line:   int(s.lineForLocation(f.Location)),
+			Line:   s.clientLine(s.lineForLocation(f.Location)),
 			Column: s.firstColumn,
 		})
 	}
@@ -1194,6 +1202,7 @@ func (s *Session) requestStep(threadID uint64, depth int32) error {
 	}
 	s.stepRequestID = requestID
 	s.hasStep = true
+	s.stepThread = threadID
 	return nil
 }
 
@@ -1253,6 +1262,7 @@ func (s *Session) onPause(raw json.RawMessage) (any, error) {
 	}
 	s.held++
 	s.inStop = true
+	s.clearStep() // the stepping thread stops too, which ends its step
 	s.conn.SendEvent("stopped", dap.StoppedEventBody{Reason: "pause", ThreadID: args.ThreadID, AllThreadsStopped: true})
 	return struct{}{}, nil
 }
@@ -1401,6 +1411,7 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 	// line above it that moved there), and a step can end on a breakpoint: one
 	// composite, one stop.
 	stopped := false
+	var stopThread uint64
 	// stepsOn: a step ended where there is no source to show and was asked for
 	// again (continueStep). It goes on unless a breakpoint of the same
 	// composite stops there.
@@ -1412,7 +1423,10 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 	passed, evaluated := false, false
 	checked := map[*requestedBp]bool{}
 	defer func() {
-		if stepsOn && stopped {
+		if stopped && stopThread == s.stepThread {
+			// A stop of the stepping thread ends its step (a breakpoint in the
+			// method it steps over, a step that went on): a continue runs freely.
+			// Another thread's stop leaves it under way.
 			s.clearStep()
 		}
 		if evaluated && !stopped && !s.anyInvocation() {
@@ -1447,7 +1461,7 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 				passed = true
 				continue
 			}
-			stopped = true
+			stopped, stopThread = true, ev.Thread
 			reason := "breakpoint"
 			if entry {
 				reason = "entry"
@@ -1471,7 +1485,7 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 				stepsOn = true
 				continue
 			}
-			stopped = true
+			stopped, stopThread = true, ev.Thread
 			s.clearStopState()
 			s.inStop = true
 			s.eventThreads[ev.Thread] = true
@@ -1489,7 +1503,7 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 				passed = true
 				continue
 			}
-			stopped = true
+			stopped, stopThread = true, ev.Thread
 			s.clearStopState()
 			s.inStop = true
 			s.eventThreads[ev.Thread] = true
@@ -1614,6 +1628,15 @@ func (s *Session) lineTable(classID, methodID uint64) []jdwp.LineTableEntry {
 		s.lineTables[key] = lines
 	}
 	return lines
+}
+
+// clientLine is the JVM's line in the client's numbering; 0, a line not
+// known, stays 0. Caller holds s.mu.
+func (s *Session) clientLine(line int32) int {
+	if line <= 0 {
+		return 0
+	}
+	return int(line) - 1 + s.firstLine
 }
 
 func (s *Session) lineForLocation(loc jdwp.Location) int32 {

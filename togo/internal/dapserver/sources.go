@@ -84,15 +84,20 @@ func (s *Session) findLibrarySource(binary, rel string) (src librarySource, ok b
 		s.classPath = s.attachedClassPath()
 	}
 	if jars := s.jarsOf(binary); len(jars) > 0 {
-		// Any jar's sources jar: the first jar can be one no package maps to
-		// (a fat jar the attached VM runs), the project's own has one.
+		// The first jar is the one the class loads from. A later jar's
+		// sources jar serves too when it holds the same class: the first can
+		// be one no package maps to (a fat jar the attached VM runs), the
+		// project's own has one. Another version's sources have other lines.
 		for _, jar := range jars {
-			if sources := sourcesJar(s.cfg, jar); sources != "" && zipHas(sources, rel) {
+			if jar.crc != jars[0].crc {
+				continue
+			}
+			if sources := sourcesJar(s.cfg, jar.path); sources != "" && zipHas(sources, rel) {
 				src.archive, src.entry = sources, rel
 				return src, true
 			}
 		}
-		jar := jars[0]
+		jar := jars[0].path
 		release := 0
 		if s.cfg.CompilerOptions.Release != nil {
 			release = *s.cfg.CompilerOptions.Release
@@ -204,11 +209,18 @@ func (s *Session) isProjectOutput(dir string) bool {
 	return false
 }
 
+// classJar is a jar of the class path that holds a class, with the CRC32 of
+// the class's entry: the same class in another jar has the same one.
+type classJar struct {
+	path string
+	crc  uint32
+}
+
 // jarsOf are the jars of the class path that hold the class binary, in class
 // path order. The classes of every jar are indexed on first use.
-func (s *Session) jarsOf(binary string) []string {
+func (s *Session) jarsOf(binary string) []classJar {
 	if s.classJars == nil {
-		s.classJars = map[string][]string{}
+		s.classJars = map[string][]classJar{}
 		for _, entry := range s.classPath {
 			if !strings.HasSuffix(entry, ".jar") {
 				continue
@@ -218,8 +230,9 @@ func (s *Session) jarsOf(binary string) []string {
 				continue
 			}
 			for _, f := range r.File {
-				if name, ok := strings.CutSuffix(f.Name, ".class"); ok && !slices.Contains(s.classJars[name], entry) {
-					s.classJars[name] = append(s.classJars[name], entry)
+				name, ok := strings.CutSuffix(f.Name, ".class")
+				if ok && !slices.ContainsFunc(s.classJars[name], func(j classJar) bool { return j.path == entry }) {
+					s.classJars[name] = append(s.classJars[name], classJar{entry, f.CRC32})
 				}
 			}
 			_ = r.Close()

@@ -43,7 +43,7 @@ the trace are usually enough.
    | 3 | `setBreakpoints` `{ source: { path: "/abs/App.java" }, breakpoints: [{ line: 8 }] }` | absolute path; one request per file, it replaces that file's breakpoints. Each answer has `verified` and the `line` it bound to; lines in nested, anonymous and local classes and lambdas work, and one whose class is not loaded yet is `verified: false` with a `message` saying why, until a `breakpoint` event (`reason: "changed"`) reports it. A breakpoint also takes `condition`, `hitCondition` and `logMessage`, see "Conditions, hit counts and logpoints"; `setExceptionBreakpoints { filters }` goes here too, see "Exception breakpoints" |
    | 4 | `configurationDone` | the program runs |
    | 5 | wait for `stopped` | `body.reason` is `breakpoint`, `entry`, `step` or `exception`; `body.threadId` |
-   | 6 | `threads`, `stackTrace { threadId, startFrame?, levels? }`, `scopes { frameId }`, `variables { variablesReference }` | frame `name` is `pkg.Class.method`, `line` is 1-based, `column` is the first column (1, or 0 after `initialize { columnsStartAt1: false }`); `levels` frames from `startFrame` are returned (all without `levels`), `totalFrames` is the depth of the whole stack; a frame outside the project's sources has a `source` with `name` and `sourceReference` but no `path`, see "Library sources"; variables are `name`/`value`/`type` strings, see "Inspecting values" |
+   | 6 | `threads`, `stackTrace { threadId, startFrame?, levels? }`, `scopes { frameId }`, `variables { variablesReference }` | frame `name` is `pkg.Class.method`, `line` is 1-based (0-based after `initialize { linesStartAt1: false }`, as are breakpoint lines both ways), `column` is the first column (1, or 0 after `initialize { columnsStartAt1: false }`); `levels` frames from `startFrame` are returned (all without `levels`), `totalFrames` is the depth of the whole stack; a frame outside the project's sources has a `source` with `name` and `sourceReference` but no `path`, see "Library sources"; variables are `name`/`value`/`type` strings, see "Inspecting values" |
    | 7 | `next { threadId }`, `stepIn`, `stepOut` or `continue { threadId }` | a step yields another `stopped` with reason `step`, see "Stepping". Either resumes every thread, from a `pause` too. A breakpoint that another thread hit while you looked at a stop waits for it to end and then is a `stopped` of its own, right after the response |
    | 8 | wait for `terminated`, then `disconnect`, then close stdin | program stdout arrives as `output` events during the run, and `exited { exitCode }` before `terminated`. `disconnect` ends a launched program; an attached one goes on running unless `terminateDebuggee: true` |
 
@@ -202,9 +202,11 @@ is source to show:
   into `java.util.ArrayList`. The classes are `dapOptions.stepFilters` in
   `cappu.json`, default `["java.*", "javax.*", "jdk.*", "sun.*"]`; each entry
   is a class name or one with a leading or trailing `*` (anything else, a bare
-  `*` included, is a config error). A list replaces the default: keep the JDK entries when adding your own, `[]` steps into
-  everything. The filter is per class, not per call: project code that a
-  filtered class calls (a lambda passed to `forEach`) is still stopped in.
+  `*` included, is a config error). A list replaces the default: keep the JDK
+  entries when adding your own, `[]` steps into everything. The filter is per
+  class, not per call: project code that a filtered class calls (a lambda
+  passed to `forEach`) is still stopped in. Only steps are filtered: a
+  breakpoint in a filtered class stops.
 - Not in synthetic methods (the bridge method of a generic override): the
   step runs on through them. A lambda's own body is stopped in.
 - Not in code without line numbers (a dependency compiled with `-g:none`, the
@@ -213,20 +215,23 @@ is source to show:
   callback's further calls from that frame are not stepped into, set a
   breakpoint for those.
 
-One step is under way at a time. When another thread stops before a step has
-ended (a breakpoint), the step stays under way until the next step, which
-drops it.
+One step is under way at a time. A stop of the stepping thread before its
+step has ended (a breakpoint in the method it steps over, an exception) ends
+the step, and so does a `pause`: `continue` then runs freely. When another
+thread stops before a step has ended (a breakpoint), the step stays under way
+until the next step, which drops it.
 
 ## Library sources
 
 A frame of the project's own code has `source { name, path }`: the file in
 the `sourcePaths`, `src/test/java` or what the annotation processors generated
 (`.cappu/generated-sources/sources`, for the tests `generated-sources` in
-`.cappu/test-build` or `.cappu/debug-build/test-build`), also a file outside its package's
-directory; a project class whose file is gone has no `source`. A frame whose
-class is not the project's (a dependency, the JDK) has `source { name, sourceReference, presentationHint:
-"deemphasize" }` and no `path`; a decompiled one also has `origin:
-"decompiled"`. `source { sourceReference }` answers `content` (and
+`.cappu/test-build` or `.cappu/debug-build/test-build`), also a file outside
+its package's directory; a project class whose file is gone has no `source`.
+A frame whose class is not the project's (a dependency, the JDK) has
+`source { name, sourceReference, presentationHint: "deemphasize" }` and no
+`path`; a decompiled one also has `origin: "decompiled"`.
+`source { sourceReference }` answers `content` (and
 `mimeType: "text/x-java"`):
 
 - a dependency's `-sources.jar` when the package store already holds it (the
@@ -245,8 +250,10 @@ cannot know for sure:
   machine (`localhost`, a loopback address), then the project's `cappu test`
   class path, which stands in for the rest (a VM in a container behind a
   forwarded port, or behind an ssh tunnel, has paths that are not ours). Of
-  the jars holding a class, the first whose package has a `-sources.jar` gives
-  the text, so a fat jar the VM runs does not hide the project's own.
+  the jars holding the same class as the first (which it loads from; a fat
+  jar copies it unchanged), the first whose package has a `-sources.jar`
+  gives the text, so a fat jar the VM runs does not hide the project's own;
+  another version of the dependency than the project's is decompiled.
 - The JDK: the one cappu would start `java` from, and only when its `release`
   file's `JAVA_VERSION` is the VM's `java.version`; otherwise JDK frames have
   no source, since another JDK's lines differ. A JDK 8 VM has none either way:

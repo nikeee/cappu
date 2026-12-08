@@ -188,7 +188,7 @@ Breakpoints take a condition (a Java expression), a hit count (`5`, `> 5`, `% 5`
 
 Watch expressions, hovers and the debug console evaluate Java expressions in the selected stack frame: names and field paths (`order.customer.name`, `arr[3]`, `arr.length`, `Config.DEFAULT`), operators, and method calls (`list.size()`, `order.total()`), which run in the program with the other threads suspended and are given up on after 5 seconds. A hover never calls a method. Assignments, `new` and lambdas are not evaluated.
 
-Steps do not stop in the JDK's classes. `dapOptions.stepFilters` in `cappu.json` replaces that list (default `["java.*", "javax.*", "jdk.*", "sun.*"]`, `[]` to step into everything).
+Steps do not stop in the JDK's classes. `dapOptions.stepFilters` in `cappu.json` replaces that list (default `["java.*", "javax.*", "jdk.*", "sun.*"]`, `[]` to step into everything); a breakpoint in such a class still stops. A breakpoint or exception that stops the stepping thread, or a pause, ends the step.
 
 Frames of the project's classes show their files, those the annotation processors generated too. A frame in a dependency or in the JDK shows the class's source as well, greyed out in VS Code: the dependency's `-sources.jar` when the package store holds it (cappu does not download it for the debugger; the build server's dependency sources do), the JDK's `lib/src.zip` for a JDK class, else the class as cappu's decompiler writes it, whose line numbers are not the class's.
 

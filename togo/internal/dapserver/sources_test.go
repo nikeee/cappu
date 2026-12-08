@@ -12,7 +12,9 @@ import (
 
 	"github.com/nikeee/cappu/internal/compiler"
 	"github.com/nikeee/cappu/internal/config"
+	"github.com/nikeee/cappu/internal/install"
 	"github.com/nikeee/cappu/internal/jdwp"
+	"github.com/nikeee/cappu/internal/packages"
 	jtest "github.com/nikeee/cappu/internal/testing"
 )
 
@@ -178,5 +180,33 @@ func TestGeneratedTestSourcesAreSourceRoots(t *testing.T) {
 			t.Fatal(err)
 		}
 		s.sourcesByName = nil
+	}
+}
+
+// A later jar's sources jar is the class's only when that jar holds the same
+// class (a fat jar copies it unchanged): the project's lib 1.0 has nothing to
+// say about the lib 2.0 a VM runs, whose class is decompiled instead.
+func TestLaterJarsSourcesNeedTheSameClass(t *testing.T) {
+	t.Setenv("CAPPU_PACKAGE_STORE", t.TempDir())
+	s, _ := attachedTo(t)
+	dir := s.cfg.BaseDir
+	writeFiles(t, dir, map[string]string{
+		"cappu-lock.json": `{ "version": 2, "roots": {}, "packages": [
+  { "coordinates": { "groupId": "com.example", "artifactId": "lib", "version": "1.0" }, "source": "maven-central", "sha256": "" }
+] }`,
+		".cappu/lib/classes/lib-1.0.jar": string(compiler.WriteZip([]compiler.ZipEntryInput{{Name: "lib/Lib.class", Bytes: []byte("1.0")}})),
+	})
+	sources, _ := install.StorePathFor(packages.NewCoordinates("com.example", "lib", "1.0").WithClassifier("sources"))
+	writeFiles(t, filepath.Dir(sources), map[string]string{filepath.Base(sources): string(compiler.WriteZip([]compiler.ZipEntryInput{{Name: "lib/Lib.java", Bytes: []byte("class Lib {}")}}))})
+	for _, c := range []struct {
+		vmClass, archive string
+	}{{"2.0", ""}, {"1.0", sources}} {
+		vmJar := filepath.Join(t.TempDir(), "app-all.jar")
+		writeFiles(t, filepath.Dir(vmJar), map[string]string{filepath.Base(vmJar): string(compiler.WriteZip([]compiler.ZipEntryInput{{Name: "lib/Lib.class", Bytes: []byte(c.vmClass)}}))})
+		s.classPath, s.classJars = []string{vmJar, filepath.Join(dir, ".cappu", "lib", "classes", "lib-1.0.jar")}, nil
+		src, ok := s.findLibrarySource("lib/Lib", "lib/Lib.java")
+		if !ok || src.archive != c.archive || (c.archive == "") != (src.class != nil) {
+			t.Errorf("VM's class %s: source %+v (%v), want archive %q", c.vmClass, src, ok, c.archive)
+		}
 	}
 }

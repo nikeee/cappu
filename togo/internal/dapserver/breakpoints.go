@@ -122,7 +122,7 @@ func (s *Session) unverifiedMessage(entry *sourceBreakpoints, bp *requestedBp) s
 }
 
 func (s *Session) dapBreakpoint(entry *sourceBreakpoints, bp *requestedBp) dap.Breakpoint {
-	return dap.Breakpoint{ID: bp.id, Verified: bp.bound, Line: int(bp.actual), Message: s.unverifiedMessage(entry, bp)}
+	return dap.Breakpoint{ID: bp.id, Verified: bp.bound, Line: s.clientLine(bp.actual), Message: s.unverifiedMessage(entry, bp)}
 }
 
 // console prints a line of the debugger's own into the client's debug console.

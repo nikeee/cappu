@@ -50,14 +50,15 @@ func (d *driver) stepInto(t *testing.T, threadID int) string {
 }
 
 // startStepping launches stepSource with the given dapOptions and runs to the
-// breakpoint on line 11, `Integer.parseInt("1");`.
-func startStepping(t *testing.T, dapOptions string) (*driver, int) {
+// breakpoint on line 11, `Integer.parseInt("1");`. source is its file.
+func startStepping(t *testing.T, dapOptions string) (d *driver, threadID int, source string) {
 	t.Helper()
 	d, dir := startFiles(t, map[string]string{
 		"cappu.json":               `{ "dapOptions": ` + dapOptions + ` }`,
 		"src/main/java/app/M.java": stepSource,
 	}, nil)
-	d.setBreakpoints(t, filepath.Join(dir, "src", "main", "java", "app", "M.java"), 11)
+	source = filepath.Join(dir, "src", "main", "java", "app", "M.java")
+	d.setBreakpoints(t, source, 11)
 	if launch := d.request(t, "launch", map[string]any{}); launch["success"] != true {
 		t.Fatalf("launch failed: %v", launch["message"])
 	}
@@ -66,7 +67,7 @@ func startStepping(t *testing.T, dapOptions string) (*driver, int) {
 	if top["name"] != "app.M.main" || int(top["line"].(float64)) != 11 {
 		t.Fatalf("stopped at %v", top)
 	}
-	return d, threadID
+	return d, threadID, source
 }
 
 // Stepping in does not enter the JDK's classes (the default step filters) or
@@ -74,7 +75,7 @@ func startStepping(t *testing.T, dapOptions string) (*driver, int) {
 // Fn<String> is passed through on the way in and on the way out. A lambda's
 // body is a synthetic method too, and is user code: it is entered.
 func TestStepInSkipsJDKAndSyntheticMethods(t *testing.T) {
-	d, threadID := startStepping(t, `{}`)
+	d, threadID, _ := startStepping(t, `{}`)
 	want := []string{
 		"app.M.main:12",          // not Integer.parseInt
 		"app.M$Impl.apply:6",     // not the bridge on line 4
@@ -97,18 +98,73 @@ func TestStepInSkipsJDKAndSyntheticMethods(t *testing.T) {
 // dapOptions.stepFilters replaces the default list: an empty one lets a step
 // enter the JDK, and a project's own class can be filtered.
 func TestStepFiltersAreConfigurable(t *testing.T) {
-	d, threadID := startStepping(t, `{ "stepFilters": [] }`)
+	d, threadID, _ := startStepping(t, `{ "stepFilters": [] }`)
 	if got := d.stepInto(t, threadID); !strings.HasPrefix(got, "java.lang.Integer.parseInt:") {
 		t.Fatalf("without filters the step stopped at %s, want it in java.lang.Integer.parseInt", got)
 	}
 	d.request(t, "disconnect", nil)
 
-	d, threadID = startStepping(t, `{ "stepFilters": ["java.*", "javax.*", "jdk.*", "sun.*", "app.M$Impl"] }`)
+	d, threadID, _ = startStepping(t, `{ "stepFilters": ["java.*", "javax.*", "jdk.*", "sun.*", "app.M$Impl"] }`)
 	for i, w := range []string{"app.M.main:12", "app.M.main:13"} {
 		if got := d.stepInto(t, threadID); got != w {
 			t.Fatalf("step %d stopped at %s, want %s", i+1, got, w)
 		}
 	}
+	d.request(t, "disconnect", nil)
+}
+
+// A breakpoint in a class the step filters name stops there all the same,
+// after a continue and in a step into it, which then is over: the program
+// runs on to its end.
+func TestBreakpointInAFilteredClassHits(t *testing.T) {
+	filters := `{ "stepFilters": ["java.*", "javax.*", "jdk.*", "sun.*", "app.M$Impl"] }`
+	for _, step := range []bool{false, true} {
+		d, threadID, source := startStepping(t, filters)
+		d.setBreakpoints(t, source, 6) // in Impl.apply, instead of line 11
+		if step {
+			if got := d.stepInto(t, threadID); got != "app.M.main:12" {
+				t.Fatalf("stepped to %s, want app.M.main:12", got)
+			}
+			d.request(t, "stepIn", map[string]any{"threadId": threadID})
+		} else {
+			d.request(t, "continue", map[string]any{"threadId": threadID})
+		}
+		_, top := d.stoppedTop(t)
+		if got := fmt.Sprintf("%v:%v %v", top["name"], top["line"], top["reason"]); got != "app.M$Impl.apply:6 breakpoint" {
+			t.Fatalf("step %v: stopped at %s, want app.M$Impl.apply:6 breakpoint", step, got)
+		}
+		d.setBreakpoints(t, source)
+		d.runToEnd(t, threadID)
+		d.request(t, "disconnect", nil)
+	}
+}
+
+const sleepSource = `package app;
+public class M {
+  public static void main(String[] a) throws Exception {
+    System.out.println("start");
+    Thread.sleep(3000);
+    System.out.println("end");
+  }
+}
+`
+
+// A pause while a step over a long call runs ends that step: the program goes
+// on to its end, not to a stop on the line after the call.
+func TestPauseEndsTheStep(t *testing.T) {
+	d, dir := startFiles(t, map[string]string{"cappu.json": `{}`, "src/main/java/app/M.java": sleepSource}, nil)
+	d.setBreakpoints(t, filepath.Join(dir, "src", "main", "java", "app", "M.java"), 5)
+	if launch := d.request(t, "launch", map[string]any{}); launch["success"] != true {
+		t.Fatalf("launch failed: %v", launch["message"])
+	}
+	d.request(t, "configurationDone", nil)
+	threadID, _ := d.stoppedTop(t)
+	d.request(t, "next", map[string]any{"threadId": threadID})
+	d.request(t, "pause", map[string]any{"threadId": threadID})
+	if stop := d.event(t, "stopped")["body"].(map[string]any); stop["reason"] != "pause" {
+		t.Fatalf("stopped for %v, want pause", stop["reason"])
+	}
+	d.runToEnd(t, threadID)
 	d.request(t, "disconnect", nil)
 }
 
@@ -203,26 +259,37 @@ func TestStackTracePaging(t *testing.T) {
 	d.request(t, "disconnect", nil)
 }
 
-// A frame's column is the first one: 1, or 0 for a client whose columns start
-// at 0.
-func TestStackFrameColumn(t *testing.T) {
+// Lines and columns are the client's numbers, which start at 1 unless its
+// initialize says they start at 0: a breakpoint's line both ways and a frame's
+// line, whose column is the first one.
+func TestClientLineAndColumnNumbers(t *testing.T) {
 	for _, tc := range []struct {
-		init map[string]any
-		want float64
+		init   map[string]any
+		line   float64 // `return 0;`, where n is 0 and the stack is the deepest
+		column float64
 	}{
-		{nil, 1},
-		{map[string]any{"columnsStartAt1": true}, 1},
-		{map[string]any{"columnsStartAt1": false}, 0},
+		{nil, 5, 1},
+		{map[string]any{"linesStartAt1": true, "columnsStartAt1": true}, 5, 1},
+		{map[string]any{"columnsStartAt1": false}, 5, 0},
+		{map[string]any{"linesStartAt1": false}, 4, 1},
+		{map[string]any{"linesStartAt1": false, "columnsStartAt1": false}, 4, 0},
 	} {
 		d, dir := startFiles(t, map[string]string{"cappu.json": `{}`, "src/main/java/app/M.java": deepSource}, tc.init)
-		d.setBreakpoints(t, filepath.Join(dir, "src", "main", "java", "app", "M.java"), 5)
+		if bps := d.setBreakpoints(t, filepath.Join(dir, "src", "main", "java", "app", "M.java"), int(tc.line)); bps[0]["line"] != tc.line {
+			t.Errorf("initialize %v: unverified breakpoint %v, want line %v", tc.init, bps[0], tc.line)
+		}
 		if launch := d.request(t, "launch", map[string]any{}); launch["success"] != true {
 			t.Fatalf("launch failed: %v", launch["message"])
 		}
 		d.request(t, "configurationDone", nil)
 		threadID, top := d.stoppedTop(t)
-		if top["column"] != tc.want {
-			t.Errorf("initialize %v: column = %v, want %v", tc.init, top["column"], tc.want)
+		_, total := d.frames(t, threadID, nil)
+		if top["line"] != tc.line || top["column"] != tc.column || total != 42 {
+			t.Errorf("initialize %v: stopped at line %v column %v with %d frames, want line %v column %v with 42", tc.init, top["line"], top["column"], total, tc.line, tc.column)
+		}
+		bp := d.event(t, "breakpoint")["body"].(map[string]any)["breakpoint"].(map[string]any)
+		if bp["verified"] != true || bp["line"] != tc.line {
+			t.Errorf("initialize %v: bound breakpoint %v, want line %v", tc.init, bp, tc.line)
 		}
 		d.runToEnd(t, threadID)
 		d.request(t, "disconnect", nil)
