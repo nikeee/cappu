@@ -970,7 +970,21 @@ first too: written from the call's goroutine, a client that reads late (an
 `io.Pipe` in the tests reads nothing until asked) would hold up the call.
 Whether a call is answered is decided once, when it returns
 (`ctx.Err() == nil`), and that one decision sends or skips both the last
-report and the response, so no report follows a cancellation or a response.
+report and the response: a cancelled call gets no last report, and no report
+follows a response (a heartbeat that races the cancellation itself can still
+slip out).
+
+A server started without a `cappu.json` looks for one before every
+`tools/call` and `tools/list` (`config.Load`'s upward search, a few stats).
+One that appears rebuilds the state like an edited one, the project tools
+become visible and `notifications/tools/list_changed` goes out, once, from
+under the lock, so it precedes the answer that already lists them
+(`capabilities.tools.listChanged` is declared). Once a `cappu.json` is loaded
+the server stays with that file. `cmd/cappu/mcp_test.go` drives the built
+binary over stdio through all of this; its slow call is a `latest_version`
+against a local `httptest` repository that answers nothing until the test
+ends, so it needs no network and proves that a cancelled call no longer
+keeps the process alive at EOF.
 
 ## Source formatter (src/format -> internal/format)
 
