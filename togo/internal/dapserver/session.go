@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -64,10 +65,13 @@ type requestedBp struct {
 
 // sourceBreakpoints are the breakpoints of one source file. A file compiles to
 // several classes (nested, anonymous and local ones, secondary top-level
-// types); each is bound when it is loaded.
+// types); each is bound when it is loaded. The breakpoints of a decompiled
+// text (library) are in its lines, which the classes it was decompiled from
+// map theirs to.
 type sourceBreakpoints struct {
 	path       string
 	pkg        string // package of the file, "" for the default package
+	library    *librarySource
 	requested  []*requestedBp
 	requestIDs []int32
 	boundTo    map[uint64]bool // classes the breakpoints were already bound in
@@ -76,6 +80,9 @@ type sourceBreakpoints struct {
 
 // sourceScopes parses the file on first use; nil when it cannot be read.
 func (e *sourceBreakpoints) sourceScopes() *sourceScopes {
+	if e.scopes == nil && e.library != nil {
+		e.scopes = parseSourceScopes(e.library.content)
+	}
 	if e.scopes == nil {
 		data, err := os.ReadFile(e.path)
 		if err != nil {
@@ -145,8 +152,10 @@ type Session struct {
 	hasStep       bool
 	stepThread    uint64 // the thread of the step in effect
 	// stepDepth is the depth of the step the client asked for, for a step that
-	// has to go on from a synthetic method.
+	// has to go on from a synthetic method. stepFrom is where it began in a
+	// decompiled text.
 	stepDepth int32
+	stepFrom  textStep
 	// firstLine and firstColumn are the client's numbers for a source's first
 	// line and a line's first column (initialize's linesStartAt1 and
 	// columnsStartAt1); the JVM's lines start at 1.
@@ -204,12 +213,12 @@ type Session struct {
 
 	// The sources of frames outside the project (sources.go): the class path
 	// the program runs with and the jar of each class in it, the reference
-	// of each top-level class (0 for one without a source) and the source of
-	// each reference, the JDK's src.zip entries and its jmods.
+	// of each class (0 for one without a source) and the source of each
+	// reference, the JDK's src.zip entries and its jmods.
 	classPath        []string
 	classJars        map[string][]classJar
 	sourceRefByClass map[string]int
-	sourceRefs       []librarySource
+	sourceRefs       []*librarySource
 	jdkSources       map[string]string
 	jdkImage         *compiler.JdkImage
 
@@ -718,7 +727,16 @@ func (s *Session) onSetBreakpoints(raw json.RawMessage) (any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if args.Source.Path == "" {
+	key := args.Source.Path
+	entry := &sourceBreakpoints{path: key, boundTo: map[uint64]bool{}}
+	switch ref := args.Source.SourceReference; {
+	case key != "":
+		entry.pkg = packageOfSource(key)
+	case ref > 0 && ref <= len(s.sourceRefs) && s.sourceRefs[ref-1].class != nil:
+		// A decompiled text, which the client has from a frame's source.
+		key, entry.library = fmt.Sprintf("sourceReference %d", ref), s.sourceRefs[ref-1]
+		_ = entry.library.load()
+	default:
 		return dap.SetBreakpointsResponseBody{Breakpoints: []dap.Breakpoint{}}, nil
 	}
 	requested := args.Breakpoints
@@ -728,7 +746,7 @@ func (s *Session) onSetBreakpoints(raw json.RawMessage) (any, error) {
 		}
 	}
 
-	if prev, ok := s.breakpoints[args.Source.Path]; ok && s.client != nil {
+	if prev, ok := s.breakpoints[key]; ok && s.client != nil {
 		for _, requestID := range prev.requestIDs {
 			_ = jdwp.EventRequestClear(s.client, jdwp.EKBreakpoint, requestID)
 			delete(s.bpByRequest, requestID)
@@ -736,11 +754,6 @@ func (s *Session) onSetBreakpoints(raw json.RawMessage) (any, error) {
 		}
 	}
 
-	entry := &sourceBreakpoints{
-		path:    args.Source.Path,
-		pkg:     packageOfSource(args.Source.Path),
-		boundTo: map[uint64]bool{},
-	}
 	for _, b := range requested {
 		line := int32(b.Line + 1 - s.firstLine)
 		bp := &requestedBp{line: line, actual: line, id: s.nextBpID}
@@ -748,7 +761,7 @@ func (s *Session) onSetBreakpoints(raw json.RawMessage) (any, error) {
 		entry.requested = append(entry.requested, bp)
 		s.nextBpID++
 	}
-	s.breakpoints[args.Source.Path] = entry
+	s.breakpoints[key] = entry
 
 	if s.client != nil {
 		s.bindSource(entry)
@@ -792,6 +805,22 @@ func (s *Session) bindSource(entry *sourceBreakpoints) {
 	if len(entry.requested) == 0 {
 		return
 	}
+	if entry.library != nil {
+		// The classes the text shows code of, by name: the ones it was
+		// decompiled from.
+		var classes []classRef
+		for _, name := range entry.library.classes() {
+			s.ensureClassPrepare(jdwp.ModClassMatch, strings.ReplaceAll(name, "/", "."))
+			loaded, _ := jdwp.ClassesBySignature(s.client, "L"+name+";")
+			for _, c := range loaded {
+				if c.Status&jdwp.ClassStatusPrepared != 0 {
+					classes = append(classes, classRef{refTypeTag: c.RefTypeTag, typeID: c.TypeID})
+				}
+			}
+		}
+		s.bindClasses(entry, classes)
+		return
+	}
 	// The request comes first: a class that loads after AllClasses answered is
 	// then still reported (boundTo keeps one seen by both from binding twice).
 	// The source name covers every class of the file, a secondary top-level
@@ -823,10 +852,13 @@ func (s *Session) bindSource(entry *sourceBreakpoints) {
 
 // compiledFrom reports whether a loaded class was compiled from the entry's
 // source file: it is in the file's package and names the file in its SourceFile
-// attribute.
+// attribute. For a decompiled text: the text shows code of it.
 func (s *Session) compiledFrom(entry *sourceBreakpoints, classID uint64, signature string) bool {
 	if !strings.HasPrefix(signature, "L") {
 		return false // an array type
+	}
+	if entry.library != nil {
+		return slices.Contains(entry.library.classes(), strings.TrimSuffix(signature[1:], ";"))
 	}
 	pkg := ""
 	if i := strings.LastIndex(signature, "/"); i >= 0 {
@@ -888,7 +920,9 @@ func (s *Session) movedTarget(entry *sourceBreakpoints, line int32, classes []cl
 // bindClasses sets the file's breakpoints in classes that were not bound yet.
 // A breakpoint binds on its line in every method with code there. One whose
 // line has no code moves once, to the next line of the method it is written in
-// (movedTarget), and then has that one location. Caller holds s.mu.
+// (movedTarget), and then has that one location. In a decompiled text, a
+// method's lines are the ones of the text its own lines are on. Caller holds
+// s.mu.
 func (s *Session) bindClasses(entry *sourceBreakpoints, classes []classRef) {
 	var fresh []classLines
 	for _, c := range classes {
@@ -901,6 +935,12 @@ func (s *Session) bindClasses(entry *sourceBreakpoints, classes []classRef) {
 			lt, err := jdwp.MethodLineTableCmd(s.client, c.typeID, m.MethodID)
 			if err != nil {
 				continue
+			}
+			if entry.library != nil {
+				if m.ModBits&jdwp.ModBitBridge != 0 {
+					continue // its line is the class's, no statement's
+				}
+				lt.Lines = textLines(entry.library.lines[s.methodKey(jdwp.Location{ClassID: c.typeID, MethodID: m.MethodID})], lt.Lines)
 			}
 			cl.methods = append(cl.methods, MethodLines{MethodID: m.MethodID, Name: m.Name, Lines: lt.Lines})
 		}
@@ -1037,17 +1077,16 @@ func (s *Session) onStackTrace(raw json.RawMessage) (any, error) {
 		s.frames[id] = frameHandle{threadID: jid, frameID: f.FrameID, location: f.Location, depth: int(start) + i, gen: s.frameGen[jid]}
 		fqcn := SignatureToType(s.classSignature(f.Location.ClassID))
 		methodName := s.methodName(f.Location.ClassID, f.Location.MethodID)
-		var src *dap.Source
-		if path := s.sourcePathForClass(f.Location.ClassID, fqcn); path != "" {
-			src = &dap.Source{Name: filepath.Base(path), Path: path}
-		} else {
-			src = s.librarySourceOf(f.Location.ClassID, fqcn)
+		src, library := s.frameSource(f.Location.ClassID, fqcn)
+		line := s.lineForLocation(f.Location)
+		if library != nil {
+			line = s.textLine(library, f.Location)
 		}
 		out = append(out, dap.StackFrame{
 			ID:     id,
 			Name:   fqcn + "." + methodName,
 			Source: src,
-			Line:   s.clientLine(s.lineForLocation(f.Location)),
+			Line:   s.clientLine(line),
 			Column: s.firstColumn,
 		})
 	}
@@ -1198,6 +1237,7 @@ func (s *Session) onStep(raw json.RawMessage, depth int32) (any, error) {
 		return nil, err
 	}
 	s.stepDepth = depth
+	s.stepFrom = s.textStepAt(jid, depth)
 	s.clearStopState()
 	if err := s.release(); err != nil {
 		return nil, err
@@ -1248,15 +1288,60 @@ func (s *Session) clearStep() {
 //     step again runs through it. A lambda's body is compiled to a synthetic
 //     method too, and is the user's code.
 //
+// And it goes on on the line of a decompiled text it began on (textStep).
 // Caller holds s.mu.
 func (s *Session) continueStep(thread uint64, loc jdwp.Location) bool {
 	switch {
 	case s.lineForLocation(loc) == 0:
 		return s.requestStep(thread, jdwp.StepDepthOut) == nil
-	case s.isSynthetic(loc):
+	case s.isSynthetic(loc), s.onTextLine(thread, loc):
 		return s.requestStep(thread, s.stepDepth) == nil
 	}
 	return false
+}
+
+// textStep is where a line step in a decompiled frame began: the frame (its
+// method, the depth of the thread's stack) and the line of the text. The text
+// can show several lines of the class's own source on one (a statement it
+// writes on one line, code it does not show), which JDWP steps through one
+// at a time. Zero for any other step.
+type textStep struct {
+	thread            uint64
+	frames            int32
+	classID, methodID uint64
+	library           *librarySource
+	line              int32
+}
+
+// textStepAt is the textStep of a step of the thread at depth; a step out
+// ends in another frame. Caller holds s.mu.
+func (s *Session) textStepAt(thread uint64, depth int32) textStep {
+	if depth == jdwp.StepDepthOut {
+		return textStep{}
+	}
+	frame, err := s.topFrame(thread)
+	if err != nil {
+		return textStep{}
+	}
+	loc := frame.location
+	_, library := s.frameSource(loc.ClassID, SignatureToType(s.classSignature(loc.ClassID)))
+	frames, err := jdwp.ThreadFrameCount(s.client, thread)
+	if library == nil || err != nil {
+		return textStep{}
+	}
+	return textStep{thread, frames, loc.ClassID, loc.MethodID, library, s.textLine(library, loc)}
+}
+
+// onTextLine reports whether a step of the thread that JDWP ended at loc is
+// still in the frame and on the line of the decompiled text it began on.
+// Caller holds s.mu.
+func (s *Session) onTextLine(thread uint64, loc jdwp.Location) bool {
+	from := s.stepFrom
+	if from.line == 0 || thread != from.thread || loc.ClassID != from.classID || loc.MethodID != from.methodID {
+		return false
+	}
+	frames, err := jdwp.ThreadFrameCount(s.client, thread)
+	return err == nil && frames == from.frames && s.textLine(from.library, loc) == from.line
 }
 
 // isSynthetic reports whether loc is in a synthetic method other than a

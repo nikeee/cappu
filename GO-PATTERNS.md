@@ -736,8 +736,12 @@ stay byte-comparable, like the LSP pair.
   the processors' generated sources), by package path or, since javac does
   not insist on it, by file name and `package` declaration (an index of the
   roots built once); for anything else `librarySourceOf` hands out one
-  reference per top-level class and session, and the `source` request reads
-  the text lazily. A class in one of the project's own class directories (the
+  reference per text and session (a file of a sources jar or `src.zip`, or a
+  top-level class decompiled) that the frames of its classes share, and the
+  text is read lazily. The top-level class of a nested, local or anonymous
+  one is the one the classes' own `InnerClasses` entries and
+  `EnclosingMethod` lead to (`outermostClass`), not the name before a `$`,
+  which a top-level class's name can have too. A class in one of the project's own class directories (the
   debug build's, the test launch's, `cappu test`'s and `cappu run`'s, compared
   with symlinks resolved) is never decompiled: when its file is not found it
   has no source, not a stand-in with other lines. After an attach the class
@@ -764,6 +768,22 @@ stay byte-comparable, like the LSP pair.
   reading the text is the `source` request's error, one while finding it (in
   `stackTrace`) means no source (`recover` in `librarySource.read` and
   `findLibrarySource`), as in the MCP `decompile` tool.
+- **A decompiled text's lines are the ones its frames, breakpoints and steps
+  speak (#78).** `librarySource.load` reads the text and its `LineMap` from
+  one `cli.DecompileToSourceMapped` call with the siblings the served text is
+  decompiled with, and keeps both. A frame's line is the text line of its
+  LineNumberTable line, else of the closest instruction before it in the code
+  (not the closest line above: a loop's test is compiled below its body) whose
+  line the map has, else 0 (`textLine`). A `setBreakpoints` by
+  `sourceReference` turns each method's line table into text lines
+  (`textLines`, dropping the lines the map lacks) and then binds as in a file:
+  one location per method on the line, the move to a later line by
+  `sourceScopes` of the decompiled text, the classes the map names bound as
+  they load (a ClassPrepare by name each). Bridge methods are skipped: their
+  line is the class's. A step in a decompiled frame goes on (`continueStep`)
+  while it is in the frame it began in (method and stack depth) on the text
+  line it began on (`textStep`): JDWP stops at every line of the class's own
+  source, which the text can show on one.
 - **`ThreadReference.Frames` rejects a range past the stack** (INVALID_INDEX, INVALID_LENGTH),
   so `stackTrace` paging asks `FrameCount` first and clamps `startFrame` /
   `levels` to it; the count is also `totalFrames`.

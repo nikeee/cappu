@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -64,7 +65,7 @@ func TestSourceUnknownReference(t *testing.T) {
 // the source request's error, not the end of the adapter.
 func TestSourceReadPanicIsAnError(t *testing.T) {
 	s, _ := attachedSession(t)
-	s.sourceRefs = []librarySource{{name: "Bad.java", class: func() ([]byte, compiler.Siblings) { panic("truncated") }}}
+	s.sourceRefs = []*librarySource{{name: "Bad.java", class: func() ([]byte, compiler.Siblings) { panic("truncated") }}}
 	if _, err := s.onSource(json.RawMessage(`{"sourceReference": 1}`)); err == nil || !strings.Contains(err.Error(), "Bad.java") {
 		t.Errorf("error %v, want one naming Bad.java", err)
 	}
@@ -135,7 +136,7 @@ func TestAttachedClassPath(t *testing.T) {
 	// A VM's answer the codec cannot read means no source, not a dead adapter.
 	s, _ = attachedTo(t)
 	s.attachLocal = true
-	if _, ok := s.findLibrarySource("lib/Lib", "lib/Lib.java"); ok {
+	if _, ok := s.findLibrarySource("lib/Lib", "Lib.java"); ok {
 		t.Error("a source without a class path")
 	}
 }
@@ -205,7 +206,7 @@ func TestLaterJarsSourcesNeedTheSameClass(t *testing.T) {
 		vmJar := filepath.Join(t.TempDir(), "app-all.jar")
 		writeFiles(t, filepath.Dir(vmJar), map[string]string{filepath.Base(vmJar): string(compiler.WriteZip([]compiler.ZipEntryInput{{Name: "lib/Lib.class", Bytes: []byte(c.vmClass)}}))})
 		s.classPath, s.classJars = []string{vmJar, filepath.Join(dir, ".cappu", "lib", "classes", "lib-1.0.jar")}, nil
-		src, ok := s.findLibrarySource("lib/Lib", "lib/Lib.java")
+		src, ok := s.findLibrarySource("lib/Lib", "Lib.java")
 		if !ok || src.archive != c.archive || (c.archive == "") != (src.class != nil) {
 			t.Errorf("VM's class %s: source %+v (%v), want archive %q", c.vmClass, src, ok, c.archive)
 		}
@@ -230,5 +231,109 @@ func TestGeneratedSourcesOfTheSessionAndTheProject(t *testing.T) {
 			t.Errorf("%s, want %s", got, file)
 		}
 		s.sourcesByName = nil
+	}
+}
+
+// The class a text is decompiled from is the top-level one that a frame's
+// class is written in, as the classes' attributes say: a member class names
+// the class it is a member of, a local or anonymous class the class of its
+// method. A $ says nothing: a top-level class's name can have one too.
+func TestOutermostClass(t *testing.T) {
+	if _, err := exec.LookPath("javac"); err != nil {
+		t.Skip("javac not on PATH")
+	}
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"Out.java": `package p;
+
+public class Out {
+  class In {
+    Runnable r = new Runnable() {
+      public void run() {}
+    };
+  }
+
+  void m() {
+    class Local {}
+    new Local();
+  }
+}
+
+class Out$Top {
+  class In {}
+}
+`})
+	if out, err := exec.Command("javac", "-d", dir, filepath.Join(dir, "Out.java")).CombinedOutput(); err != nil {
+		t.Fatalf("javac: %v\n%s", err, out)
+	}
+	read := compiler.SiblingsBeside(filepath.Join(dir, "p", "Out.class"), "p/Out")
+	for name, want := range map[string]string{
+		"p/Out":        "p/Out",
+		"p/Out$In":     "p/Out",
+		"p/Out$In$1":   "p/Out",
+		"p/Out$1Local": "p/Out",
+		"p/Out$Top":    "p/Out$Top",
+		"p/Out$Top$In": "p/Out$Top",
+		"p/Gone$In":    "p/Gone$In", // not to be read
+	} {
+		if got := outermostClass(name, read); got != want {
+			t.Errorf("%s: %s, want %s", name, got, want)
+		}
+	}
+}
+
+// A frame's line in a decompiled text is the one the line of its instruction
+// is on. An instruction whose line the text does not show has the one of the
+// closest instruction before it in the code that has one, not the one of the
+// closest line above: a loop's condition is compiled below its body.
+func TestTextLine(t *testing.T) {
+	s, _ := attachedSession(t)
+	s.sigCache[1] = "Llib/Lib;"
+	s.methodsCache[1] = []jdwp.MethodInfo{{MethodID: 2, Name: "m", Signature: "()V"}, {MethodID: 3, Name: "n", Signature: "()V"}}
+	table := []jdwp.LineTableEntry{{LineCodeIndex: 0, LineNumber: 9}, {LineCodeIndex: 2, LineNumber: 10}, {LineCodeIndex: 4, LineNumber: 12}, {LineCodeIndex: 8, LineNumber: 11}, {LineCodeIndex: 12, LineNumber: 13}}
+	s.lineTables[[2]uint64{1, 2}], s.lineTables[[2]uint64{1, 3}] = table, table
+	lib := &librarySource{lines: compiler.LineMap{{Class: "lib/Lib", Name: "m", Descriptor: "()V"}: {10: 3, 12: 5, 13: 6}}}
+	for _, c := range []struct {
+		method, index uint64
+		want          int32
+	}{
+		{2, 0, 0}, // line 9 is not shown, and no code before it
+		{2, 3, 3},
+		{2, 4, 5},
+		{2, 9, 5}, // line 11 is not shown: line 12 runs into it
+		{2, 12, 6},
+		{3, 4, 0}, // the text shows nothing of n
+	} {
+		if got := s.textLine(lib, jdwp.Location{ClassID: 1, MethodID: c.method, Index: c.index}); got != c.want {
+			t.Errorf("method %d at %d: line %d, want %d", c.method, c.index, got, c.want)
+		}
+	}
+}
+
+// A bridge method's line is the class's, not a statement's: a breakpoint in a
+// decompiled text does not bind in one, whatever line of the text the map
+// puts it on.
+func TestDecompiledBreakpointsSkipBridges(t *testing.T) {
+	s, vm := attachedSession(t)
+	s.sigCache[1] = "Llib/C;"
+	s.methodsCache[1] = []jdwp.MethodInfo{
+		{MethodID: 2, Name: "compareTo", Signature: "(Ljava/lang/Object;)I", ModBits: jdwp.ModBitBridge | jdwp.ModBitSynthetic},
+		{MethodID: 3, Name: "compareTo", Signature: "(Llib/C;)I"},
+	}
+	// Both methods get this table: line 3 at 0, line 7 at 4.
+	vm.reply(jdwp.CSMethod, jdwp.MLineTable, slices.Concat(make([]byte, 16), []byte{0, 0, 0, 2}, []byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3}, []byte{0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 7}))
+	vm.reply(jdwp.CSEventRequest, jdwp.ERSet, []byte{0, 0, 0, 1})
+	entry := &sourceBreakpoints{boundTo: map[uint64]bool{}, library: &librarySource{loaded: true, lines: compiler.LineMap{
+		{Class: "lib/C", Name: "compareTo", Descriptor: "(Ljava/lang/Object;)I"}: {3: 5},
+		{Class: "lib/C", Name: "compareTo", Descriptor: "(Llib/C;)I"}:            {7: 9},
+	}}}
+	entry.requested = []*requestedBp{{line: 5, actual: 5, id: 1}, {line: 9, actual: 9, id: 2}}
+	s.bindClasses(entry, []classRef{{refTypeTag: jdwp.TypeTagClass, typeID: 1}})
+	if entry.requested[0].bound || !entry.requested[1].bound || len(s.bpLocations) != 1 {
+		t.Errorf("bound %v and %v at %v, want only the second, in compareTo(C)", entry.requested[0].bound, entry.requested[1].bound, s.bpLocations)
+	}
+	for _, loc := range s.bpLocations {
+		if loc.MethodID != 3 || loc.Index != 4 {
+			t.Errorf("bound at %+v, want method 3 at 4", loc)
+		}
 	}
 }

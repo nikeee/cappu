@@ -115,6 +115,10 @@ func (s *Session) unverifiedMessage(entry *sourceBreakpoints, bp *requestedBp) s
 		return bp.invalid
 	case s.client == nil:
 		return "the program is not running under the debugger"
+	case entry.library != nil && entry.library.err != nil:
+		return entry.library.err.Error()
+	case entry.library != nil && len(entry.library.lines) == 0:
+		return "which code the lines of this decompiled text show is not known"
 	case len(entry.boundTo) == 0:
 		return "the class of this line is not loaded yet"
 	}
