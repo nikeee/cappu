@@ -375,6 +375,36 @@ public class Anon6 {
 	wantMappedLines(t, text, lines[MethodKey{"Anon6$1", "get", "()Ljava/lang/String;"}], map[int]string{9: "return "})
 }
 
+// The line that closes a `synchronized` block, where javac releases the
+// monitor on the way out, maps to the `}` that closes it - not to the
+// statement after it, which has not run yet.
+func TestDecompileMapsTheEndOfASynchronizedBlockToItsBrace(t *testing.T) {
+	classes := compileJava(t, map[string]string{"Sync.java": `public class Sync {
+  static int sync(Object lock, int k) {
+    synchronized (lock) {
+      k++;
+      if (k > 3) {
+        return k;
+      }
+    }
+    return -k;
+  }
+}
+`})
+	b := readClass(t, classes, "Sync")
+	text, lines, err := DecompileMapped(b, SiblingsBeside(filepath.Join(classes, "Sync.class"), "Sync"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sync := methodMap(lines, "Sync", "sync")
+	wantMappedLines(t, text, sync, map[int]string{3: "synchronized (", 4: "++", 9: "return -"})
+	output := strings.Split(text, "\n")
+	if at := sync[8]; at < 1 || at >= len(output) || strings.TrimSpace(output[at-1]) != "}" ||
+		!strings.Contains(output[at], "return -") {
+		t.Errorf("line 8 maps to %d, want the `}` before `return -`:\n%s", at, text)
+	}
+}
+
 // The markers survive a formatter that moves them around: one left alone on
 // a line marks the line after it, one behind a `case` label the line after
 // that, a line one method names twice goes to the later marker, and what is

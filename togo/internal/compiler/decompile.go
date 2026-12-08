@@ -6518,7 +6518,13 @@ func (d *bodyDecompiler) synchronizedStatement(b *block, kept []Instruction) (in
 	}
 	d.emitAt(b.Instructions[len(b.Instructions)-1], "synchronized ("+monitor.Text+") {")
 	*d.current = append(*d.current, stmt{Nested: &statements})
-	d.emit("}")
+	// The release on the way out, and the jump over the handler, are the `}`'s:
+	// javac puts them on its line.
+	closing := stmt{Text: "}"}
+	if follow != exitBlock {
+		closing.Pc = region.EndPc + 1
+	}
+	*d.current = append(*d.current, closing)
 	return follow, nil
 }
 

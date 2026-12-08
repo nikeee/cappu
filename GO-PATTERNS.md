@@ -1169,8 +1169,10 @@ decompiled text has others. The map is per method (`LineMap`, keyed by
 `MethodKey`: class, name, descriptor), since a lambda, an anonymous class's
 method and the outer method share a source line but not a table. Every `stmt`
 notes the pc it was written at (`stmt.Pc`, one more than the pc, zero for a
-brace), a statement written after its body - an `if`, a loop test, a `switch` -
-at the branch that opens it, a `break` or `continue` at its `goto`, and
+brace - but the `}` of a `synchronized`, at the `goto` past its handler, since
+javac puts the release on that line), a statement written after its body - an
+`if`, a loop test, a `switch` - at the branch that opens it, a `break` or
+`continue` at its `goto`, and
 `bodyDecompiler.pc` goes back with the stack wherever a speculation is undone.
 `stmt.Upto` ends the tests folded into a condition, so every line of a
 condition that goes on over several lines is the `if` or loop that holds it.
