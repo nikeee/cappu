@@ -277,6 +277,35 @@ func TestMcpNoStructuredOutputBefore20250618(t *testing.T) {
 	}
 }
 
+// A revision the server speaks is answered as asked; any other gets the
+// newest one, so a client on a later revision (2025-11-25) is not set back to
+// 2024-11-05 and keeps the structured output.
+func TestMcpProtocolVersionNegotiation(t *testing.T) {
+	for requested, want := range map[string]string{
+		"2024-11-05": "2024-11-05",
+		"2025-03-26": "2025-03-26",
+		"2025-06-18": "2025-06-18",
+		"2025-11-25": "2025-06-18",
+		"2026-07-28": "2025-06-18",
+		"2024-10-07": "2025-06-18",
+		"":           "2025-06-18",
+	} {
+		c := startMcpTestServer(t, nil)
+		params := map[string]any{}
+		if requested != "" {
+			params["protocolVersion"] = requested
+		}
+		result, _ := c.request(t, "initialize", params)["result"].(map[string]any)
+		if result["protocolVersion"] != want {
+			t.Errorf("asked for %q: protocolVersion = %v, want %s", requested, result["protocolVersion"], want)
+		}
+		_, structured := listTools(t, c)["search_symbols"]["outputSchema"]
+		if structured != (want >= structuredOutputVersion) {
+			t.Errorf("asked for %q: outputSchema listed = %v", requested, structured)
+		}
+	}
+}
+
 // blockingSource is a package source whose search waits until released, like
 // a slow repository. entered receives once per search that started.
 type blockingSource struct {

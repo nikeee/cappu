@@ -53,14 +53,14 @@ rename_symbol give you edits, format give you text. You apply them. Server not w
 Config file = cappu.json. Want schema? Run: cappu config-schema
 All commands: cappu help`
 
-const protocolVersion = "2024-11-05"
-
-// supportedProtocolVersions are echoed back when the client asks for one of
-// them (the TS SDK negotiates the same way).
+// supportedProtocolVersions are the protocol revisions the server speaks,
+// oldest first. A client that asks for one of them gets it back; any other
+// request gets the newest, as the lifecycle spec asks (the TS SDK negotiates
+// the same way), and a client that cannot speak that one disconnects.
 var supportedProtocolVersions = []string{"2024-11-05", "2025-03-26", "2025-06-18"}
 
 // structuredOutputVersion is the protocol version that brought outputSchema
-// and structuredContent; older clients get the text block alone.
+// and structuredContent; clients on an older one get the text block alone.
 const structuredOutputVersion = "2025-06-18"
 
 // progressInterval is how often a running tool call reports progress to a
@@ -689,8 +689,8 @@ func (s *Server) dispatch(req mcpRequest) {
 	switch req.Method {
 	case "initialize":
 		// Echo a supported client protocolVersion (the TS SDK's negotiation);
-		// anything else falls back to our default.
-		version := protocolVersion
+		// anything else gets the newest.
+		version := supportedProtocolVersions[len(supportedProtocolVersions)-1]
 		var init struct {
 			ProtocolVersion string `json:"protocolVersion"`
 		}
@@ -698,7 +698,8 @@ func (s *Server) dispatch(req mcpRequest) {
 		if slices.Contains(supportedProtocolVersions, init.ProtocolVersion) {
 			version = init.ProtocolVersion
 		}
-		s.structured.Store(version == structuredOutputVersion)
+		// Revisions are dates (YYYY-MM-DD), so a later one sorts after.
+		s.structured.Store(version >= structuredOutputVersion)
 		s.reply(req.ID, map[string]any{
 			"protocolVersion": version,
 			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": true}},

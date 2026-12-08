@@ -101,12 +101,12 @@ func (c *mcpTestClient) request(t *testing.T, method string, params any) map[str
 
 func TestMcpInitialize(t *testing.T) {
 	c := startMcpTestServer(t, nil)
-	resp := c.request(t, "initialize", map[string]any{"protocolVersion": protocolVersion})
+	resp := c.request(t, "initialize", map[string]any{"protocolVersion": "2024-11-05"})
 	result, ok := resp["result"].(map[string]any)
 	if !ok {
 		t.Fatalf("no result: %v", resp)
 	}
-	if result["protocolVersion"] != protocolVersion {
+	if result["protocolVersion"] != "2024-11-05" {
 		t.Errorf("protocolVersion = %v", result["protocolVersion"])
 	}
 	info, _ := result["serverInfo"].(map[string]any)

@@ -909,6 +909,42 @@ itself. `javacdiag` reads it into `CompileDiagnostic.Column`; cappu's own
 compiler counts code points there, which differs past the Basic Multilingual
 Plane.
 
+## MCP server: protocol (internal/mcp)
+
+MCP is newline-delimited JSON-RPC 2.0 (no `Content-Length` framing), so the
+server reads lines itself instead of using `internal/lsp.Conn`; payloads stay
+`map[string]any` as in BSP.
+
+Version negotiation: `supportedProtocolVersions` lists the revisions the
+server speaks, oldest first. A requested one is echoed, anything else gets the
+newest (the lifecycle spec's SHOULD, and what the TS SDK does). Answering an
+unknown version with the oldest instead set every client on a later revision
+(2025-11-25, the last one with the handshake) back to 2024-11-05 and cost it
+the structured output. A feature tied to a revision compares the
+negotiated string (`version >= structuredOutputVersion`): revisions are
+`YYYY-MM-DD`, so they sort as text. The 2026-07-28 revision drops the
+handshake for per-request `_meta` and `server/discover`; such a client probes
+with `server/discover`, takes our `method not found` for a legacy server and
+falls back to `initialize`.
+
+A tool's title, annotations and output type live in `toolmeta.go`, keyed by
+name, apart from the registrations in `server.go`. The `outputSchema` is
+derived by reflection from a zero value of the result type (`schemaOf`),
+following what `encoding/json` writes: tag names, `omitempty` / `omitzero`
+fields optional, embedded structs flattened, a nil slice, map or pointer
+allowed as null, a type that contains itself (`lsp.DocumentSymbol`) left an
+open object. Unlike `cappu.schema.json`, which is written by hand and checked
+by a drift test, this schema cannot drift from its type. What can drift is the
+handler, which may return something other than the declared type, so the test
+calls every tool on a fixture that fills the results and validates
+`structuredContent` against the schema, an undeclared property counting as a
+mismatch. A failed call (`isError`) carries no `structuredContent`. Every
+tool is `readOnlyHint`, and `destructiveHint: false` / `idempotentHint: true`
+are spelled out although the spec gives them meaning only next to
+`readOnlyHint: false`: their defaults are the wrong way round for a client
+that reads them anyway. `openWorldHint` is true for the six project tools,
+`dependency_tree` included, since it resolves from the package sources.
+
 ## Source formatter (src/format -> internal/format)
 
 The google-java-format-compatible formatter (nikeee/cappu#24) is a Wadler/Leijen
