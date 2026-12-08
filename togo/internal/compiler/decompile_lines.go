@@ -209,38 +209,74 @@ func weakLineMarker(lines []int) string {
 	return strings.Replace(lineMarker(lines), "/*@", "/*@~", 1)
 }
 
-var lineMarkers = regexp.MustCompile(`^\s*(?:/\*@~?[0-9,]+\*/ ?)+`)
 var lineMarkerNumbers = regexp.MustCompile(`/\*@(~?)([0-9,]+)\*/`)
 
 // ExtractLineMarkers takes the markers DecompileMarked wrote out of text - laid
-// out by a formatter or not - and says which line each now marks. A marker a
-// line holds alone, as a formatter leaves one in front of a `}`, marks the
-// line after it.
+// out by a formatter or not - and says which line each now marks. A marker
+// with code after it on its line marks that line; one with nothing after it -
+// alone on a line, as a formatter leaves one in front of a `}`, or behind a
+// `case` label the formatter moved it onto - marks the next line that holds
+// code. What is left of a line is what the text holds without the markers.
 func ExtractLineMarkers(text string) (string, LineMap) {
 	lines, weak := LineMap{}, LineMap{}
 	var out []string
 	var pending, pendingWeak []string
 	for _, line := range strings.Split(text, "\n") {
-		prefix := lineMarkers.FindString(line)
-		rest := line[len(prefix):]
-		for _, match := range lineMarkerNumbers.FindAllStringSubmatch(prefix, -1) {
-			if match[1] == "" {
-				pending = append(pending, strings.Split(match[2], ",")...)
-			} else {
-				pendingWeak = append(pendingWeak, strings.Split(match[2], ",")...)
+		literals := literalText.FindAllStringIndex(line, -1)
+		type found struct {
+			numbers []string
+			weak    bool
+			at      int // where in what is left of the line it stood
+		}
+		var markers []found
+		var kept strings.Builder
+		last := 0
+		for _, at := range lineMarkerNumbers.FindAllStringSubmatchIndex(line, -1) {
+			if slices.ContainsFunc(literals, func(literal []int) bool { return literal[0] < at[0] && at[0] < literal[1] }) {
+				continue
 			}
+			kept.WriteString(line[last:at[0]])
+			last = at[1]
+			// The space a formatter puts after a marker, where one stands before it.
+			if left := kept.String(); (strings.TrimSpace(left) == "" || strings.HasSuffix(left, " ")) && strings.HasPrefix(line[last:], " ") {
+				last++
+			}
+			markers = append(markers, found{strings.Split(line[at[4]:at[5]], ","), at[3] > at[2], kept.Len()})
+		}
+		kept.WriteString(line[last:])
+		rest := kept.String()
+		if len(markers) > 0 {
+			rest = strings.TrimRight(rest, " \t")
 		}
 		if strings.TrimSpace(rest) == "" {
-			if prefix == "" {
+			if len(markers) == 0 {
 				out = append(out, line)
+			}
+			for _, marker := range markers {
+				if marker.weak {
+					pendingWeak = append(pendingWeak, marker.numbers...)
+				} else {
+					pending = append(pending, marker.numbers...)
+				}
 			}
 			continue
 		}
 		mark(lines, pending, len(out)+1)
 		mark(weak, pendingWeak, len(out)+1)
 		pending, pendingWeak = nil, nil
-		indent := prefix[:len(prefix)-len(strings.TrimLeft(prefix, " \t"))]
-		out = append(out, indent+rest)
+		for _, marker := range markers {
+			switch {
+			case strings.TrimSpace(rest[min(marker.at, len(rest)):]) == "" && marker.weak:
+				pendingWeak = append(pendingWeak, marker.numbers...)
+			case strings.TrimSpace(rest[min(marker.at, len(rest)):]) == "":
+				pending = append(pending, marker.numbers...)
+			case marker.weak:
+				mark(weak, marker.numbers, len(out)+1)
+			default:
+				mark(lines, marker.numbers, len(out)+1)
+			}
+		}
+		out = append(out, rest)
 	}
 	for line, at := range weak {
 		if _, taken := lines[line]; !taken {

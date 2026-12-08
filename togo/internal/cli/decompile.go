@@ -85,8 +85,8 @@ func DecompileToSourceMapped(b []byte, siblings compiler.Siblings) (string, comp
 }
 
 // carryLines moves the lines of from to the lines of to, the same text with
-// its whitespace laid out differently: a line goes to the line that holds its
-// first character.
+// its whitespace laid out differently and its long string literals cut in
+// other places: a line goes to the line that holds its first character.
 func carryLines(from, to string, lines compiler.LineMap) (compiler.LineMap, bool) {
 	fromStarts, fromText := lineStarts(from)
 	toStarts, toText := lineStarts(to)
@@ -101,20 +101,36 @@ func carryLines(from, to string, lines compiler.LineMap) (compiler.LineMap, bool
 	return carried, true
 }
 
-// lineStarts is text without its whitespace, and where in that each line of
-// text starts.
+// lineStarts is text without its whitespace and without the `" + "` the
+// formatter cuts a long string literal with - the markers it counts move
+// those cuts - and where in that each line of text starts.
 func lineStarts(text string) ([]int, string) {
-	var kept strings.Builder
+	var kept []rune
 	var starts []int
 	for _, line := range strings.Split(text, "\n") {
-		starts = append(starts, kept.Len())
+		starts = append(starts, len(kept))
 		for _, r := range line {
 			if !unicode.IsSpace(r) {
-				kept.WriteRune(r)
+				kept = append(kept, r)
 			}
 		}
 	}
-	return starts, kept.String()
+	var joined []rune
+	moved := make([]int, len(kept)+1) // where in joined each rune of kept went
+	for i := 0; i < len(kept); i++ {
+		moved[i] = len(joined)
+		if i+2 < len(kept) && kept[i] == '"' && kept[i+1] == '+' && kept[i+2] == '"' {
+			moved[i+1], moved[i+2] = len(joined), len(joined)
+			i += 2
+			continue
+		}
+		joined = append(joined, kept[i])
+	}
+	moved[len(kept)] = len(joined)
+	for i, start := range starts {
+		starts[i] = moved[start]
+	}
+	return starts, string(joined)
 }
 
 // siblingsFor is SiblingsBeside for a class whose bytes are already read: the

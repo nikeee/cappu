@@ -116,13 +116,39 @@ func TestExtractLineMarkers(t *testing.T) {
 		"    /*@3*/",
 		"  }",
 		"  /*@4*/ /*@5*/int x;",
+		"  void s(int k) {",
+		"    switch (k) {",
+		"      case 1: /*@6*/",
+		"        g();",
+		"      case 2: /*@7*/ h();",
+		"    }",
+		"    /*@8*/ String t = \"/*@9*/\";",
+		"  }",
 		"}",
 	}, "\n"))
-	want := "class A {\n  void f() {\n    g();\n  }\n  int x;\n}"
+	want := strings.Join([]string{
+		"class A {",
+		"  void f() {",
+		"    g();",
+		"  }",
+		"  int x;",
+		"  void s(int k) {",
+		"    switch (k) {",
+		"      case 1:",
+		"        g();",
+		"      case 2: h();",
+		"    }",
+		"    String t = \"/*@9*/\";",
+		"  }",
+		"}",
+	}, "\n")
 	if text != want {
 		t.Errorf("text %q, want %q", text, want)
 	}
-	for line, at := range map[int]int{1: 1, 2: 3, 3: 4, 4: 5, 5: 5} {
+	if _, ok := lines[9]; ok {
+		t.Errorf("a marker in a string literal maps line 9 (%v)", lines)
+	}
+	for line, at := range map[int]int{1: 1, 2: 3, 3: 4, 4: 5, 5: 5, 6: 9, 7: 10, 8: 12} {
 		if lines[line] != at {
 			t.Errorf("line %d maps to %d, want %d (%v)", line, lines[line], at, lines)
 		}
