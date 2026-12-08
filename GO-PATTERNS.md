@@ -1135,6 +1135,14 @@ the statement around it, and the next pass leaves that one out instead. A
 constructor whose left-out statement holds its `super(...)` is refused whole:
 only the implicit `super()` would stand in for the call.
 
+A body written around a part is held to more than one written whole: the
+refusal it replaces compiled, so it may add no javac error. Gaps the whole
+bodies still have (a local class named by its binary name, javac's accessors,
+a bare lambda where the callee has overloads this file cannot see) would
+otherwise show up as new errors in the sweep. `writtenInPart` refuses such a
+body whole: one that names anything but the class itself by a `$` name, or
+passes a lambda or method reference without its interface.
+
 ## Line mapping: markers in comments, carried over the formatter
 
 A debugger speaks the lines of the LineNumberTable; the decompiled text has

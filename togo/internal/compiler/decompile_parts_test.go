@@ -83,3 +83,87 @@ func TestDecompileWritesTheRestOfABodyAroundARefusedPart(t *testing.T) {
 		t.Errorf("want three parts and two refused bodies:\n%s", source)
 	}
 }
+
+// wantRefusedWhole asserts that every body of source is refused whole: written
+// around their parts, they would not compile.
+func wantRefusedWhole(t *testing.T, source string, bodies int) {
+	t.Helper()
+	if strings.Count(source, "cappu: part not decompiled") != 0 || strings.Count(source, `"cappu: not decompiled"`) != bodies {
+		t.Errorf("want %d bodies refused whole and no part:\n%s", bodies, source)
+	}
+}
+
+// A local or an anonymous class has only its binary name, which nothing
+// resolves: the body around the part refused for it would name it in the
+// statements it writes (#76).
+func TestDecompileRefusesAPartialBodyNamingALocalClass(t *testing.T) {
+	source := roundTrip(t, "Named", `public class Named {
+  static int counted(int n) {
+    if (n < 0) return -1;
+    class Count { int c; }
+    Count[] cols = new Count[n];
+    for (int i = 0; i < n; i++) cols[i] = new Count();
+    return cols.length;
+  }
+  public static void main(String[] args) {
+    System.out.println(args.length > 0 ? counted(-1) : 0);
+  }
+}
+`)
+	wantRefusedWhole(t, source, 1)
+}
+
+// javac reaches a protected member of a superclass in another package from an
+// inner class through an accessor it writes, which this file does not declare
+// (#76).
+func TestDecompileRefusesAPartialBodyCallingAnAccessor(t *testing.T) {
+	source := roundTripAll(t, "q.Outer", map[string]string{
+		"Base.java": `package p;
+public class Base { protected int buf = 7; }
+`,
+		"Outer.java": `package q;
+public class Outer extends p.Base {
+  class In {
+    int get(int[] a) {
+      if (a == null) return -1;
+      int s = buf;
+      for (int x : a) {
+        class One { int of() { return 1; } }
+        s += new One().of();
+      }
+      return s;
+    }
+  }
+  public static void main(String[] args) {
+    System.out.println(args.length > 0 ? new Outer().new In().get(null) : 0);
+  }
+}
+`,
+	})["Outer"]
+	wantRefusedWhole(t, source, 1)
+}
+
+// Which overload a bare lambda argument binds is javac's choice among the
+// callee's overloads, which this file does not have: doPrivileged takes a
+// PrivilegedAction and a PrivilegedExceptionAction, and both fit (#76).
+func TestDecompileRefusesAPartialBodyPassingALambda(t *testing.T) {
+	source := roundTrip(t, "Priv", `import java.security.AccessController;
+import java.security.PrivilegedAction;
+public class Priv {
+  @SuppressWarnings("removal")
+  static String prop(String[] keys) {
+    if (keys == null) return "-";
+    String v = AccessController.doPrivileged((PrivilegedAction<String>) () -> System.getProperty("java.version"));
+    for (String k : keys) {
+      class Join { String of(String a, String b) { return a + b; } }
+      v = new Join().of(v, k);
+    }
+    return v;
+  }
+  public static void main(String[] args) {
+    System.out.println(args.length > 0 ? prop(null) : "-");
+  }
+}
+`)
+	wantRefusedWhole(t, source, 1)
+}

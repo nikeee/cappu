@@ -3,7 +3,9 @@ package compiler
 import (
 	"errors"
 	"maps"
+	"regexp"
 	"slices"
+	"strings"
 )
 
 // regionCut names a statement of a body by the block it begins at and its
@@ -295,6 +297,39 @@ func (d *bodyDecompiler) storesStayInside(at int, region map[int]bool) bool {
 		}
 	}
 	return true
+}
+
+// madeUpName is a name with a `$` in it, which is javac's: a local or an
+// anonymous class, an accessor, a captured variable.
+var madeUpName = regexp.MustCompile(`[\w$.]*\$[\w$.]*`)
+
+// writtenInPart refuses a body written around a part that would not compile
+// where the body refused whole did. A body written whole is held to what the
+// rest of this phase holds it to; one written around a part may not add an
+// error its refusal did not have. So it names nothing but the class itself by
+// a `$` name - a local or an anonymous class has only its binary name, and an
+// accessor javac wrote is not declared here - and passes no lambda as it is:
+// which of the callee's overloads takes it is javac's choice among overloads
+// this file does not have. `doPrivileged` takes a PrivilegedAction and a
+// PrivilegedExceptionAction, and a lambda fits both.
+func (d *bodyDecompiler) writtenInPart(body []string) error {
+	if d.lambdaArgument {
+		return bail("a lambda passed as it is, in a body written around a part")
+	}
+	self := d.self()
+	simple := self[strings.LastIndexByte(self, '.')+1:]
+	for _, line := range body {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "/* cappu: ") || strings.HasPrefix(trimmed, "*") {
+			continue // the bytecode of the part
+		}
+		for _, name := range madeUpName.FindAllString(withoutLiterals(line), -1) {
+			if name != self && name != simple && !strings.HasPrefix(name, self+".") && !strings.HasPrefix(name, simple+".") {
+				return bail("a name javac made up, in a body written around a part")
+			}
+		}
+	}
+	return nil
 }
 
 // holdsStore reports whether a variable of type typ is what a store or an

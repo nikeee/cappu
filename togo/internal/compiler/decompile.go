@@ -3452,6 +3452,9 @@ type bodyDecompiler struct {
 	// cuts are the statements an earlier pass over the body refused, with the
 	// reason: each is written as its bytecode instead (cutAt).
 	cuts map[regionCut]string
+	// lambdaArgument is set once a lambda or a method reference is passed as
+	// it is, its interface not named (writtenInPart).
+	lambdaArgument bool
 }
 
 // self is the class being decompiled, as its references have to spell it.
@@ -4227,6 +4230,7 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 		if err != nil {
 			return nil, err
 		}
+		d.lambdaArgument = d.lambdaArgument || value.Lambda && text == value.Text
 		// A variable whose type is only a guess - no debug table, and not a
 		// parameter - is declared as what was stored into it, which can be
 		// narrower than what source declared: javac then binds another
@@ -11694,6 +11698,11 @@ func decompileBody(
 			if strings.Contains(line, "$assertionsDisabled") {
 				return nil, nil, "", bail("an assert this phase cannot write back")
 			}
+		}
+	}
+	if len(cuts) > 0 {
+		if err := d.writtenInPart(body); err != nil {
+			return nil, nil, "", err
 		}
 	}
 	return body, flattenStatements(d.statements), d.chained, nil
