@@ -1128,7 +1128,7 @@ func negatablePrec(text string) int {
 func constantExpr(pool []*Constant, index uint16, self string) (expr, error) {
 	entry := PoolAt(pool, index)
 	if entry == nil {
-		return expr{}, bail("unsupported constant #%d", index)
+		return expr{}, bail("a constant #%d the pool does not hold", index)
 	}
 	switch entry.Tag {
 	case TagInt:
@@ -1564,7 +1564,7 @@ func buildBlocks(instructions []Instruction, exceptions []ExceptionEntry, splits
 		// The subroutine opcodes: gone since Java 6, and their control flow is
 		// not expressible as a branch.
 		if subroutineOpcodes[mnemonic] {
-			return nil, bail("unsupported instruction %s", mnemonic)
+			return nil, bail("a subroutine instruction %s", mnemonic)
 		}
 		branch := conditionalBranches[mnemonic] || isGotoMnemonic(mnemonic)
 		if (branch || isSwitchMnemonic(mnemonic)) && within(instruction.Pc) {
@@ -3296,8 +3296,10 @@ type bodyDecompiler struct {
 	// pendingCount hands out the ids that tell the copies of one `new` apart.
 	pendingCount int
 	// speculating counts the folds under way that may still be undone: a chain
-	// under a test that does not line up yet, or a conditional that may not be
-	// a ternary. A store in a test is not folded under one (chainFrom).
+	// under a test that does not line up yet, a conditional that may not be a
+	// ternary, or a switch that may not be a switch expression. A store in a
+	// test is not folded under one (chainFrom): not every undo takes back the
+	// declaration it hoists and the write it records.
 	speculating int
 	// initCount does the same for the copies of one array literal.
 	initCount int
@@ -6425,9 +6427,17 @@ func (d *bodyDecompiler) tryStatement(region *tryRegion) (int, error) {
 	}
 	d.activeTries[region] = true
 	defer delete(d.activeTries, region)
+	before := maps.Clone(d.visited)
 	body, err := d.capture(func() error { return d.structure(region.StartPc, bodyStop) })
 	if err != nil {
 		return 0, err
+	}
+	// Code the body wrote from outside the protected range runs under the
+	// catch now; that is only the same program when it cannot throw.
+	for start := range d.visited {
+		if !before[start] && (start < region.StartPc || start >= region.EndPc) && !d.cannotThrow(start) {
+			return 0, bail("a try whose body runs into code its handlers do not cover")
+		}
 	}
 	// javac keeps the `return` of a value computed inside the `try` outside the
 	// protected range: the body leaves the value on the stack and the block
@@ -6581,8 +6591,15 @@ func (d *bodyDecompiler) tryFollow(region *tryRegion) (int, error) {
 	// A body that only returns or throws ends nowhere, and the code after
 	// the statement is where the handlers go on - `if (s != null) { try {
 	// return f(s); } catch (E e) { } } return null;` - not the `return` javac
-	// kept out of the range, which is body.
+	// kept out of the range, which is body. Only a way out that cannot throw
+	// moves into the body that way: `return f(i);` or a `throw` after the
+	// statement would be caught there.
 	if len(follows) == 1 {
+		for exit := range exits {
+			if !d.cannotThrow(exit) {
+				return exit, nil
+			}
+		}
 		for follow := range follows {
 			return follow, nil
 		}
@@ -6594,6 +6611,29 @@ func (d *bodyDecompiler) tryFollow(region *tryRegion) (int, error) {
 		return 0, bail("a try whose handlers go on in different places")
 	}
 	return exitBlock, nil
+}
+
+// cannotThrow reports whether nothing in a block can throw, past the copy of
+// a `finally` it starts with: it only loads, pushes constants, jumps and
+// returns. Inside a `try` or after it, it runs the same.
+func (d *bodyDecompiler) cannotThrow(start int) bool {
+	b := d.blocks[start]
+	if b == nil {
+		return false
+	}
+	for _, in := range b.Instructions[d.skip[start]:] {
+		m := in.Mnemonic
+		switch {
+		case strings.HasPrefix(m, "iload"), strings.HasPrefix(m, "lload"), strings.HasPrefix(m, "fload"),
+			strings.HasPrefix(m, "dload"), strings.HasPrefix(m, "aload"),
+			m == "aconst_null", strings.HasPrefix(m, "iconst_"), strings.HasPrefix(m, "lconst_"),
+			strings.HasPrefix(m, "fconst_"), strings.HasPrefix(m, "dconst_"), m == "bipush", m == "sipush",
+			m == "goto", m == "goto_w", m == "nop", strings.HasSuffix(m, "return"):
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // catchName is the catch parameter of one clause. A handler is entered with the
@@ -8245,6 +8285,8 @@ func (d *bodyDecompiler) trySwitchExpression(selector expr, bodies []int, keysOf
 	}
 	arms := []switchArm{}
 	values := []expr{}
+	d.speculating++
+	defer func() { d.speculating-- }()
 	for _, target := range bodies {
 		label := "default"
 		if target != defaultTarget {

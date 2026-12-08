@@ -891,6 +891,14 @@ mutates (the stack, the folded set, the list of consumed blocks) has to be
 restored *there*, so keep the closure next to the mutation instead of unwinding
 at the caller.
 
+A mutation the closures cannot take back - folding an assignment into a test
+hoists its declaration and records a write on the variable - is guarded by a
+counter instead: `bodyDecompiler.speculating` goes up around every speculative
+call (`chainFrom`'s deeper test, `tryTernary`, `trySwitchExpression`), and the
+irreversible step is not taken while it is above zero. Whoever adds a speculative
+path raises the counter around it; nothing else has to learn what the path
+might mutate.
+
 A TS `T | undefined` return that is not an error becomes `(T, bool, error)` in
 Go, since `error` is already spoken for by the bail path.
 

@@ -35,12 +35,13 @@ func TestARefusalNamesItsCause(t *testing.T) {
 		"a lambda without a body":                                       2,
 		"a lambda that is not a call":                                   2,
 		"a concatenation without a recipe":                              2,
+		"a variable used as both an int and a %s":                       2,
 	}
 	files, err := filepath.Glob("decompile*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	reason := regexp.MustCompile(`bail\("([^"]+)"\)`)
+	reason := regexp.MustCompile(`bail\("([^"]+)"[,)]`)
 	counts := map[string]int{}
 	for _, file := range files {
 		if strings.HasSuffix(file, "_test.go") {

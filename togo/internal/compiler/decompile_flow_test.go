@@ -213,3 +213,176 @@ func TestDecompileEndsALoopWhereItsBreaksGo(t *testing.T) {
 	)
 	wantNoText(t, source, "cappu:")
 }
+
+// What follows a `try` whose body only leaves by it - `throw`, or `return
+// f(i)` - is not the body's when it can throw: written into the body, the
+// catch would take its exceptions. Only a `return` of what was computed in
+// the range moves in; the rest stays after the statement, wherever the
+// handlers go on - the end of a `switch`, the update of a `for`, the test of
+// a `while`, a labeled `continue`. Every path runs, the throwing ones too.
+func TestDecompileKeepsWhatFollowsATryOutOfIt(t *testing.T) {
+	source := roundTrip(t, "AfterTry", `public class AfterTry {
+  static StringBuilder log = new StringBuilder();
+  static void a(int i) { log.append("a" + i + ";"); if (i == 1) throw new RuntimeException("r" + i); }
+  static void b() { log.append("b;"); }
+  static int f(int i) {
+    log.append("f" + i);
+    if (i == 1) throw new IllegalArgumentException("i1");
+    if (i == 2) throw new IllegalStateException("i2");
+    return i * 10;
+  }
+  static void sw(int k, int i) {
+    switch (k) {
+      case 1:
+        try {
+          a(i);
+        } catch (RuntimeException e) {
+          b();
+          break;
+        }
+        throw new IllegalStateException("ise" + i);
+      case 2:
+        b();
+        break;
+      default:
+        log.append("d;");
+    }
+    log.append("after;");
+  }
+  static int sw2(int k, int i) {
+    switch (k) {
+      case 1:
+        try {
+          f(i);
+        } catch (IllegalArgumentException e) {
+          log.append("c");
+          break;
+        }
+        return f(i + 1);
+      default:
+        log.append("d");
+    }
+    log.append("after");
+    return -1;
+  }
+  static void loop(int n) {
+    for (int i = 0; i < n; i++) {
+      if (i == 2) {
+        continue;
+      }
+      try {
+        a(i);
+      } catch (RuntimeException e) {
+        b();
+        continue;
+      }
+      throw new IllegalStateException("loop" + i);
+    }
+  }
+  static int sum(int len) {
+    int s = 0;
+    for (int i = 0; i < len; i++) {
+      if (i == 5) {
+        continue;
+      }
+      try {
+        s += f(i);
+      } catch (IllegalArgumentException e) {
+        continue;
+      }
+      return s + f(i + 1);
+    }
+    return s;
+  }
+  static int whileLoop(int n) {
+    int i = 0;
+    while (i < n) {
+      i++;
+      if (i == 3) {
+        continue;
+      }
+      try {
+        f(i);
+      } catch (RuntimeException e) {
+        log.append("c");
+        continue;
+      }
+      throw new IllegalStateException("w" + i);
+    }
+    return i;
+  }
+  static int outer(int n) {
+    int s = 0;
+    outer:
+    for (int i = 0; i < n; i++) {
+      for (int j = 0; j < 2; j++) {
+        if (j == 1) {
+          continue outer;
+        }
+        try {
+          s += f(i);
+        } catch (IllegalArgumentException e) {
+          log.append("c");
+          continue outer;
+        }
+        s += f(i + 1);
+        return s;
+      }
+    }
+    return s;
+  }
+  static String arm(String s, int i) {
+    if (s != null) {
+      try {
+        a(i);
+        return s + i;
+      } catch (RuntimeException e) {
+        b();
+      }
+    }
+    return "none";
+  }
+  static String arm2(boolean p, int i) {
+    if (p) {
+      try {
+        a(i);
+      } catch (RuntimeException e) {
+        b();
+        return "caught";
+      }
+      throw new IllegalStateException("arm2" + i);
+    }
+    return "np";
+  }
+  static void show(int which, int k, int i) {
+    log.setLength(0);
+    String r;
+    try {
+      switch (which) {
+        case 0: sw(k, i); r = ""; break;
+        case 1: r = "" + sw2(k, i); break;
+        case 2: loop(i); r = ""; break;
+        case 3: r = "" + sum(i); break;
+        case 4: r = "" + outer(i); break;
+        case 5: r = arm(k == 0 ? null : "s", i); break;
+        case 6: r = arm2(k != 0, i); break;
+        default: r = "" + whileLoop(i); break;
+      }
+    } catch (RuntimeException e) {
+      r = "threw " + e.getMessage();
+    }
+    System.out.println(which + " " + k + " " + i + " " + r + " | " + log);
+  }
+  public static void main(String[] args) {
+    for (int which = 0; which <= 7; which++) {
+      for (int k = 0; k <= 2; k++) {
+        for (int i = 0; i <= 4; i++) {
+          show(which, k, i);
+        }
+      }
+    }
+  }
+}
+`)
+	wantNoText(t, source, "cappu:")
+}
