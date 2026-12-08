@@ -199,7 +199,10 @@ func TestDebugDecompiledLinesLive(t *testing.T) {
 	at(top, "lib.Lib.twice", line("return op.applyAsInt(sum);"))
 	d.request(t, "continue", map[string]any{"threadId": threadID})
 	_, top = d.stoppedTop(t)
-	at(top, "lib.Lib.lambda$twice$0", line("+ 1000;"))
+	// javac numbers a lambda's method within the class (21) or the method (25).
+	if name, _ := top["name"].(string); !strings.HasPrefix(name, "lib.Lib.lambda$twice$") || int(top["line"].(float64)) != line("+ 1000;") {
+		t.Errorf("at %v line %v, want the lambda of twice at line %d of\n%s", top["name"], top["line"], line("+ 1000;"), text)
+	}
 
 	// Lib$Gen is a class of its own, whatever its name says.
 	d.request(t, "stepIn", map[string]any{"threadId": threadID})
