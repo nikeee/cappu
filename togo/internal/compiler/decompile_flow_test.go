@@ -627,3 +627,57 @@ func TestDecompileFoldsAShortCircuitInAnArmOfATest(t *testing.T) {
 	wantNoText(t, source, "cappu:")
 	wantText(t, source, "if (arg0 == null ? arg1 == null || arg1.isEmpty() : arg0.equals(arg1) && !arg0.isEmpty()) {")
 }
+
+// A float or double comparison is false when an operand is NaN, whichever
+// way round it is written, so `!(x < y)` is not `x >= y`. javac picks
+// fcmpl/dcmpl or fcmpg/dcmpg so that the branch it compiles goes the right
+// way on NaN, and a branch that NaN takes is the negation of a comparison.
+func TestDecompileKeepsAFloatComparisonFalseOnNaN(t *testing.T) {
+	source := roundTrip(t, "NaNs", `public class NaNs {
+  static String plain(double x, double y) { if (x < y) return "A"; return "B"; }
+  static String not(double x, double y) { if (!(x < y)) return "A"; return "B"; }
+  static String stored(double x, double y) { boolean b = !(x <= y); return b ? "A" : "B"; }
+  static String and(double x, double y, boolean p) { if (p && !(x > y)) return "A"; return "B"; }
+  static String or(float x, float y, boolean p) { while (!(x >= y) || p) { return "A"; } return "B"; }
+  static String value(double x, double y) { return !(x > y) ? "A" : "B"; }
+  static String equalsFalse(double x, double y) { if ((x < y) == false) return "A"; return "B"; }
+  static String orTrue(double x, double y, boolean c) { if (c ? true : x < y) return "A"; return "B"; }
+  static String loop(double x, double y) {
+    int i = 0;
+    while (true) {
+      if (i++ > 2) return "L" + i;
+      if (x <= y) break;
+    }
+    return "B" + i;
+  }
+  static String doWhile(double x, double y) { int i = 0; do { i++; } while (x > y && i < 3); return "n" + i; }
+  static String choice(boolean c, double x, double y) { if (!(c ? x <= y : x >= y)) return "A"; return "B"; }
+  static String arm(boolean c, double x, double y, boolean p) { if (!(c ? x < y && p : x > y)) return "A"; return "B"; }
+  static String floats(boolean c, float x, float y) { if (!(c ? x < y : x > y)) return "A"; return "B"; }
+  public static void main(String[] args) {
+    double[] ds = {Double.NaN, -1.0, 0.0, 2.0};
+    StringBuilder out = new StringBuilder();
+    for (double x : ds) {
+      for (double y : ds) {
+        for (int k = 0; k < 2; k++) {
+          boolean p = k == 1;
+          out.append(plain(x, y)).append(not(x, y)).append(stored(x, y)).append(and(x, y, p))
+              .append(or((float) x, (float) y, p)).append(value(x, y)).append(equalsFalse(x, y))
+              .append(orTrue(x, y, p)).append(loop(x, y)).append(doWhile(x, y)).append(choice(p, x, y))
+              .append(arm(p, x, y, !p)).append(arm(p, x, y, p)).append(floats(p, (float) x, (float) y))
+              .append('\n');
+        }
+      }
+    }
+    System.out.print(out);
+  }
+}
+`)
+	wantNoText(t, source, "cappu:")
+	wantText(t, source,
+		"if (arg0 < arg1) {",
+		"if (!(arg0 < arg1)) {",
+		"if (arg2 && !(arg0 > arg1)) {",
+		"} while (!(arg0 <= arg1));",
+		"if (arg0 ? !(arg1 <= arg2) : !(arg1 >= arg2)) {")
+}

@@ -85,6 +85,10 @@ type logicNode struct {
 	Left  *expr
 	Right *expr
 	Op    string
+	// Unordered marks a comparison of floats or doubles, which is false when
+	// an operand is NaN whichever way round it is written: negating an
+	// ordering wraps it in a `!`, as `!(x < y)` is not `x >= y`.
+	Unordered bool
 }
 
 // patternTest is an `instanceof` as a type pattern may begin: the type it
@@ -101,6 +105,9 @@ type patternTest struct {
 type comparedPair struct {
 	Left  expr
 	Right expr
+	// OnNaN is what the fcmp/dcmp yields when an operand is NaN: -1 for the
+	// `l` form, 1 for the `g` one. lcmp has no NaN, and 0.
+	OnNaN int
 }
 
 // expr is a reconstructed value: its source text, how tightly it binds, and its
@@ -257,6 +264,15 @@ func compareExpr(left expr, op string, right expr) expr {
 	}
 }
 
+// unorderedCompare is compareExpr for floats or doubles (logicNode.Unordered).
+func unorderedCompare(left expr, op string, right expr) expr {
+	compared := compareExpr(left, op, right)
+	if compared.Logic != nil {
+		compared.Logic.Unordered = true
+	}
+	return compared
+}
+
 func logicalExpr(kind logicKind, left, right expr) expr {
 	prec, operator := precLor, "||"
 	if kind == logicAnd {
@@ -304,6 +320,9 @@ func negate(e expr) expr {
 	}
 	switch e.Logic.Kind {
 	case logicCompare:
+		if e.Logic.Unordered && e.Logic.Op != "==" && e.Logic.Op != "!=" {
+			return notExpr(e)
+		}
 		return compareExpr(*e.Logic.Left, flippedComparison[e.Logic.Op], *e.Logic.Right)
 	case logicAnd:
 		return logicalExpr(logicOr, negate(*e.Logic.Left), negate(*e.Logic.Right))
@@ -3786,6 +3805,9 @@ func (d *bodyDecompiler) renderCondition(condition expr) expr {
 			right = primary(coerce(right, left.Type), left.Type)
 		} else if isIntegerText(left.Text) && left.Type == "int" {
 			left = primary(coerce(left, right.Type), right.Type)
+		}
+		if logic.Unordered {
+			return unorderedCompare(left, logic.Op, right)
 		}
 		return compareExpr(left, logic.Op, right)
 	}
@@ -9206,8 +9228,18 @@ func (d *bodyDecompiler) branchExpr(instruction Instruction) (expr, error) {
 	}
 	// `lcmp`/`fcmpl`/`dcmpg` only exist to feed one of these: what source wrote
 	// is the comparison of their two operands.
-	if value.Compared != nil {
-		return compareExpr(value.Compared.Left, op, value.Compared.Right), nil
+	if pair := value.Compared; pair != nil {
+		if pair.OnNaN == 0 {
+			return compareExpr(pair.Left, op, pair.Right), nil
+		}
+		// The branch is taken on NaN when what the fcmp/dcmp yields for it
+		// passes the test: no comparison is true then, but the negation of
+		// the flipped one is (`dcmpg; ifge` is `!(x < y)`).
+		less := op == "<" || op == "<="
+		if (less || op == ">" || op == ">=") && less == (pair.OnNaN < 0) {
+			return notExpr(unorderedCompare(pair.Left, flippedComparison[op], pair.Right)), nil
+		}
+		return unorderedCompare(pair.Left, op, pair.Right), nil
 	}
 	if value.Type == "boolean" && (op == "==" || op == "!=") {
 		if op == "!=" {
@@ -10691,7 +10723,14 @@ func (d *bodyDecompiler) step(
 		if err != nil {
 			return err
 		}
-		d.push(expr{Prec: precPrimary, Type: "int", Compared: &comparedPair{Left: left, Right: right}})
+		onNaN := 0
+		if mnemonic != "lcmp" {
+			onNaN = 1
+			if mnemonic[4] == 'l' {
+				onNaN = -1
+			}
+		}
+		d.push(expr{Prec: precPrimary, Type: "int", Compared: &comparedPair{Left: left, Right: right, OnNaN: onNaN}})
 		return nil
 	}
 
