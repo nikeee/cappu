@@ -249,13 +249,37 @@ A frame whose class is not the project's (a dependency, the JDK) has
 - a dependency's `-sources.jar` when the package store already holds it (the
   debugger does not download it);
 - for a JDK class, the JDK's `lib/src.zip` (the JDK cappu starts `java` from);
-- otherwise the class decompiled by cappu (the same text as `cappu decompile`),
-  for a jar of the class path or, for the JDK, its `jmods/`. Its line numbers
-  are not the frame's `line`.
+- otherwise the top-level class it is written in, decompiled by cappu (the
+  same text as `cappu decompile`), for a jar of the class path or, for the
+  JDK, its `jmods/`.
 
-A class found in none of them has no `source`. Breakpoints cannot be set in
-these sources. After an `attach` two things stand in for what the adapter
-cannot know for sure:
+A class found in none of them has no `source`. In a decompiled text the lines
+are the text's:
+
+- A frame's `line` is the line of the text its statement is on, else the one
+  of the closest code before it in its method that the text shows, else 0
+  when the text shows nothing of the method, as for an implicit constructor,
+  `values()` or a record accessor.
+- `setBreakpoints` with `source { sourceReference }` (as the frame gave it)
+  sets breakpoints in the text. One binds to the code its line shows in each
+  method (a lambda's body, an anonymous class's constructor and the method
+  creating it); a line without code moves to the next line of its method that
+  has some (`line` in the answer), else stays `verified: false`. One in a class
+  of the text that is not loaded yet binds when it loads (a `breakpoint`
+  event with reason `changed`).
+- A step (`next`, `stepIn`) in a decompiled frame goes on until the text's
+  line changes or it leaves the frame: a statement the text writes on one line
+  is one step.
+- A class of the text's name that another class loader loads is the text's
+  only when its methods have the lines of the class file the text was
+  decompiled from, in the same order (a java agent such as JaCoCo moves the
+  code, not the lines): otherwise its frames have no `source` and the text's
+  breakpoints do not bind in it.
+
+Breakpoints cannot be set in a `-sources.jar` or `src.zip` text: each one asked
+for comes back `verified: false` with a `message`, as do those for a
+`sourceReference` whose text is not `source.name`'s. After an `attach` two
+things stand in for what the adapter cannot know for sure:
 
 - The class path: the entries of the attached VM's own
   (`VirtualMachine.ClassPaths`) that exist here when `hostName` is this

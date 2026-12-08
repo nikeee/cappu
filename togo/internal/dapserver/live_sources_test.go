@@ -52,7 +52,8 @@ public class M {
 }
 `
 
-// libraryJar compiles a class with javac -g and packs it into a jar.
+// libraryJar compiles a class with javac -g and packs it, with the classes
+// javac wrote beside it (nested, anonymous), into a jar.
 func libraryJar(t *testing.T, binary, source string) []byte {
 	t.Helper()
 	dir := t.TempDir()
@@ -60,14 +61,24 @@ func libraryJar(t *testing.T, binary, source string) []byte {
 	if err := os.WriteFile(src, []byte(source), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command("javac", "-g", "-d", dir, src).CombinedOutput(); err != nil {
+	classes := filepath.Join(dir, "classes")
+	if out, err := exec.Command("javac", "-g", "-d", classes, src).CombinedOutput(); err != nil {
 		t.Fatalf("javac: %v\n%s", err, out)
 	}
-	b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(binary)+".class"))
+	var entries []compiler.ZipEntryInput
+	err := filepath.WalkDir(classes, func(file string, _ fs.DirEntry, err error) error {
+		if err != nil || !strings.HasSuffix(file, ".class") {
+			return err
+		}
+		b, err := os.ReadFile(file)
+		rel, _ := filepath.Rel(classes, file)
+		entries = append(entries, compiler.ZipEntryInput{Name: filepath.ToSlash(rel), Bytes: b})
+		return err
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return compiler.WriteZip([]compiler.ZipEntryInput{{Name: binary + ".class", Bytes: b}})
+	return compiler.WriteZip(entries)
 }
 
 // stepIntoSource steps into the call on the line a breakpoint stopped at and
