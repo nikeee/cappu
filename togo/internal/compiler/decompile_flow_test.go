@@ -732,3 +732,56 @@ func TestDecompileFoldsAConditionalBeforeAShortCircuit(t *testing.T) {
 	wantNoText(t, source, "cappu:")
 	wantText(t, source, "if ((t(\"c\", arg0) ? t(\"x\", arg1) || t(\"y\", arg2) : t(\"z\", arg3)) && t(\"w\", arg4)) {")
 }
+
+// `for (..; i.hasNext(); ) { if (i.next() == o) { ..; return true; } }`:
+// the jump back to the test is the `if`'s, so the loop's one latch is a
+// branch whose other way returns. That way is the `if`'s body, not where
+// the loop ends: the test's way out is.
+func TestDecompileEndsAWhileWhereItsTestLeaves(t *testing.T) {
+	source := roundTrip(t, "Leaves", `import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+public class Leaves {
+  static boolean remove(List<Object> list, Object o) {
+    for (Iterator<Object> i = list.iterator(); i.hasNext(); ) {
+      if (i.next() == o) {
+        i.remove();
+        return true;
+      }
+    }
+    return false;
+  }
+  static boolean contains(List<Object> list, Object o) {
+    Iterator<Object> it = list.iterator();
+    if (o == null) {
+      while (it.hasNext())
+        if (it.next() == null)
+          return true;
+    } else {
+      while (it.hasNext())
+        if (o.equals(it.next()))
+          throw new IllegalStateException("found " + o);
+    }
+    return false;
+  }
+  public static void main(String[] args) {
+    List<Object> base = new ArrayList<>();
+    base.add("a");
+    base.add(null);
+    base.add("b");
+    for (Object o : new Object[] {"a", "b", null, "c"}) {
+      List<Object> copy = new ArrayList<>(base);
+      String found;
+      try {
+        found = "" + contains(base, o);
+      } catch (IllegalStateException e) {
+        found = e.getMessage();
+      }
+      System.out.println(o + " " + remove(copy, o) + " " + copy + " " + found + " " + contains(new ArrayList<>(), o));
+    }
+  }
+}
+`)
+	wantNoText(t, source, "cappu:")
+	wantText(t, source, "while (var2.hasNext()) {")
+}

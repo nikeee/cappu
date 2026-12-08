@@ -2702,6 +2702,17 @@ func loopFollow(blocks map[int]*block, header int, latches []int, body, enclosin
 	if len(latches) == 1 {
 		latch := blocks[latches[0]]
 		if fromLatch := outside(latch.Start); latch.Kind == blockConditional && len(fromLatch) == 1 {
+			// `while (i.hasNext()) { if (i.next() == o) return true; }`: the
+			// latch is the `if`, which jumps back to the test when it does not
+			// hold, and its way out returns or throws - the `if`'s body. Where
+			// a header that is only the test jumps out to is the end. One that
+			// falls out into a return is a `do`'s `if (!a) return x;`, whose
+			// latch is the loop's test.
+			if fromHeader := outside(header); terminates(blocks[fromLatch[0]]) &&
+				blocks[header].Kind == blockConditional && isConditionBlock(blocks[header]) &&
+				len(fromHeader) == 1 && fromHeader[0] == blocks[header].Successors[1] && fromHeader[0] != fromLatch[0] {
+				return fromHeader[0], nil
+			}
 			// `while ((x = ..) == null) { ..; if (c) break; }`: the test's
 			// assignment makes the header more than a test, and the latch's way
 			// out is the `break`, a lone `goto` to where the header leaves to -
