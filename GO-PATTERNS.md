@@ -416,11 +416,40 @@ Seeded from tsgo; not yet exercised here.
   for at a blank leaves them out and says `Incomplete` (`isIncomplete`), so
   the client asks again once a letter is typed; a list for a prefix is
   complete, since typing on only narrows it, unless more than 100 types
-  match: it then holds the first 100 by simple name (an exact match first)
-  and says `Incomplete` too. The services layer always
+  match: it then holds the exact matches (case ignored) and after them the
+  first by simple name, 100 in all, and says `Incomplete` too. The services
+  layer always
   renders snippets (a call with a placeholder per parameter, the templates);
   the server drops them, and the templates with them, for a client without
   `snippetSupport`.
+- **Only a public type is imported, and a stub says which are.** The types
+  to import and the add-import quick fix keep to the types declared
+  `public` (`services.isPublicType`). A class file stub is Java source the
+  reader writes, so it has to keep a top-level class's access: public only
+  with `ACC_PUBLIC`, package-private otherwise (a nested stub stays
+  public). The synthetic JDK stub (`jdk:` file names)
+  writes most of its types without `public` and counts as public API whole.
+- **Is the cursor in text? Rescan, do not ask the tree.** Comments are
+  trivia (no node) and an unterminated literal runs to the line or file end,
+  so `GetNodeAtPosition` cannot tell. `inCommentOrLiteral` scans the file
+  with the compiler's own scanner: the comments in the gap between a token's
+  full start and its start, then the token if it is a string, character or
+  text block literal (`Unterminated` says whether its end counts). A
+  hand-written scan would have to get escapes, text blocks and `//` inside
+  strings right once more. Completion asks it before anything but the
+  resource paths of a `getResource("|")` string, before even a dot
+  (`"see www.|"` is no member access).
+- **Overloads in completion: a member hides only what it overrides.** One
+  item per method declaration, the type's own first, then its supertypes';
+  a supertype's declaration is left out when a kept one of another type has
+  the same parameter types (raw, resolved: a class's method implements an
+  interface's that way too, JLS 8.4.8), or when the kept one's type is a
+  subtype of its type and has a reference type where it has a type variable
+  of its type (completion substitutes no type arguments, so
+  `String.compareTo(String)` hides `Comparable.compareTo(T)`, but `put(int)`
+  does not hide `Box<T>.put(T)`). A method's own type variable counts as its
+  erasure, an unresolved type matches nothing, a private method of a
+  supertype is no member, and every item reads its own `@Deprecated`.
 - **A code lens command is the client's.** The server only names it
   (`cappu.run`, `cappu.debug`, `cappu.runTest`, `cappu.showReferences`) with
   plain JSON arguments (the document URI first); the VS Code extension

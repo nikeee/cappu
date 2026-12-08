@@ -2,6 +2,7 @@ package services
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -462,6 +463,16 @@ func TestCompletionCapsTypesToImport(t *testing.T) {
 	if !slices.Contains(got, "q.C") {
 		t.Errorf("the exact match q.C should be among the first 100: %v", got)
 	}
+	// the exact matches (java.util.List, q.List) come first whatever the case
+	// of the others
+	upper := map[string]string{"q/List.java": "package q;\npublic class List {}\n"}
+	for i := range 120 {
+		upper[fmt.Sprintf("p/LIST%d.java", i)] = fmt.Sprintf("package p;\npublic class LIST%d {}\n", i)
+	}
+	if got := imports(completeWith(upper, "package app;\n\nclass X { void m() { List/*|*/ } }").Items); len(got) != 100 ||
+		!slices.Contains(got, "q.List") || slices.Index(got, "q.List") > slices.Index(got, "p.LIST0") {
+		t.Errorf("%d types to import starting %v, want 100 with q.List before p.LIST0", len(got), got[:min(3, len(got))])
+	}
 	narrow := completeWith(files, "package app;\n\nclass X { void m() { C14/*|*/ } }")
 	if got := imports(narrow.Items); len(got) != 11 || narrow.Incomplete {
 		t.Errorf("C14: %v (incomplete=%v), want C14 and C140..C149, complete", got, narrow.Incomplete)
@@ -515,7 +526,68 @@ func TestCompletionInheritedOverloads(t *testing.T) {
 	}
 }
 
-// Neither templates nor types to import inside a comment or a literal.
+// What a method of a subtype does not override stays: a primitive is no
+// type argument, a non-generic method overrides a generic one only with its
+// erasure, a sibling supertype's type variable is not substituted by the
+// other's method, and unresolved types are no match. A class's method does
+// override an interface's of the same signature (JLS 8.4.8).
+func TestCompletionOverloadsThatStay(t *testing.T) {
+	for _, tc := range []struct {
+		src, label string
+		want       []string
+	}{
+		{"class Box<T> { void put(T t) {} } class B extends Box<Integer> { void put(int i) {} }",
+			"put", []string{"void put(int i)", "void put(T t)"}},
+		{"class A { <T> void f(T[] a) {} } class B extends A { void f(int[] a) {} }",
+			"f", []string{"void f(int[] a)", "<T> void f(T[] a)"}},
+		{"class Box<T> { void arr(T[] a) {} } class B extends Box<int[]> { void arr(int[][] a) {} }",
+			"arr", []string{"void arr(int[][] a)"}},
+		{"class A { <T> void f(T t) {} } class B extends A { void f(String s) {} }",
+			"f", []string{"void f(String s)", "<T> void f(T t)"}},
+		{"class A { <T> void f(T t) {} } class B extends A { void f(Object o) {} }",
+			"f", []string{"void f(Object o)"}},
+		{"class A { <T extends Number> void f(T t) {} } class B extends A { void f(Number n) {} }",
+			"f", []string{"void f(Number n)"}},
+		{"class A { void f(String s) {} } interface I<T> { void f(T t); } abstract class B extends A implements I<Integer> {}",
+			"f", []string{"void f(String s)", "void f(T t)"}},
+		{"class A { public void f() {} } interface I { default void f() {} } class B extends A implements I {}",
+			"f", []string{"void f()"}},
+		{"class A { void f(Foo x) {} } class B extends A { void f(Bar x) {} }",
+			"f", []string{"void f(Bar x)", "void f(Foo x)"}},
+		// a supertype's private method is not inherited
+		{"class A { private void f(String s) {} } class B extends A { void f(int x) {} }",
+			"f", []string{"void f(int x)"}},
+	} {
+		items := complete(tc.src + " class U { void m(B b) { b./*|*/ } }")
+		var got []string
+		for _, it := range labeled(items, tc.label) {
+			got = append(got, it.Detail)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %s = %v, want %v", tc.src, tc.label, got, tc.want)
+		}
+	}
+}
+
+// Each overload says whether it is deprecated itself.
+func TestCompletionOverloadDeprecation(t *testing.T) {
+	for _, src := range []string{
+		"class A { @Deprecated void f(String s) {} } class B extends A { void f(int x) {} }",
+		"class B { void f(int x) {} @Deprecated void f(String s) {} }",
+	} {
+		items := complete(src + " class U { void m(B b) { b./*|*/ } }")
+		got := map[string]bool{}
+		for _, it := range labeled(items, "f") {
+			got[it.Detail] = it.Deprecated
+		}
+		if want := map[string]bool{"void f(int x)": false, "void f(String s)": true}; !maps.Equal(got, want) {
+			t.Errorf("%s: %v, want %v", src, got, want)
+		}
+	}
+}
+
+// Nothing inside a comment or a literal, not after a dot either; next to
+// one it is code again.
 func TestCompletionNothingInCommentsAndLiterals(t *testing.T) {
 	files := map[string]string{"util/Helper.java": "package util;\npublic class Helper {}\n"}
 	for _, src := range []string{
@@ -523,23 +595,41 @@ func TestCompletionNothingInCommentsAndLiterals(t *testing.T) {
 		"package app;\nclass C { void m() { String s = \"Hel/*|*/\n } }",
 		"package app;\nclass C { void m() { char c = 's/*|*/'; } }",
 		"package app;\nclass C { void m() { String s = \"\"\"\n so/*|*/\n\"\"\"; } }",
+		"package app;\nclass C { void m() { String s = \"\"\"\n so/*|*/",
+		"package app;\nclass C { void m() { String s = \"\"\"\n a \"\" so/*|*/\n\"\"\"; } }",
+		"package app;\nclass C { void m() { String s = \"\\\"so/*|*/\"; } }",
+		"package app;\nclass C { void m() { String s = \"abc so/*|*/",
+		"package app;\nclass C { void m() { char c = 'so/*|*/",
 		"package app;\nclass C { void m() { int x; // Hel/*|*/\n } }",
 		"package app;\nclass C { void m() { int x; // a; so/*|*/\n } }",
 		"package app;\nclass C { void m() { int x; /* a; so/*|*/ */ } }",
+		"package app;\nclass C { void m() { /* a\n * b\n so/*|*/\n */ } }",
+		"package app;\nclass C { void m() { /* never closed so/*|*/",
 		"package app;\n/** see Hel/*|*/ */\nclass C { }",
 		"package app;\nclass C { void m() { int x; // a; so/*|*/",
+		"package app;\nclass C { void m() { foo(/* c/*|*/ */ 1); } }",
+		// after a dot in text
+		"package app;\nclass C { void m() { String s = \"see www./*|*/\"; } }",
+		"package app;\nclass C { String name; void m() { // name./*|*/\n } }",
+		"package app;\nclass C { String name; /** see name./*|*/ */ void m() {} }",
 	} {
-		for _, it := range completeWith(files, src).Items {
-			if it.Kind == CompletionItemKindSnippet || len(it.AdditionalChanges) > 0 {
-				t.Errorf("%q: unexpected %s %+v", src, it.Label, it)
-			}
+		if items := completeWith(files, src).Items; len(items) != 0 {
+			t.Errorf("%q: %d items (%s, ...), want none", src, len(items), items[0].Label)
 		}
 	}
-	// Next to a comment or a closed literal it is code again.
 	for _, src := range []string{
 		"package app;\nclass C { void m() { /* c */ so/*|*/ } }",
+		"package app;\nclass C { void m() { /* a */ /* b */ so/*|*/ } }",
+		"package app;\nclass C { void m() { /**/ so/*|*/ } }",
 		"package app;\nclass C { void m() { String s = \"a\"; so/*|*/ } }",
+		"package app;\nclass C { void m() { String s = \"a//b\"; so/*|*/ } }",
+		"package app;\nclass C { void m() { String s = \"a/*b\"; so/*|*/ } }",
+		"package app;\nclass C { void m() { char c = '\\''; so/*|*/ } }",
+		"package app;\nclass C { void m() { char c = '\"'; so/*|*/ } }",
+		"package app;\nclass C { void m() { String s = \"\"\"\n a \"\" b\n\"\"\"; so/*|*/ } }",
+		"package app;\nclass C { void m() { int x = 1 / 2; so/*|*/ } }",
 		"package app;\nclass C { void m() { // c\n so/*|*/ } }",
+		"package app;\nclass C { void m() { so/*|*/ } } // tail",
 	} {
 		if got := labeled(completeWith(files, src).Items, "sout"); len(got) != 1 {
 			t.Errorf("%q: sout = %+v, want the template", src, got)
@@ -547,6 +637,9 @@ func TestCompletionNothingInCommentsAndLiterals(t *testing.T) {
 	}
 	if got := labeled(completeWith(files, "package app;\nclass C { void m() { /* c */ Hel/*|*/ } }").Items, "Helper"); len(got) != 1 {
 		t.Errorf("Helper = %+v, want it after the comment", got)
+	}
+	if got := labeled(complete("class C { void m() { String s = \"x\"./*|*/ } }"), "length"); len(got) != 1 {
+		t.Errorf("length = %+v, want String's members after a closed literal", got)
 	}
 }
 

@@ -131,6 +131,7 @@ func sortText(rank int, label, tiebreak string) string {
 
 // completionContext is what an item depends on besides its symbol.
 type completionContext struct {
+	program *compiler.Program
 	checker *compiler.Checker
 	// expected is the type the completed expression must have, or nil.
 	expected *compiler.Type
@@ -171,11 +172,12 @@ func (ctx completionContext) symbolItems(name string, symbol *compiler.Symbol, i
 			}
 			params := parameterTypes(ctx.checker, d)
 			for _, k := range kept {
-				if k.owner != d.Parent && overrides(k.params, params) {
+				if k.owner != d.Parent && ctx.overrides(k.owner, d.Parent, k.params, params) {
 					continue declarations
 				}
 			}
 			kept = append(kept, method{d.Parent, params})
+			_, overloadDeprecated := compiler.ReadDeprecation(d)
 			md := d.AsMethodDeclaration()
 			signature, _ := ctx.checker.SignatureOfDeclaration(d)
 			var returns *compiler.Type
@@ -183,7 +185,7 @@ func (ctx completionContext) symbolItems(name string, symbol *compiler.Symbol, i
 				returns = ctx.checker.ResolveType(md.ReturnType, d)
 			}
 			item := CompletionItem{
-				Label: name, Kind: kind, Deprecated: deprecated, Detail: signature,
+				Label: name, Kind: kind, Deprecated: overloadDeprecated, Detail: signature,
 				Documentation: documentation(ctx.checker, d),
 				SortText:      sortText(ctx.rank(returns), name, fmt.Sprintf("%04d", len(out))),
 			}
@@ -252,15 +254,16 @@ func callSnippet(name string, method *compiler.MethodDeclarationData) string {
 	return snippetEscaper.Replace(name) + "(" + strings.Join(params, ", ") + ")"
 }
 
-// parameterTypes are a method's parameter types without type arguments, a
-// type variable as "?" (java.lang.String[], ?[], int).
+// parameterTypes are a method's parameter types without type arguments
+// (java.lang.String[], int): a type variable of the method as its erasure, a
+// type variable of a type as "?" and an unresolved type as "" (?[], []).
 func parameterTypes(checker *compiler.Checker, method *compiler.Node) []string {
 	var out []string
 	for _, p := range nodesOf(method.AsMethodDeclaration().Parameters) {
 		pd := p.AsParameter()
 		name := ""
 		if pd.Type != nil {
-			name = rawTypeName(checker.ResolveType(pd.Type, method))
+			name = rawTypeName(checker, checker.ResolveType(pd.Type, method), 0)
 		}
 		dims := pd.ArrayRankAfterName
 		if pd.IsVarArgs {
@@ -271,33 +274,77 @@ func parameterTypes(checker *compiler.Checker, method *compiler.Node) []string {
 	return out
 }
 
-func rawTypeName(t *compiler.Type) string {
+// rawTypeName is t without type arguments, as parameterTypes has it; depth
+// stops a cycle of method type variables bounding each other.
+func rawTypeName(checker *compiler.Checker, t *compiler.Type, depth int) string {
 	switch t.Kind {
+	case compiler.TypeKindPrimitive:
+		return t.Name
 	case compiler.TypeKindClass:
 		return qualifiedName(t.Symbol)
 	case compiler.TypeKindArray:
-		return rawTypeName(t.ElementType) + "[]"
+		if element := rawTypeName(checker, t.ElementType, depth); element != "" {
+			return element + "[]"
+		}
 	case compiler.TypeKindTypeVariable:
-		return "?"
+		if len(t.Symbol.Declarations) == 0 {
+			return ""
+		}
+		parameter := t.Symbol.Declarations[0]
+		if parameter.Kind != compiler.TypeParameter || parameter.Parent == nil || parameter.Parent.Kind != compiler.MethodDeclaration {
+			return "?"
+		}
+		// erased to its leftmost bound (JLS 4.6)
+		bounds := nodesOf(parameter.AsTypeParameter().Constraint)
+		if len(bounds) == 0 {
+			return "java.lang.Object"
+		}
+		if depth < 8 {
+			return rawTypeName(checker, checker.ResolveType(bounds[0], parameter.Parent), depth+1)
+		}
 	}
-	return compiler.TypeToString(t)
+	return ""
 }
 
-// overrides reports whether a method of a subtype with the parameter types
-// sub overrides a supertype's with super: the types are the same, but for a
-// type variable of super, which may stand for any type (completion does not
-// substitute a supertype's type arguments: String's compareTo(String)
-// overrides Comparable's compareTo(T)).
-func overrides(sub, super []string) bool {
+// overrides reports whether the method of keptOwner with the parameter types
+// sub overrides or implements the method of owner with super, which then is
+// no member of its own (JLS 8.4.8): the types are the same and resolved, a
+// method of a class implements an interface's that way too. A subtype's
+// method also overrides one with a type variable of its type where it has a
+// reference type: completion does not substitute type arguments, so String's
+// compareTo(String) overrides Comparable's compareTo(T), but put(int) does
+// not override Box<T>'s put(T).
+func (ctx completionContext) overrides(keptOwner, owner *compiler.Node, sub, super []string) bool {
 	if len(sub) != len(super) {
 		return false
 	}
+	same := true
 	for i := range sub {
-		if sub[i] != super[i] && (!strings.HasPrefix(super[i], "?") || !strings.HasSuffix(sub[i], super[i][1:])) {
+		if strings.TrimRight(sub[i], "[]") == "" || strings.TrimRight(super[i], "[]") == "" {
+			return false
+		}
+		same = same && sub[i] == super[i] && !strings.HasPrefix(sub[i], "?")
+	}
+	if same {
+		return true
+	}
+	if keptOwner.Symbol == nil || owner.Symbol == nil || !isCatchSubtype(keptOwner.Symbol, owner.Symbol, ctx.program) {
+		return false
+	}
+	for i := range sub {
+		if sub[i] == super[i] {
+			continue
+		}
+		dims := strings.TrimPrefix(super[i], "?")
+		if dims == super[i] || !strings.HasSuffix(sub[i], dims) || primitiveTypeNames[strings.TrimSuffix(sub[i], dims)] {
 			return false
 		}
 	}
 	return true
+}
+
+var primitiveTypeNames = map[string]bool{
+	"boolean": true, "byte": true, "char": true, "short": true, "int": true, "long": true, "float": true, "double": true,
 }
 
 // templates are snippets for common code, offered by where they can stand.
@@ -477,8 +524,8 @@ const maxTypesToImport = 100
 
 // importableTypes are the public types of other packages whose simple name
 // starts with prefix (ignoring case) and is no type in scope yet, each with
-// the import it needs: the first maxTypesToImport by name, capped reports
-// whether there were more.
+// the import it needs: the first maxTypesToImport by name, the exact matches
+// first, capped reports whether there were more.
 func importableTypes(program *compiler.Program, checker *compiler.Checker, sourceFile *compiler.SourceFileData, prefix string, visible *orderedSymbols) (items []CompletionItem, capped bool) {
 	index := program.GetGlobalIndex()
 	here := filePackage(sourceFile)
@@ -499,8 +546,15 @@ func importableTypes(program *compiler.Program, checker *compiler.Checker, sourc
 		fqns = append(fqns, name)
 	}
 	simpleName := func(fqn string) string { return fqn[strings.LastIndex(fqn, ".")+1:] }
+	// exact matches (ignoring case) first, so the cap never drops them
+	rank := func(fqn string) int {
+		if strings.EqualFold(simpleName(fqn), prefix) {
+			return 0
+		}
+		return 1
+	}
 	slices.SortFunc(fqns, func(a, b string) int {
-		return cmp.Or(strings.Compare(simpleName(a), simpleName(b)), strings.Compare(a, b))
+		return cmp.Or(cmp.Compare(rank(a), rank(b)), strings.Compare(simpleName(a), simpleName(b)), strings.Compare(a, b))
 	})
 	if len(fqns) > maxTypesToImport {
 		fqns, capped = fqns[:maxTypesToImport], true
@@ -556,7 +610,12 @@ func gatherTypeMembers(typeSymbol *compiler.Symbol, program *compiler.Program, i
 				continue
 			}
 			if first, ok := members.byKey[name]; ok && first != symbol && first.Flags&symbol.Flags&compiler.SymbolFlagsMethod != 0 {
-				members.inherited[name] = append(members.inherited[name], symbol.Declarations...)
+				for _, d := range symbol.Declarations {
+					// a private method is not inherited (JLS 8.2)
+					if d.Kind != compiler.MethodDeclaration || !hasKeyword(d.AsMethodDeclaration().Modifiers, compiler.PrivateKeyword) {
+						members.inherited[name] = append(members.inherited[name], d)
+					}
+				}
 			}
 			members.set(name, symbol)
 		}
@@ -686,6 +745,10 @@ func GetCompletions(program *compiler.Program, checker *compiler.Checker, source
 			return CompletionList{Items: classpathResources(cfg)}
 		}
 	}
+	// in a comment or a literal, no code at all: not even after a dot
+	if inCommentOrLiteral(text, offset) {
+		return CompletionList{}
+	}
 
 	wordStart := offset
 	for wordStart > 0 && isIdentChar(text[wordStart-1]) {
@@ -703,7 +766,7 @@ func GetCompletions(program *compiler.Program, checker *compiler.Checker, source
 	for i >= 0 && isSpace(text[i]) {
 		i--
 	}
-	ctx := completionContext{checker: checker, call: (next >= len(text) || text[next] != '(') && (i < 1 || text[i-1:i+1] != "::")}
+	ctx := completionContext{program: program, checker: checker, call: (next >= len(text) || text[next] != '(') && (i < 1 || text[i-1:i+1] != "::")}
 
 	if i >= 0 && text[i] == '.' {
 		dot := i
@@ -739,10 +802,6 @@ func GetCompletions(program *compiler.Program, checker *compiler.Checker, source
 	}
 	visible := collectScopeSymbols(node, program)
 	list := CompletionList{Items: visible.items(ctx)}
-	// in a comment or a literal, no code: neither templates nor imports
-	if inCommentOrLiteral(text, offset) {
-		return list
-	}
 	if atStatementStart(node, text, wordStart) {
 		var release *int
 		if cfg != nil {
