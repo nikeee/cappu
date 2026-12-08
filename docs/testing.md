@@ -142,14 +142,16 @@ javac_errors=575 refused_bodies=999` (JDK 21.0.13, 2026-12-07), and with
 |---|---|
 | `summary.txt` | the line above |
 | `errors.txt` | every javac error without its line number, sorted (diff it before and after) |
-| `refusals.txt` | refused bodies counted by reason, digits folded to `N` |
+| `refusals.txt` | refused bodies counted by reason, digits folded to `N`; a reason led by `part:` is a statement left as bytecode in a body written around it |
 | `logs/<package>.log` | javac's full output for one package |
 | `src/` | the decompiled sources |
 | `jmod/` | the extracted module, whose `classes/` were decompiled |
 
 It asserts nothing about the numbers. Run it before and after every change to
 the decompiler's output: `javac_errors` must not go up, and `refused_bodies`
-may only go down for a reason that is sound ("refuse, not guess"). A package
+may only go down for a reason that is sound ("refuse, not guess").
+`refused_parts` counts the statements left as bytecode inside bodies that are
+written otherwise; they are not in `refused_bodies`. A package
 whose first error is a syntax error is never attributed by javac, so a fix
 there can uncover errors that were hidden before: compare `errors.txt`, not
 only the count.

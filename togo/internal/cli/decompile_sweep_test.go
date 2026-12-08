@@ -26,7 +26,9 @@ import (
 // after a change (see docs/testing.md).
 
 var (
-	sweepRefusal = regexp.MustCompile(`/\* cappu: (.*); the bytecode is:`)
+	// sweepRefusal is the comment over a refused body, or over the part of one
+	// left as bytecode.
+	sweepRefusal = regexp.MustCompile(`/\* cappu: (.*); the bytecode (of this part )?is:`)
 	sweepDigits  = regexp.MustCompile(`\d+`)
 	// sweepLineNumber is the `:<line>: error: ` of a javac diagnostic.
 	sweepLineNumber = regexp.MustCompile(`:\d+: error: `)
@@ -181,7 +183,7 @@ func sweepModule(t *testing.T, home, module, out string) {
 	}
 	sort.Strings(errorLines)
 
-	refused, sourceFiles := 0, 0
+	refused, parts, sourceFiles := 0, 0, 0
 	reasons := map[string]int{}
 	err = filepath.Walk(sources, func(path string, info os.FileInfo, err error) error {
 		if err != nil || info.IsDir() {
@@ -193,8 +195,13 @@ func sweepModule(t *testing.T, home, module, out string) {
 		}
 		sourceFiles++
 		refused += strings.Count(string(b), "cappu: not decompiled")
+		parts += strings.Count(string(b), "cappu: part not decompiled")
 		for _, match := range sweepRefusal.FindAllStringSubmatch(string(b), -1) {
-			reasons[sweepDigits.ReplaceAllString(match[1], "N")]++
+			reason := sweepDigits.ReplaceAllString(match[1], "N")
+			if match[2] != "" {
+				reason = "part: " + reason
+			}
+			reasons[reason]++
 		}
 		return nil
 	})
@@ -216,8 +223,8 @@ func sweepModule(t *testing.T, home, module, out string) {
 		fmt.Fprintf(&histogram, "%6d %s\n", reasons[reason], reason)
 	}
 
-	summary := fmt.Sprintf("module=%s files=%d failed=%d javac_errors=%d refused_bodies=%d\n",
-		module, sourceFiles, failed, len(errorLines), refused)
+	summary := fmt.Sprintf("module=%s files=%d failed=%d javac_errors=%d refused_bodies=%d refused_parts=%d\n",
+		module, sourceFiles, failed, len(errorLines), refused, parts)
 	for name, text := range map[string]string{
 		"summary.txt":  summary,
 		"errors.txt":   strings.Join(errorLines, "\n") + "\n",

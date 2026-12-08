@@ -1,0 +1,402 @@
+package compiler
+
+import (
+	"maps"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// linesSource is a class whose lines a debugger would stop on: statements,
+// branches and loops, a lambda, an anonymous class, the `return` javac adds
+// to a void method, a bridge method javac generates, a field initializer
+// javac copies into both constructors, a lambda with a block, and an enum's
+// constants, one with a body of its own.
+const linesSource = `import java.util.function.IntSupplier;
+public class Lines {
+  int field = 3;
+  static int f(int a) {
+    int b = a * 2;
+    if (b > 3) {
+      b = b + 1;
+    }
+    for (int i = 0; i < a; i++) {
+      b += i;
+    }
+    IntSupplier g = () -> a + 1;
+    String s = String.valueOf(
+        g.getAsInt());
+    while (b > 100) {
+      b -= 7;
+    }
+    return s.length() + b;
+  }
+  static void v(int a) {
+    System.out.println(a);
+  }
+  static Object anonymous(int a) {
+    return new Object() {
+      public String toString() {
+        return "x" + a;
+      }
+    };
+  }
+  static class Inner implements Comparable<Inner> {
+    public int compareTo(Inner o) {
+      return 7;
+    }
+  }
+  int other;
+  Lines() {
+  }
+  Lines(int o) {
+    other = o;
+  }
+  static IntSupplier block(int a) {
+    return () -> {
+      int b = a * 3;
+      return b + 1;
+    };
+  }
+  enum Color {
+    RED(1),
+    GREEN(2) {
+      int weight() {
+        return 20;
+      }
+    },
+    BLUE(3);
+    final int code;
+    Color(int code) {
+      this.code = code;
+    }
+    int weight() {
+      return code;
+    }
+  }
+}
+`
+
+// linesWanted is, per method (class and name), what the line of the text a
+// source line maps to holds.
+var linesWanted = map[[2]string]map[int]string{
+	{"Lines", "<init>"}: {
+		3:  "this.field = 3;", // in both constructors: see below
+		36: "this.field = 3;", // the super(), which is not written
+		37: "}",
+		38: "this.field = 3;",
+		39: "this.other = arg0;",
+	},
+	{"Lines", "f"}: {
+		5:  "= arg0 * 2;",
+		6:  "if (",
+		7:  "+ 1;",
+		9:  "= 0;",
+		10: "var1 = var1 + ",
+		12: "->",
+		13: "String.valueOf(",
+		14: "String.valueOf(",
+		15: "while (",
+		16: "-= 7;",
+		18: "return ",
+	},
+	// The lambda's own method, written where it is created.
+	{"Lines", "lambda$f$0"}: {12: "->"},
+	{"Lines", "v"}:          {21: "println", 22: "}"}, // 22: the return javac adds
+	{"Lines", "anonymous"}:  {24: "return new Object() {"},
+	// The anonymous class's own methods, written inside the expression that
+	// creates it.
+	{"Lines$1", "toString"}:      {26: `return "x" + `},
+	{"Lines$Inner", "compareTo"}: {32: "return 7;"},
+	// A lambda's block carries the lines of its own statements.
+	{"Lines", "block"}:          {42: "return () -> {"},
+	{"Lines", "lambda$block$1"}: {43: "* 3;", 44: "+ 1;"},
+	// The constants are built in the enum's static initializer.
+	{"Lines$Color", "<clinit>"}: {48: "RED(1)", 49: "GREEN(2)", 54: "BLUE(3)"},
+	{"Lines$Color$1", "weight"}: {51: "return 20;"},
+	{"Lines$Color", "<init>"}:   {57: "this.code = "},
+	{"Lines$Color", "weight"}:   {60: "return this.code;"},
+}
+
+// A debugger stops on a line of a method's LineNumberTable and shows the
+// decompiled text: the text says which of its lines each source line of each
+// method went to, and is the text Decompile writes. A method the text leaves
+// out - the bridge javac generates - has no lines in it.
+func TestDecompileMapsTheSourceLines(t *testing.T) {
+	classes := compileJava(t, map[string]string{"Lines.java": linesSource})
+	b := readClass(t, classes, "Lines")
+	siblings := SiblingsBeside(filepath.Join(classes, "Lines.class"), "Lines")
+	text, lines, err := DecompileMapped(b, siblings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := DecompileWith(b, siblings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text != plain {
+		t.Errorf("the mapped text is not Decompile's:\n%s\nvs\n%s", text, plain)
+	}
+	for method, wanted := range linesWanted {
+		wantMappedLines(t, text, methodMap(lines, method[0], method[1]), wanted)
+	}
+	// Each constructor runs the field initializer and maps it to its own copy.
+	first := lines[MethodKey{"Lines", "<init>", "()V"}][3]
+	second := lines[MethodKey{"Lines", "<init>", "(I)V"}][3]
+	if first == 0 || second == 0 || first == second {
+		t.Errorf("the field initializer maps to %d and %d, want one line per constructor:\n%s", first, second, text)
+	}
+	if bridge, ok := lines[MethodKey{"Lines$Inner", "compareTo", "(Ljava/lang/Object;)I"}]; ok {
+		t.Errorf("the bridge the text leaves out has lines: %v", bridge)
+	}
+}
+
+// methodMap is what lines maps for the methods of class called name.
+func methodMap(lines LineMap, class, name string) map[int]int {
+	out := map[int]int{}
+	for key, of := range lines {
+		if key.Class == class && key.Name == name {
+			maps.Copy(out, of)
+		}
+	}
+	return out
+}
+
+// classMap is what lines maps for every method of class.
+func classMap(lines LineMap, class string) map[int]int {
+	out := map[int]int{}
+	for key, of := range lines {
+		if key.Class == class {
+			maps.Copy(out, of)
+		}
+	}
+	return out
+}
+
+func wantMappedLines(t *testing.T, text string, lines map[int]int, wanted map[int]string) {
+	t.Helper()
+	output := strings.Split(text, "\n")
+	for line, want := range wanted {
+		at, ok := lines[line]
+		if !ok {
+			t.Errorf("line %d is not mapped", line)
+			continue
+		}
+		if at < 1 || at > len(output) || !strings.Contains(output[at-1], want) {
+			t.Errorf("line %d maps to %d, which does not hold %q:\n%s", line, at, want, text)
+		}
+	}
+}
+
+// A line whose only code is a jump - a `break`, a `continue`, the jump back
+// of a for-each, the way out of a `try` past its `finally` and the rethrow
+// after it - maps to the jump where one is written, and else to the statement
+// before it: never to one that runs later, in another branch.
+func TestDecompileMapsAJumpToItsStatement(t *testing.T) {
+	classes := compileJava(t, map[string]string{"Jumps.java": `public class Jumps {
+  static int loops(int n) {
+    int s = 0;
+    outer:
+    for (int a = 0; a < n; a++) {
+      for (int b = 0; b < n; b++) {
+        if (b > a) {
+          continue outer;
+        }
+        if (a + b > 7) {
+          break outer;
+        }
+        s += a * b;
+      }
+    }
+    return s;
+  }
+  static int sw(int k) {
+    int r = 0;
+    switch (k) {
+      case 1:
+        r = 10;
+        break;
+      case 2:
+        r = 20;
+        break;
+    }
+    return r;
+  }
+  static int each(java.util.List<Integer> xs) {
+    int sum = 0;
+    for (int x : xs) {
+      sum += x;
+    }
+    return sum;
+  }
+  static int tcf(String s) {
+    int n;
+    try {
+      n = Integer.parseInt(s);
+    } catch (NumberFormatException e) {
+      System.out.println("bad");
+      n = -1;
+    } finally {
+      System.out.println("done");
+    }
+    return n;
+  }
+}
+`})
+	b := readClass(t, classes, "Jumps")
+	text, lines, err := DecompileMapped(b, SiblingsBeside(filepath.Join(classes, "Jumps.class"), "Jumps"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantMappedLines(t, text, classMap(lines, "Jumps"), map[int]string{
+		// `continue outer` from the last statement of the outer loop is the
+		// inner loop's `break`.
+		8:  "break;",
+		11: "break label",
+		13: "+ var",
+		23: "break;",
+		25: "= 20;",
+		34: "+ ",       // the jump back: the statement before it
+		41: "\"bad\"",  // the catch head: the first statement of the clause
+		46: "parseInt", // the way out past the finally: the statement before it
+	})
+}
+
+// A condition that goes on over several lines maps every line of it to the
+// `if`, the `while` or the `do`'s `while` that holds it, not to the first
+// statement of what it guards.
+func TestDecompileMapsAConditionToItsStatement(t *testing.T) {
+	classes := compileJava(t, map[string]string{"Tests.java": `public class Tests {
+  static int conditions(String s, boolean c) {
+    int r = 0;
+    if (c
+        && check(s)) {
+      r++;
+    }
+    while (r < 10
+        && check(s)) {
+      r += 2;
+    }
+    do {
+      r--;
+    } while (r > 3
+        && check(s));
+    return r;
+  }
+  static boolean check(String s) {
+    return s.length() > 1;
+  }
+}
+`})
+	b := readClass(t, classes, "Tests")
+	text, lines, err := DecompileMapped(b, SiblingsBeside(filepath.Join(classes, "Tests.class"), "Tests"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantMappedLines(t, text, classMap(lines, "Tests"), map[int]string{
+		4: "if (", 5: "if (", 6: "++",
+		8: "while (", 9: "while (", 10: "+= 2",
+		// The `do` keeps only the last test; the first is an `if` in its body.
+		13: "--", 14: "if (", 15: "} while (",
+	})
+}
+
+// A body refused whole maps every line of it to the throw that stands in for
+// it; one written around a refused part maps the lines of the part to the
+// part's throw and the rest to what is written.
+func TestDecompileMapsARefusedBodyToItsThrow(t *testing.T) {
+	classes := compileJava(t, map[string]string{"Refused.java": `public class Refused {
+  static int whole(int[] a) {
+    int sum = 0;
+    for (int x : a) sum += x;
+    int r;
+    if (sum > 100) {
+      class Thrice { int of(int v) { return 3 * v; } }
+      r = new Thrice().of(sum);
+    } else {
+      r = -1;
+    }
+    return r + sum;
+  }
+  static int part(int[] a) {
+    if (a == null) return -1;
+    int sum = 0;
+    for (int x : a) sum += x;
+    if (sum > 100) {
+      class Twice { int of(int v) { return 2 * v; } }
+      sum = new Twice().of(sum);
+    }
+    return sum * 3;
+  }
+}
+`})
+	b := readClass(t, classes, "Refused")
+	text, lines, err := DecompileMapped(b, SiblingsBeside(filepath.Join(classes, "Refused.class"), "Refused"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := `"cappu: not decompiled"`
+	wantMappedLines(t, text, methodMap(lines, "Refused", "whole"), map[int]string{
+		3: refused, 4: refused, 6: refused, 8: refused, 10: refused, 12: refused,
+	})
+	wantMappedLines(t, text, methodMap(lines, "Refused", "part"), map[int]string{
+		15: "== null", 16: "= 0;", 20: "part not decompiled", 22: "* 3;",
+	})
+}
+
+// The markers survive a formatter that moves them around: one left alone on
+// a line marks the line after it, one behind a `case` label the line after
+// that, a line one method names twice goes to the later marker, and what is
+// left is the text without them.
+func TestExtractLineMarkers(t *testing.T) {
+	f, g := MethodKey{"A", "f", "()V"}, MethodKey{"A", "s", "(I)V"}
+	text, lines := ExtractLineMarkers(strings.Join([]string{
+		"class A {",
+		"  void f() {",
+		"    /*@0:2*/ g();",
+		"    /*@0:3*/",
+		"  }",
+		"  /*@0:4*/ /*@0:5;1:5*/int x;",
+		"  void s(int k) {",
+		"    switch (k) {",
+		"      case 1: /*@1:6*/",
+		"        g();",
+		"      case 2: /*@1:7,5*/ h();",
+		"    }",
+		"    /*@1:8*/ String t = \"/*@1:9*/\";",
+		"  }",
+		"}",
+	}, "\n"), []MethodKey{f, g})
+	want := strings.Join([]string{
+		"class A {",
+		"  void f() {",
+		"    g();",
+		"  }",
+		"  int x;",
+		"  void s(int k) {",
+		"    switch (k) {",
+		"      case 1:",
+		"        g();",
+		"      case 2: h();",
+		"    }",
+		"    String t = \"/*@1:9*/\";",
+		"  }",
+		"}",
+	}, "\n")
+	if text != want {
+		t.Errorf("text %q, want %q", text, want)
+	}
+	if _, ok := lines[g][9]; ok {
+		t.Errorf("a marker in a string literal maps line 9 (%v)", lines)
+	}
+	for key, wanted := range map[MethodKey]map[int]int{
+		f: {2: 3, 3: 4, 4: 5, 5: 5},
+		g: {5: 10, 6: 9, 7: 10, 8: 12},
+	} {
+		for line, at := range wanted {
+			if lines[key][line] != at {
+				t.Errorf("line %d of %s maps to %d, want %d (%v)", line, key.Name, lines[key][line], at, lines)
+			}
+		}
+	}
+}

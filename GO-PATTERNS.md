@@ -1323,18 +1323,101 @@ learns about the type of a local (`retype`, `settle`, `usedAsNumber` and
 `usedAsArray`, the `Type`, `Open`, `Tentative`, `Asked`, `AskedObject`,
 `Numeric` and `Pinned` they set, the declaration and assignments `retype`
 rewrites, and the `Reads` count, which only errs high).
-It is a fact about the instructions themselves, and a fold only runs blocks
-that the condition alone reaches, with no store folded under the counter: the
-run that writes the block for good learns the same about the same variable.
+It is a fact about the instructions themselves, and a speculative run only
+runs blocks nothing else reaches - `chainFrom` (and `conditionTernary` through
+it) a block whose only predecessors are the chain it folds, `tryTernary` and
+`trySwitchExpression` the arms their branch dominates - with no store folded
+under the counter: the run that writes the block for good learns the same about
+the same variable. Everything here rests on that invariant: a future
+speculative path that runs a block with a predecessor outside what it folds or
+dominates learns from a stack that block does not always see, and breaks it.
 Journalling it back would mean every one of those writes and rewrites. What
 it does break is text built against the older type, so that text is rendered
 as late as it can be - `renderCondition` at the `if` and again on every
-retype, the arms of a conditional used as a test included - and refused where
-nothing can reach it any more (`frozenCondition`). New state a speculation
+retype, for the arms of a conditional too, and for a condition or conditional
+stored in any variable - and refused where nothing can reach it any more
+(`frozenCondition`). New state a speculation
 mutates is still undone or guarded; this is the one exception.
 
 A TS `T | undefined` return that is not an error becomes `(T, bool, error)` in
 Go, since `error` is already spoken for by the bail path.
+
+## Refusing part of a body: a second pass, not a rollback
+
+A refusal used to refuse the whole body. Taking back only the statement that
+refused would mean undoing everything structuring changed while writing it,
+and most of that is never undone (see above): types, declarations,
+hoisting. So the refusal is not taken back. It names the innermost statement
+it came out of: `statementAt` wraps every statement `structureFrom` writes
+and sets `notDecompilable.cut`, unless a speculation is under way. Then
+`writtenAround` runs the whole body again, with new locals, and the statement
+in `bodyDecompiler.cuts`. That pass never runs the statement's instructions, so
+it learns nothing from them and has nothing to undo. At the statement,
+`cutAt` writes the bytecode in a comment and a throw. Whether the rest can be
+written around that is decided on the graph, before anything is written: one
+entry, one way on, nothing on the stack, no variable read after the statement
+that it stores first, and no `try` around it that catches the throw (a clause
+for UnsupportedOperationException or a supertype, the catch-all of a
+`finally` that cannot complete normally, or a `finally` that calls
+System.exit, Runtime.exit or Runtime.halt before its rethrow): the program
+would go on in the handler, where the original never went, and compute a wrong
+value with no word of it. `caughtAround` sees only the method itself: a caller
+that catches RuntimeException around a call of a body refused whole or in part
+swallows the throw just the same, so there the refusal is silent too. When the
+answer is no, the refusal is raised again for
+the statement around it, and the next pass leaves that one out instead. A
+constructor whose left-out statement holds its `super(...)` is refused whole:
+only the implicit `super()` would stand in for the call.
+
+A body written around a part is held to more than one written whole: the
+refusal it replaces compiled, so it may add no javac error. Gaps the whole
+bodies still have (a local class named by its binary name, javac's accessors,
+a bare lambda where the callee has overloads this file cannot see) would
+otherwise show up as new errors in the sweep. `writtenInPart` refuses such a
+body whole: one that names anything but the class itself by a `$` name, or
+passes a lambda or method reference without its interface.
+
+## Line mapping: markers in comments, carried over the formatter
+
+A debugger speaks the lines of the LineNumberTable of one method; the
+decompiled text has others. The map is per method (`LineMap`, keyed by
+`MethodKey`: class, name, descriptor), since a lambda, an anonymous class's
+method and the outer method share a source line but not a table. Every `stmt`
+notes the pc it was written at (`stmt.Pc`, one more than the pc, zero for a
+brace), a statement written after its body - an `if`, a loop test, a `switch` -
+at the branch that opens it, a `break` or `continue` at its `goto`, and
+`bodyDecompiler.pc` goes back with the stack wherever a speculation is undone.
+`stmt.Upto` ends the tests folded into a condition, so every line of a
+condition that goes on over several lines is the `if` or loop that holds it.
+`attributeLines` gives each table line to the statement written at an
+instruction of it; a line whose only code is a jump (`goto`, `athrow`) goes to
+the statement before it, never to one that runs later in another branch.
+
+In mark mode (`ClassFile.marks`, only `DecompileMarked` sets it; one registry
+shared by the nested classes) the lines go into the text as comments,
+`/*@2:3,4*/` (method 2, lines 3 and 4) in front of the statement, so they
+survive everything that moves text around after the body is written -
+hoisting, retyping, nesting a class into its outer one - and
+`ExtractLineMarkers` takes them out again: the text that is left is exactly the
+unmarked one. A marker counts wherever it stands on a line outside a string
+literal, and where two claim the same line of a method the later one wins: a
+statement that writes a lambda or an anonymous class claims their lines
+coarsely, and the markers inside put them on their own lines. Block lambdas
+and the methods of an anonymous class are marked inside; its constructor and
+initializer blocks are not, since the heuristics that read them back would see
+the markers. Enum constants carry the lines of `<clinit>` that build them. A
+body refused whole maps every line to its throw, a refused part its lines to
+the part's throw. A method the text leaves out (a bridge, `values`, a record
+accessor, an implicit constructor) has no lines rather than a guess.
+
+The formatter counts a comment where it wraps a line, so formatting the marked
+text gives other line breaks, and reflows string literals at other `" + "`
+cuts, than formatting the plain one. `cli.DecompileToSourceMapped` formats both
+and carries the lines over by the offset of each line's first non-blank
+character in the text without whitespace and without those literal cuts
+(`carryLines`): the result is DecompileToSourceWith's text. When the texts
+differ in anything else, or the marked one does not format, the map is empty -
+no lines is better than wrong ones.
 
 ## `Set` iteration order (TS) -> sorted slices (Go)
 

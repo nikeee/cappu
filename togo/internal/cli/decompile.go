@@ -8,8 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"syscall"
+	"unicode"
 
 	"github.com/nikeee/cappu/internal/compiler"
 	"github.com/nikeee/cappu/internal/format"
@@ -51,6 +53,98 @@ func DecompileToSourceWith(b []byte, siblings compiler.Siblings) (string, error)
 		return source, nil
 	}
 	return formatted, nil
+}
+
+// DecompileToSourceMapped is DecompileToSourceWith with the line of the text
+// that each line of a method's LineNumberTable ended up on - the methods of
+// the class and of those written inside it: a debugger shows the text at the
+// lines its stack frames, breakpoints and steps speak.
+//
+// The text is DecompileToSourceWith's. The markers the lines are read from
+// are comments, which the formatter counts where it wraps a line, so the
+// marked text is laid out on its own and its lines carried over. Where they
+// cannot be - the marked text does not format, or not to the same tokens -
+// the text is still DecompileToSourceWith's, and the map is empty: a line it
+// cannot place is better left out than shown on a text that is not the one
+// `cappu decompile` prints.
+func DecompileToSourceMapped(b []byte, siblings compiler.Siblings) (string, compiler.LineMap, error) {
+	marked, keys, err := compiler.DecompileMarked(b, siblings)
+	if err != nil {
+		return "", nil, err
+	}
+	source, lines := compiler.ExtractLineMarkers(marked, keys)
+	formatted, err := format.FormatSource(source, format.FormatOptions{}, "")
+	if err != nil {
+		return source, lines, nil
+	}
+	formattedMarked, err := format.FormatSource(marked, format.FormatOptions{}, "")
+	if err != nil {
+		return formatted, compiler.LineMap{}, nil
+	}
+	return formatted, carriedOver(formattedMarked, formatted, keys), nil
+}
+
+// carriedOver is the map of the marked text, formatted, carried over to the
+// plain one: empty where the two differ in more than their layout.
+func carriedOver(formattedMarked, formatted string, keys []compiler.MethodKey) compiler.LineMap {
+	laidOut, laidOutLines := compiler.ExtractLineMarkers(formattedMarked, keys)
+	carried, ok := carryLines(laidOut, formatted, laidOutLines)
+	if !ok {
+		return compiler.LineMap{}
+	}
+	return carried
+}
+
+// carryLines moves the lines of from to the lines of to, the same text with
+// its whitespace laid out differently and its long string literals cut in
+// other places: a line goes to the line that holds its first character.
+func carryLines(from, to string, lines compiler.LineMap) (compiler.LineMap, bool) {
+	fromStarts, fromText := lineStarts(from)
+	toStarts, toText := lineStarts(to)
+	if fromText != toText {
+		return nil, false
+	}
+	carried := compiler.LineMap{}
+	for method, ofMethod := range lines {
+		carried[method] = map[int]int{}
+		for line, at := range ofMethod {
+			first := fromStarts[at-1]
+			carried[method][line] = sort.Search(len(toStarts), func(i int) bool { return toStarts[i] > first })
+		}
+	}
+	return carried, true
+}
+
+// lineStarts is text without its whitespace and without the `" + "` the
+// formatter cuts a long string literal with - the markers it counts move
+// those cuts - and where in that each line of text starts.
+func lineStarts(text string) ([]int, string) {
+	var kept []rune
+	var starts []int
+	for _, line := range strings.Split(text, "\n") {
+		starts = append(starts, len(kept))
+		for _, r := range line {
+			if !unicode.IsSpace(r) {
+				kept = append(kept, r)
+			}
+		}
+	}
+	var joined []rune
+	moved := make([]int, len(kept)+1) // where in joined each rune of kept went
+	for i := 0; i < len(kept); i++ {
+		moved[i] = len(joined)
+		if i+2 < len(kept) && kept[i] == '"' && kept[i+1] == '+' && kept[i+2] == '"' {
+			moved[i+1], moved[i+2] = len(joined), len(joined)
+			i += 2
+			continue
+		}
+		joined = append(joined, kept[i])
+	}
+	moved[len(kept)] = len(joined)
+	for i, start := range starts {
+		starts[i] = moved[start]
+	}
+	return starts, string(joined)
 }
 
 // siblingsFor is SiblingsBeside for a class whose bytes are already read: the
