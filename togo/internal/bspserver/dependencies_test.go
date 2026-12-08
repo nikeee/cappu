@@ -37,8 +37,8 @@ func sourcesJar(t *testing.T, path, class string) {
 // dependencyProject is a project with an installed lockfile over a local
 // package source ./repo: lib 1.0 (compile, with sources), tool 2.0
 // (compileOnly, no sources jar anywhere), rt 3.0 (runtimeOnly, with sources),
-// junit-ish x 5.0 (test, with sources), engine 6.0 (testRuntimeOnly, no
-// sources jar) and proc 7.0 (testAnnotationProcessor, on no classpath). The
+// junit-ish x 5.0 (test, with sources), engine 6.0 (testRuntimeOnly, scope
+// runtime in the test target, no sources jar) and proc 7.0 (testAnnotationProcessor, on no classpath). The
 // package store is a fresh dir.
 func dependencyProject(t *testing.T) (dir, store string) {
 	dir, store = t.TempDir(), t.TempDir()
@@ -117,7 +117,7 @@ func TestDependencyModules(t *testing.T) {
 	}
 	wantTest := append(slices.Clone(wantMain),
 		flat{"org.example:x", "5.0", "maven", "org.example", "x:5.0", "test", lib("test-classes", "x-5.0.jar")},
-		flat{"org.example:engine", "6.0", "maven", "org.example", "engine:6.0", "test", lib("test-runtime-only", "engine-6.0.jar")})
+		flat{"org.example:engine", "6.0", "maven", "org.example", "engine:6.0", "runtime", lib("test-runtime-only", "engine-6.0.jar")})
 	if g := flatten(got[1].Modules); !reflect.DeepEqual(g, wantTest) {
 		t.Errorf("test modules:\n got %+v\nwant %+v", g, wantTest)
 	}

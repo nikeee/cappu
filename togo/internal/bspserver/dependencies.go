@@ -29,10 +29,11 @@ type dependency struct {
 
 // dependencies are the packages cappu-lock.json puts on a target's classpath,
 // in configuration order: for main the dependencies (scope compile),
-// compileOnly (provided) and runtimeOnly (runtime) ones, for test those and
-// the testImplementation and testRuntimeOnly ones (test). Processors are on
-// neither classpath. None without a lockfile: the lock is what `cappu
-// install` installed.
+// compileOnly (provided) and runtimeOnly (runtime) ones, for test those, the
+// testImplementation ones (test) and the testRuntimeOnly ones (runtime: the
+// tests do not compile against them, which is what the scope tells an IDE
+// inside the test target). Processors are on neither classpath. None without
+// a lockfile: the lock is what `cappu install` installed.
 func dependencies(cfg *config.Config, name string) []dependency {
 	lock := lockfile.Read(cfg)
 	if lock == nil || name == "" {
@@ -50,7 +51,7 @@ func dependencies(cfg *config.Config, name string) []dependency {
 	if name == "test" {
 		configurations = append(configurations,
 			configuration{config.DefaultTestClassPath, "test", lock.TestPackages},
-			configuration{config.DefaultTestRuntimeOnlyPath, "test", lock.TestRuntimeOnlyPackages})
+			configuration{config.DefaultTestRuntimeOnlyPath, "runtime", lock.TestRuntimeOnlyPackages})
 	}
 	var deps []dependency
 	for _, conf := range configurations {
