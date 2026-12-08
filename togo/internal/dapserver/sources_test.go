@@ -162,3 +162,21 @@ func TestIsProjectOutput(t *testing.T) {
 		}
 	}
 }
+
+// A class a test annotation processor generated shows its file, from the test
+// launch's tree and from `cappu test`'s, whose class path an attach stands in.
+func TestGeneratedTestSourcesAreSourceRoots(t *testing.T) {
+	s, vm := attachedTo(t)
+	vm.reply(jdwp.CSReferenceType, jdwp.RTSourceFile, jdwpStrings("G.java"))
+	for _, cfg := range []*config.Config{DebugTestConfig(s.cfg), s.cfg} {
+		file := filepath.Join(jtest.GeneratedTestSourcesDir(cfg), "gen", "G.java")
+		writeFiles(t, filepath.Dir(file), map[string]string{"G.java": "package gen;\nclass G {}\n"})
+		if got := s.sourcePathForClass(1, "gen.G"); got != file {
+			t.Errorf("%s, want %s", got, file)
+		}
+		if err := os.Remove(file); err != nil {
+			t.Fatal(err)
+		}
+		s.sourcesByName = nil
+	}
+}

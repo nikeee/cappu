@@ -221,7 +221,8 @@ drops it.
 
 A frame of the project's own code has `source { name, path }`: the file in
 the `sourcePaths`, `src/test/java` or what the annotation processors generated
-(`.cappu/generated-sources/sources`), also a file outside its package's
+(`.cappu/generated-sources/sources`, for the tests `generated-sources` in
+`.cappu/test-build` or `.cappu/debug-build/test-build`), also a file outside its package's
 directory; a project class whose file is gone has no `source`. A frame whose
 class is not the project's (a dependency, the JDK) has `source { name, sourceReference, presentationHint:
 "deemphasize" }` and no `path`; a decompiled one also has `origin:

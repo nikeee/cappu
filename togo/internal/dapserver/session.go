@@ -1707,7 +1707,8 @@ func (s *Session) sourcePathForClass(classID uint64, fqcn string) string {
 
 // sourceRoots are the directories the project's classes are compiled from:
 // the sourcePaths, the test sources (a test launch runs them) and what the
-// annotation processors generated for either.
+// annotation processors generated for either, the test ones in the test
+// launch's tree and in `cappu test`'s (whose class path an attach stands in).
 func (s *Session) sourceRoots() []string {
 	var roots []string
 	for _, sp := range s.cfg.CompilerOptions.SourcePaths {
@@ -1716,5 +1717,6 @@ func (s *Session) sourceRoots() []string {
 	return append(roots,
 		s.cfg.ResolvePath(config.DefaultTestSourcePath),
 		processors.GeneratedSourcesDir(s.cfg),
-		jtest.GeneratedTestSourcesDir(DebugTestConfig(s.cfg)))
+		jtest.GeneratedTestSourcesDir(DebugTestConfig(s.cfg)),
+		jtest.GeneratedTestSourcesDir(s.cfg))
 }
