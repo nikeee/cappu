@@ -318,6 +318,13 @@ func TestMcpServerOverStdio(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatalf("latest_version never reached the repository; stderr:\n%s", old.stderr)
 	}
+	// The progress report is written from its own goroutine and dropped once
+	// the call is cancelled: wait for it before cancelling.
+	for len(old.notifications) == 0 {
+		if !old.read(t) {
+			t.Fatalf("the server closed stdout before reporting progress; stderr:\n%s", old.stderr)
+		}
+	}
 	old.write(t, map[string]any{"method": "notifications/cancelled", "params": map[string]any{"requestId": slow, "reason": "test"}})
 	old.request(t, "ping", nil)
 	if len(old.notifications) == 0 || old.notifications[0]["method"] != "notifications/progress" ||
