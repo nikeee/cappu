@@ -118,7 +118,7 @@ func serveDebug(d *debugSessions, listener net.Listener, deadline time.Time, cfg
 }
 
 // debugLaunch is the launch the session of a debugSession/start request runs,
-// for one target:
+// in the project's directory as buildTarget/run, for one target:
 //
 //   - the main target: the main class buildTarget/run picks (the debug
 //     adapter does that), or with "scala-main-class" data its class,
@@ -142,7 +142,7 @@ func (s *Server) debugLaunch(p debugSessionParams) (*dap.LaunchArguments, *lsp.R
 	if target == "" {
 		return invalid("%s is not a target of this server", p.Targets[0].URI)
 	}
-	launch := &dap.LaunchArguments{Test: target == "test"}
+	launch := &dap.LaunchArguments{Test: target == "test", Cwd: s.cfg.BaseDir}
 	switch p.DataKind {
 	case "":
 	case "scala-attach-remote":

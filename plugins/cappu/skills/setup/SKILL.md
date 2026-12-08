@@ -172,9 +172,11 @@ data? }` answers `{ uri: "tcp://127.0.0.1:<port>" }`, where cappu's debug
 adapter (the one `cappu dap` runs, see the debug skill) takes one connection
 within 60 seconds and serves one DAP session. What its `launch` runs comes
 from the request, the client's launch arguments are not read except
-`noDebug`:
+`noDebug`; it runs in the project directory, as `buildTarget/run` does:
 
-- `main` without data: the main class `buildTarget/run` picks;
+- `main` without data: the main class `buildTarget/run` picks (when no
+  class or several declare `main` and `compilerOptions.mainClass` is unset,
+  the launch fails and says to name it in `scala-main-class` data);
   `scala-main-class` data `{ class, arguments, jvmOptions,
   environmentVariables: ["NAME=value"] }` names it.
 - `test` without data: every JUnit test; `scala-test-suites` data

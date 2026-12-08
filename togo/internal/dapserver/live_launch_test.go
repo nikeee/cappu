@@ -210,7 +210,10 @@ func TestDebugLaunchDetectsTheMainClass(t *testing.T) {
 }
 
 // Several classes with a main and no mainClass anywhere: the launch fails and
-// names them; a mainClass in the launch request picks one.
+// names them; a mainClass in the launch request picks one. In a session whose
+// launch was chosen before it began, the launch request's mainClass does not
+// count: the advice is to name the class where the launch was chosen, a
+// build server's debugSession/start.
 func TestDebugLaunchAmbiguousMainClass(t *testing.T) {
 	d, dir := startFiles(t, map[string]string{
 		"cappu.json":               `{}`,
@@ -219,8 +222,15 @@ func TestDebugLaunchAmbiguousMainClass(t *testing.T) {
 	}, nil)
 	launch := d.request(t, "launch", map[string]any{})
 	message, _ := launch["message"].(string)
-	if launch["success"] != false || !strings.Contains(message, "app.A, app.B") || !strings.Contains(message, "mainClass") {
+	if launch["success"] != false || !strings.Contains(message, "app.A, app.B") || !strings.Contains(message, "mainClass in the launch request") {
 		t.Fatalf("launch = %v", launch)
+	}
+
+	d = startSessionWith(t, dir, nil, &dap.LaunchArguments{})
+	launch = d.request(t, "launch", map[string]any{"mainClass": "app.B"})
+	message, _ = launch["message"].(string)
+	if launch["success"] != false || !strings.Contains(message, "app.A, app.B") || !strings.Contains(message, "scala-main-class") || strings.Contains(message, "launch request") {
+		t.Fatalf("preset launch = %v", launch)
 	}
 
 	d = startSession(t, dir, nil)

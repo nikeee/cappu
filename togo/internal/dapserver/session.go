@@ -373,7 +373,11 @@ func (s *Session) onLaunch(raw json.RawMessage) (_ any, err error) {
 				return nil, fmt.Errorf("debug build failed: %s", d.Message)
 			}
 		}
-		if mainClass, err = ResolveMainClass(s.cfg, args); err != nil {
+		advice := "pass mainClass in the launch request"
+		if s.launch != nil { // whose mainClass does not count
+			advice = "name it in debugSession/start's scala-main-class data"
+		}
+		if mainClass, err = ResolveMainClass(s.cfg, args, advice); err != nil {
 			return nil, err
 		}
 		classPath := DebuggeeClassPath(s.cfg, args.ClassPath)

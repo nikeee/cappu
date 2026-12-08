@@ -94,6 +94,9 @@ func TestDebugLaunch(t *testing.T) {
 		{"two methods", test, "scala-test-suites-selection", `{"suites": [{"className": "app.MTest", "tests": ["a", "b"]}]}`, nil, "one test class"},
 		{"unknown kind", main, "scala-main-classes", `{}`, nil, "scala-main-classes"},
 	} {
+		if c.want != nil {
+			c.want.Cwd = cfg.BaseDir // as buildTarget/run
+		}
 		got, rerr := s.debugLaunch(debugSessionParams{Targets: c.targets, DataKind: c.dataKind, Data: json.RawMessage(c.data)})
 		switch {
 		case c.err != "" && (rerr == nil || rerr.Code != -32602 || !strings.Contains(rerr.Message, c.err)):
@@ -230,6 +233,7 @@ public class M {
       java.nio.file.Files.writeString(java.nio.file.Path.of(a[2]), "" + ProcessHandle.current().pid());
     }
     String got = a[0] + a[1] + System.getProperty("k") + System.getenv("E");
+    System.out.println("DIR " + System.getProperty("user.dir"));
     System.out.println("GOT " + got); // STOP
   }
 }
@@ -237,8 +241,9 @@ public class M {
 
 // A client starts a debug session on the main target, connects to its address
 // and gets the adapter's initialized event; the launch it sends runs the main
-// class, arguments, JVM options and environment of the request's data, stops
-// at a breakpoint and runs to its end.
+// class, arguments, JVM options and environment of the request's data in the
+// project's directory (as buildTarget/run does), stops at a breakpoint and
+// runs to its end.
 func TestDebugSessionLive(t *testing.T) {
 	if _, err := exec.LookPath("javac"); err != nil {
 		t.Skip("javac not available")
@@ -268,6 +273,9 @@ func TestDebugSessionLive(t *testing.T) {
 	d.event("terminated")
 	if exited["exitCode"] != float64(0) || !strings.Contains(d.output, "GOT xyv1") || strings.Contains(d.output, "OTHER") {
 		t.Errorf("exit code %v, output %q, want 0 and GOT xyv1", exited["exitCode"], d.output)
+	}
+	if real, _ := filepath.EvalSymlinks(dir); !strings.Contains(d.output, "DIR "+real) {
+		t.Errorf("output %q, want the program run in %s", d.output, real)
 	}
 	d.request("disconnect", nil)
 }

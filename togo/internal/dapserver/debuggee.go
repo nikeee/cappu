@@ -138,8 +138,9 @@ func DebuggeeEnv(cfg *config.Config, args dap.LaunchArguments) map[string]string
 
 // ResolveMainClass picks the class to launch: the launch request's mainClass,
 // else compilerOptions.mainClass, else, like `cappu run`, the one class of the
-// debug build (which CompileForDebug wrote) that declares main.
-func ResolveMainClass(cfg *config.Config, args dap.LaunchArguments) (string, error) {
+// debug build (which CompileForDebug wrote) that declares main. advice says
+// where else the class can be named, for the error without one.
+func ResolveMainClass(cfg *config.Config, args dap.LaunchArguments, advice string) (string, error) {
 	configured := args.MainClass
 	if configured == "" {
 		configured = cfg.CompilerOptions.MainClass
@@ -158,7 +159,7 @@ func ResolveMainClass(cfg *config.Config, args dap.LaunchArguments) (string, err
 	}
 	mainClass, reason := cli.SelectMainClass(detected, configured)
 	if reason != "" {
-		return "", errors.New(reason + " or pass mainClass in the launch request")
+		return "", errors.New(reason + " or " + advice)
 	}
 	return mainClass, nil
 }
