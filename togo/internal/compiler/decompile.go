@@ -3480,6 +3480,9 @@ type bodyDecompiler struct {
 	// lineMethod is the number of the method being written, in
 	// ClassFile.marks.
 	lineMethod int
+	// enumLinesFrom is one more than the pc of the store of the enum constant
+	// built last, when lines are marked: the code of the next one starts after.
+	enumLinesFrom int
 	// lineTable is the method's LineNumberTable, when its lines are marked.
 	lineTable []lineEntry
 	// cuts are the statements an earlier pass over the body refused, with the
@@ -7761,6 +7764,9 @@ type builtEnumConstant struct {
 	// Body is the members of a constant that has a body of its own, empty
 	// for one that has none.
 	Body string
+	// Lines are the source lines that built it, when they are marked: the
+	// `<clinit>` code that constructs it, and the code of its body.
+	Lines []methodLine
 }
 
 // caseLabel names one key of the switch being written.
@@ -10555,8 +10561,23 @@ func (d *bodyDecompiler) step(
 			if !ok {
 				return bail("an enum constant's construction")
 			}
+			var lines []methodLine
+			if d.classFile.marks != nil {
+				if line, ok := lineAt(d.lineTable, instruction.Pc); ok {
+					lines = append(lines, methodLine{d.lineMethod, line})
+				}
+				// What the code since the constant before created: its body.
+				for pc, written := range d.writtenLines {
+					if pc > d.enumLinesFrom && pc <= instruction.Pc+1 {
+						lines = append(lines, written...)
+					}
+				}
+				slices.SortFunc(lines, compareMethodLines)
+				lines = slices.Compact(lines)
+				d.enumLinesFrom = instruction.Pc + 1
+			}
 			d.classFile.builtEnumConstants = append(d.classFile.builtEnumConstants,
-				builtEnumConstant{Name: field.Name, Arguments: arguments, Body: d.enumBodies[value.Text]})
+				builtEnumConstant{Name: field.Name, Arguments: arguments, Body: d.enumBodies[value.Text], Lines: lines})
 			return nil
 		}
 		fieldType := descriptorSourceType(field.Descriptor, d.self())
@@ -12027,6 +12048,9 @@ func enumConstants(classFile *ClassFile) []string {
 		}
 		if ok && constant.Body != "" {
 			text += " {\n" + constant.Body + "}"
+		}
+		if ok && classFile.marks != nil {
+			text = lineMarker(constant.Lines) + text
 		}
 		out = append(out, text)
 	}

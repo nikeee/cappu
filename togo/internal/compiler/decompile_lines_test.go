@@ -10,7 +10,8 @@ import (
 // linesSource is a class whose lines a debugger would stop on: statements,
 // branches and loops, a lambda, an anonymous class, the `return` javac adds
 // to a void method, a bridge method javac generates, a field initializer
-// javac copies into both constructors, and a lambda with a block.
+// javac copies into both constructors, a lambda with a block, and an enum's
+// constants, one with a body of its own.
 const linesSource = `import java.util.function.IntSupplier;
 public class Lines {
   int field = 3;
@@ -57,6 +58,22 @@ public class Lines {
       return b + 1;
     };
   }
+  enum Color {
+    RED(1),
+    GREEN(2) {
+      int weight() {
+        return 20;
+      }
+    },
+    BLUE(3);
+    final int code;
+    Color(int code) {
+      this.code = code;
+    }
+    int weight() {
+      return code;
+    }
+  }
 }
 `
 
@@ -94,6 +111,11 @@ var linesWanted = map[[2]string]map[int]string{
 	// A lambda's block carries the lines of its own statements.
 	{"Lines", "block"}:          {42: "return () -> {"},
 	{"Lines", "lambda$block$1"}: {43: "* 3;", 44: "+ 1;"},
+	// The constants are built in the enum's static initializer.
+	{"Lines$Color", "<clinit>"}: {48: "RED(1)", 49: "GREEN(2)", 54: "BLUE(3)"},
+	{"Lines$Color$1", "weight"}: {51: "return 20;"},
+	{"Lines$Color", "<init>"}:   {57: "this.code = "},
+	{"Lines$Color", "weight"}:   {60: "return this.code;"},
 }
 
 // A debugger stops on a line of a method's LineNumberTable and shows the
