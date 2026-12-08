@@ -15,6 +15,7 @@ import (
 	"github.com/nikeee/cappu/internal/install"
 	"github.com/nikeee/cappu/internal/jdwp"
 	"github.com/nikeee/cappu/internal/packages"
+	"github.com/nikeee/cappu/internal/processors"
 	jtest "github.com/nikeee/cappu/internal/testing"
 )
 
@@ -208,5 +209,26 @@ func TestLaterJarsSourcesNeedTheSameClass(t *testing.T) {
 		if !ok || src.archive != c.archive || (c.archive == "") != (src.class != nil) {
 			t.Errorf("VM's class %s: source %+v (%v), want archive %q", c.vmClass, src, ok, c.archive)
 		}
+	}
+}
+
+// A session's own build generates into its own tree, which is looked in
+// first; an attached VM runs what the project's builds generated, in
+// .cappu/generated-sources, which is looked in too.
+func TestGeneratedSourcesOfTheSessionAndTheProject(t *testing.T) {
+	s, vm := attachedTo(t)
+	project := s.cfg
+	s.cfg = sessionConfig(project)
+	if rel, err := filepath.Rel(s.cfg.DebugBuildDir, processors.GeneratedSourcesDir(s.cfg)); err != nil || rel != filepath.Join("generated-sources", "sources") {
+		t.Fatalf("the session generates into %s, not into its tree %s", processors.GeneratedSourcesDir(s.cfg), s.cfg.DebugBuildDir)
+	}
+	vm.reply(jdwp.CSReferenceType, jdwp.RTSourceFile, jdwpStrings("G.java"))
+	for _, cfg := range []*config.Config{project, s.cfg} {
+		file := filepath.Join(processors.GeneratedSourcesDir(cfg), "gen", "G.java")
+		writeFiles(t, filepath.Dir(file), map[string]string{"G.java": "package gen;\nclass G {}\n"})
+		if got := s.sourcePathForClass(1, "gen.G"); got != file {
+			t.Errorf("%s, want %s", got, file)
+		}
+		s.sourcesByName = nil
 	}
 }

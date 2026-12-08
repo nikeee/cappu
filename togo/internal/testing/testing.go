@@ -182,10 +182,9 @@ func downloadTool(cfg *config.Config, coordinates packages.Coordinates) (string,
 		if bytes == nil {
 			continue
 		}
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return "", err
-		}
-		if err := os.WriteFile(path, bytes, 0o644); err != nil {
+		// Through a file beside it: another run that finds the jar there
+		// reads all of it.
+		if err := install.WriteStoreFile(path, bytes); err != nil {
 			return "", err
 		}
 		return path, nil

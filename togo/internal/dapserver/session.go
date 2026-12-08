@@ -105,6 +105,13 @@ type Session struct {
 	terminal      net.Listener
 	control       *jdwp.Client
 	disconnected  bool
+	// launch is what a launch request runs when the program was chosen before
+	// the session began (RunLaunch), nil otherwise.
+	launch *dap.LaunchArguments
+	// tree is the session's build tree (sessionConfig), which its end
+	// removes; empty for none. cmdDone is closed once cmd has exited.
+	tree    string
+	cmdDone chan struct{}
 	// attached is set for a VM the session attached to instead of starting
 	// it: a disconnect leaves it running unless asked to end it. attachLocal
 	// is set when that VM runs on this machine, so its paths are ours.
@@ -330,6 +337,13 @@ func (s *Session) onLaunch(raw json.RawMessage) (_ any, err error) {
 	_ = json.Unmarshal(raw, &args)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.launch != nil {
+		// The program was chosen before the session began: the client's launch
+		// starts it, with the debugger or without.
+		noDebug := args.NoDebug
+		args = *s.launch
+		args.NoDebug = noDebug
+	}
 	if err := s.claimProgram(); err != nil {
 		return nil, err
 	}
@@ -363,7 +377,11 @@ func (s *Session) onLaunch(raw json.RawMessage) (_ any, err error) {
 				return nil, fmt.Errorf("debug build failed: %s", d.Message)
 			}
 		}
-		if mainClass, err = ResolveMainClass(s.cfg, args); err != nil {
+		advice := "pass mainClass in the launch request"
+		if s.launch != nil { // whose mainClass does not count
+			advice = "name it in debugSession/start's scala-main-class data"
+		}
+		if mainClass, err = ResolveMainClass(s.cfg, args, advice); err != nil {
 			return nil, err
 		}
 		classPath := DebuggeeClassPath(s.cfg, args.ClassPath)
@@ -401,6 +419,8 @@ func (s *Session) onLaunch(raw json.RawMessage) (_ any, err error) {
 		}
 	}
 	s.cmd = launched.Cmd
+	done := make(chan struct{})
+	s.cmdDone = done
 
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -409,6 +429,7 @@ func (s *Session) onLaunch(raw json.RawMessage) (_ any, err error) {
 	go func() {
 		wg.Wait()
 		_ = launched.Cmd.Wait()
+		close(done)
 		s.conn.SendEvent("exited", dap.ExitedEventBody{ExitCode: launched.Cmd.ProcessState.ExitCode()})
 		s.conn.SendEvent("terminated", nil)
 	}()
@@ -1278,7 +1299,11 @@ func (s *Session) onTerminate(json.RawMessage) (any, error) { return s.end(true)
 // end ends the session and the program with it. A program the session
 // attached to goes on running, detached (VirtualMachine.Dispose: its event
 // requests are cleared and its threads resumed), unless terminate is set. A
-// launched one always ends: its output is the adapter's pipes.
+// launched one always ends: its output is the adapter's pipes. Then the
+// session's build tree goes, before the disconnect is answered: a client
+// may end the adapter right after (VS Code sends SIGTERM, or taskkill /F on
+// Windows), and the tree must outlive the program, which Windows does not
+// let go of files it runs from.
 func (s *Session) end(terminate bool) (any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1306,10 +1331,23 @@ func (s *Session) end(terminate bool) (any, error) {
 	}
 	if s.cmd != nil && s.cmd.Process != nil {
 		_ = s.cmd.Process.Kill()
+		select {
+		case <-s.cmdDone:
+		case <-time.After(programEndTimeout):
+		}
+	}
+	if s.tree != "" {
+		_ = os.RemoveAll(s.tree)
+		s.tree = ""
 	}
 	s.stopEvents() // let the processEvents goroutine exit instead of leaking
 	return struct{}{}, nil
 }
+
+// programEndTimeout bounds the wait of end for a killed program to be gone:
+// that is known after the end of its output, which a process it started can
+// keep open.
+var programEndTimeout = 10 * time.Second
 
 // enqueueEvent is the JDWP event callback; it runs on the JDWP read goroutine
 // and must never block (see the evQueue comment), so it only appends.
@@ -1730,16 +1768,21 @@ func (s *Session) sourcePathForClass(classID uint64, fqcn string) string {
 
 // sourceRoots are the directories the project's classes are compiled from:
 // the sourcePaths, the test sources (a test launch runs them) and what the
-// annotation processors generated for either, the test ones in the test
-// launch's tree and in `cappu test`'s (whose class path an attach stands in).
+// annotation processors generated for either: the main ones in the session's
+// tree and in the project's builds' (an attached VM runs what those built),
+// the test ones in the test launch's tree and in `cappu test`'s (whose class
+// path an attach stands in).
 func (s *Session) sourceRoots() []string {
 	var roots []string
 	for _, sp := range s.cfg.CompilerOptions.SourcePaths {
 		roots = append(roots, s.cfg.ResolvePath(sp))
 	}
+	project := *s.cfg
+	project.GeneratedDir = ""
 	return append(roots,
 		s.cfg.ResolvePath(config.DefaultTestSourcePath),
 		processors.GeneratedSourcesDir(s.cfg),
+		processors.GeneratedSourcesDir(&project),
 		jtest.GeneratedTestSourcesDir(DebugTestConfig(s.cfg)),
 		jtest.GeneratedTestSourcesDir(s.cfg))
 }

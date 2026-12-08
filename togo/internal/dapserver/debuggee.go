@@ -28,9 +28,46 @@ import (
 	jtest "github.com/nikeee/cappu/internal/testing"
 )
 
-const debugBuildClasses = ".cappu/debug-build/classes"
+// debugBuild holds the debugger's build trees, one per session (sessionConfig).
+const debugBuild = ".cappu/debug-build"
 
-func DebugClassesDir(cfg *config.Config) string { return cfg.ResolvePath(debugBuildClasses) }
+// debugBuildRoot is cfg's debug build tree: .cappu/debug-build unless
+// cfg.DebugBuildDir says otherwise.
+func debugBuildRoot(cfg *config.Config) string {
+	if cfg.DebugBuildDir != "" {
+		return cfg.DebugBuildDir
+	}
+	return debugBuild
+}
+
+func DebugClassesDir(cfg *config.Config) string {
+	return cfg.ResolvePath(filepath.Join(debugBuildRoot(cfg), "classes"))
+}
+
+// sessionConfig is cfg with the debug build in a tree of the session's own,
+// a directory it makes below .cappu/debug-build, the annotation processors'
+// output of its builds too: a later session (another debugSession/start,
+// another `cappu dap`) does not rebuild the classes this one's program runs
+// from, and no other build (a build server's compile) writes where its
+// builds write. A new directory, not a name of its own: another process's
+// pid can be this one's (another PID namespace, a reused pid). The session
+// removes the tree when it ends (Session.end). Without one (it could not be
+// made) DebugBuildDir stays empty: the session builds in .cappu/debug-build,
+// where the build fails on the same problem.
+func sessionConfig(cfg *config.Config) *config.Config {
+	c := *cfg
+	root := cfg.ResolvePath(debugBuild)
+	if os.MkdirAll(root, 0o755) != nil {
+		return &c
+	}
+	tree, err := os.MkdirTemp(root, "session-")
+	if err != nil {
+		return &c
+	}
+	c.DebugBuildDir = tree
+	c.GeneratedDir = filepath.Join(tree, "generated-sources")
+	return &c
+}
 
 // CompileForDebug compiles the project's sources with the build's own javac
 // arguments (compile.JavacArgs: annotation processors, -sourcepath), plus the
@@ -109,8 +146,9 @@ func DebuggeeEnv(cfg *config.Config, args dap.LaunchArguments) map[string]string
 
 // ResolveMainClass picks the class to launch: the launch request's mainClass,
 // else compilerOptions.mainClass, else, like `cappu run`, the one class of the
-// debug build (which CompileForDebug wrote) that declares main.
-func ResolveMainClass(cfg *config.Config, args dap.LaunchArguments) (string, error) {
+// debug build (which CompileForDebug wrote) that declares main. advice says
+// where else the class can be named, for the error without one.
+func ResolveMainClass(cfg *config.Config, args dap.LaunchArguments, advice string) (string, error) {
 	configured := args.MainClass
 	if configured == "" {
 		configured = cfg.CompilerOptions.MainClass
@@ -129,21 +167,23 @@ func ResolveMainClass(cfg *config.Config, args dap.LaunchArguments) (string, err
 	}
 	mainClass, reason := cli.SelectMainClass(detected, configured)
 	if reason != "" {
-		return "", errors.New(reason + " or pass mainClass in the launch request")
+		return "", errors.New(reason + " or " + advice)
 	}
 	return mainClass, nil
 }
 
-// debugTestBuild is the tree a test launch builds in. Not `cappu test`'s: that
-// one, the Run test lens and the build server wipe it while the debuggee
-// runs from it. Below debug-build, which `cappu clean` removes.
-const debugTestBuild = ".cappu/debug-build/test-build"
-
 // DebugTestConfig is cfg with the test build in the test launch's own tree,
-// for DebuggeeTestArgs and the class path of the program it runs.
+// test-build in the debug build tree, for DebuggeeTestArgs and the class path
+// of the program it runs. Not `cappu test`'s: that one, the Run test lens and
+// the build server wipe it while the debuggee runs from it. Below
+// debug-build, which `cappu clean` removes. A test launch writes no JUnit
+// reports, whatever testOptions.outputFormat says: the reportsDir is the one
+// `cappu test` and the build server's buildTarget/test clear and read back,
+// and the launch's results arrive as output.
 func DebugTestConfig(cfg *config.Config) *config.Config {
 	c := *cfg
-	c.TestBuildDir = debugTestBuild
+	c.TestBuildDir = filepath.Join(debugBuildRoot(cfg), "test-build")
+	c.TestOptions.OutputFormat = "text"
 	return &c
 }
 

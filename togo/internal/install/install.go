@@ -437,18 +437,18 @@ func SourcesJar(ctx context.Context, srcs []packages.PackageSource, preferred pa
 		if f.data == nil {
 			continue
 		}
-		if writeStoreFile(path, f.data) != nil {
+		if WriteStoreFile(path, f.data) != nil {
 			return "", nil // the store cannot keep it
 		}
-		_ = writeStoreFile(path+".sha256", []byte(lockfile.Sha256Of(f.data)))
+		_ = WriteStoreFile(path+".sha256", []byte(lockfile.Sha256Of(f.data)))
 		return path, nil
 	}
 	return "", nil
 }
 
-// writeStoreFile writes data to path through a temporary file in the same
+// WriteStoreFile writes data to path through a temporary file in the same
 // directory and a rename, so path never holds a partial file.
-func writeStoreFile(path string, data []byte) error {
+func WriteStoreFile(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}

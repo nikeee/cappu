@@ -1,6 +1,7 @@
 package testing
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -8,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/nikeee/cappu/internal/config"
 	"github.com/nikeee/cappu/internal/install"
 	"github.com/nikeee/cappu/internal/javacdiag"
+	"github.com/nikeee/cappu/internal/packages"
 )
 
 func project(t *testing.T) *config.Config {
@@ -434,5 +437,47 @@ func TestEnviron(t *testing.T) {
 	// assignment of a name is the one the child sees
 	if !slices.Contains(got, "CAPPU_ENVIRON_KEPT=inherited") || !slices.Equal(got[n-3:], []string{"A=config", "B=config", "B=request"}) {
 		t.Errorf("tail = %q", got[max(n-3, 0):])
+	}
+}
+
+// The store never holds part of a tool jar: a download is written beside it
+// and renamed into place, so a run that finds the jar there (another test run
+// or debug session at the same time) reads all of it.
+func TestToolJarsArriveWhole(t *testing.T) {
+	repo := t.TempDir()
+	tool := packages.NewCoordinates("org.example", "tool", "1.0")
+	jar := bytes.Repeat([]byte("0123456789abcdef"), 1<<20) // 16 MiB
+	if err := os.MkdirAll(filepath.Join(repo, "org/example/tool/1.0"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "org/example/tool/1.0/tool-1.0.jar"), jar, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "cappu.json"), []byte(`{"packageSources": [{"url": "file://`+filepath.ToSlash(repo)+`"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load("", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for round := range 5 {
+		t.Setenv("CAPPU_PACKAGE_STORE", filepath.Join(t.TempDir(), "store"))
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				path, err := downloadTool(cfg, tool)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if got, _ := os.ReadFile(path); len(got) != len(jar) {
+					t.Errorf("round %d: read %d bytes of the jar, want %d", round, len(got), len(jar))
+				}
+			}()
+		}
+		wg.Wait()
 	}
 }

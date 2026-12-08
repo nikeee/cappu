@@ -19,7 +19,17 @@ You read state through `variables` and `evaluate` and change it with
 `setVariable`. VS Code
 gets a `cappu` debugger type from cappu's `vscode-extension/`; from an agent
 you drive the protocol yourself, and a runnable Node client is in
-`references/dap-client.md`.
+`references/dap-client.md`. A build server client that sends
+`debugSession/start` to `cappu bsp` gets the same adapter, and the request
+chooses what the launch runs (see the setup skill); Metals does not send it
+for Java and runs its own adapter.
+
+Each session builds in a tree of its own, a new `.cappu/debug-build/session-*`
+directory (its classes, what the annotation processors generate for it, a
+test launch's `test-build`), so that another session or build does not
+rebuild under its program, and removes it when the session ends, before it
+answers the `disconnect`. The tree of an adapter that was killed stays
+until `cappu clean`.
 
 ## When to use it
 
@@ -33,7 +43,8 @@ the trace are usually enough.
 1. **Know the main class.** `compilerOptions.mainClass`, or exactly one `main`
    in the sources; otherwise pass `mainClass` in the launch request.
 2. **Start the adapter** from the project root: `cappu dap` (stdio,
-   `Content-Length`-framed JSON) or `cappu dap -p 4711` (TCP).
+   `Content-Length`-framed JSON) or `cappu dap -p 4711` (TCP on 127.0.0.1
+   only; one connection, the first, without authentication).
 3. **Drive the session** in this order (the order cappu's own tests use):
 
    | # | Request | Notes |
@@ -45,7 +56,7 @@ the trace are usually enough.
    | 5 | wait for `stopped` | `body.reason` is `breakpoint`, `entry`, `step` or `exception`; `body.threadId` |
    | 6 | `threads`, `stackTrace { threadId, startFrame?, levels? }`, `scopes { frameId }`, `variables { variablesReference }` | frame `name` is `pkg.Class.method`, `line` is 1-based (0-based after `initialize { linesStartAt1: false }`, as are breakpoint lines both ways), `column` is the first column (1, or 0 after `initialize { columnsStartAt1: false }`); `levels` frames from `startFrame` are returned (all without `levels`), `totalFrames` is the depth of the whole stack; a frame outside the project's sources has a `source` with `name` and `sourceReference` but no `path`, see "Library sources"; variables are `name`/`value`/`type` strings, see "Inspecting values" |
    | 7 | `next { threadId }`, `stepIn`, `stepOut` or `continue { threadId }` | a step yields another `stopped` with reason `step`, see "Stepping". Either resumes every thread, from a `pause` too. A breakpoint that another thread hit while you looked at a stop waits for it to end and then is a `stopped` of its own, right after the response |
-   | 8 | wait for `terminated`, then `disconnect`, then close stdin | program stdout arrives as `output` events during the run, and `exited { exitCode }` before `terminated`. `disconnect` ends a launched program; an attached one goes on running unless `terminateDebuggee: true` |
+   | 8 | wait for `terminated`, then `disconnect`, then close stdin | program stdout arrives as `output` events during the run, and `exited { exitCode }` before `terminated`. `disconnect` ends a launched program; an attached one goes on running unless `terminateDebuggee: true`. Closing stdin (or the TCP connection) without `disconnect` does the same as a `disconnect`, and so does ending `cappu dap` with SIGTERM or SIGINT |
 
 4. **Stop cleanly.** The JVM exits when the program ends; after `disconnect`
    close the adapter's stdin so the `cappu dap` process exits.
@@ -225,8 +236,9 @@ until the next step, which drops it.
 
 A frame of the project's own code has `source { name, path }`: the file in
 the `sourcePaths`, `src/test/java` or what the annotation processors generated
-(`.cappu/generated-sources/sources`, for the tests `generated-sources` in
-`.cappu/test-build` or `.cappu/debug-build/test-build`), also a file outside
+(`generated-sources/sources` in the session's tree or in `.cappu`, for the
+tests `generated-sources` in the session's `test-build` or in
+`.cappu/test-build`), also a file outside
 its package's directory; a project class whose file is gone has no `source`.
 A frame whose class is not the project's (a dependency, the JDK) has
 `source { name, sourceReference, presentationHint: "deemphasize" }` and no
@@ -280,14 +292,16 @@ cannot know for sure:
 
 `launch { test: true, testClass?, testMethod? }` builds like `cappu test`
 does (the main classes, then `src/test/java`, both with their local
-variables; without `noDebug`), in `.cappu/debug-build/test-build` so that a
+variables; without `noDebug`), in the session's `test-build` so that a
 `cappu test` meanwhile does not rebuild under it, and runs the JUnit console launcher under the
 debugger, over every test, the tests of `testClass` or its method
 `testMethod`. Breakpoints in test code and in the main code it calls stop as
 usual, and the frames of test classes show their `src/test/java` source.
 
 - `exited { exitCode }` is the launcher's: `0` when every test passed, `1`
-  when one failed. Its report arrives as `output` events.
+  when one failed. Its report arrives as `output` events; it writes no JUnit
+  XML, whatever `testOptions.outputFormat` says (`reportsDir` belongs to
+  `cappu test` and the build server's test runs).
 - `vmArgs` come after `testOptions.jvmArgs` (not `runOptions.jvmArgs`), `env`
   over `testOptions.env`; `cwd`, `noDebug` and `console` work as for a main
   class. `mainClass`, `args`, `classPath` and `stopOnEntry` do not apply.

@@ -640,15 +640,43 @@ stay byte-comparable, like the LSP pair.
   test`, the Run test lens and the build server wipe `.cappu/test-build`
   (`CompileTests` removes `test-classes` first) while a debuggee would run
   from it, so the test launch passes `DebugTestConfig(cfg)`, a copy of the
-  config whose `TestBuildDir` (no JSON field) is
-  `.cappu/debug-build/test-build`; every path of the `testing` package
-  follows it, and `cappu clean` removes it with `debug-build`. The main
+  config whose `TestBuildDir` (no JSON field) is `test-build` in the
+  session's tree (below); every path of the `testing` package follows it,
+  and `cappu clean` removes it with `debug-build`. The main
   classes go to its `classes` through `compile.RunCompile` (resources and
   annotation processors as for `cappu test`), with `Options.DebugInfo`, which
   also forces javac like every debug build; the test classes through
   `testing.CompileTests` with `-g:source,lines,vars` in front. Frames of test
   classes find their source because `sourcePathForClass` looks in
   `src/test/java` after the `sourcePaths`.
+- **Every debug session builds in a tree of its own.** A build server opens
+  a session per `debugSession/start`, and a second `cappu dap` may run next
+  to the first: with one `.cappu/debug-build` the second launch rebuilt the
+  classes the first one's program ran from, and the debug compile wrote the
+  annotation processors' output to `.cappu/generated-sources`, as the build
+  server's own compile did at the same time. `Run`/`RunLaunch` hand the
+  session `sessionConfig(cfg)`, a copy whose `DebugBuildDir` is a directory
+  `os.MkdirTemp` makes below `.cappu/debug-build` (`session-*`; a name from
+  the pid is not unique: another PID namespace, a reused pid) and whose
+  `GeneratedDir` (both no JSON field, like `TestBuildDir`) is that tree's
+  `generated-sources`; `processors.GeneratedRoot` follows the latter, so
+  every path of the compile does. `Session.end` removes the tree, after the
+  launched program is gone (Windows keeps the files a process runs from)
+  and before the disconnect is answered: VS Code never closes the adapter's
+  stdin, it ends the adapter right after that answer (SIGTERM, `taskkill /F`
+  on Windows), so a cleanup after `conn.Run` never ran there. `cappu dap`
+  also turns the first SIGTERM or SIGINT into the end of its input
+  (`endOnSignal`, an `io.Pipe` in front of stdin or the TCP connection), so
+  a signal without a disconnect ends the session as a closed input does:
+  the launched program ends and its tree goes. The session
+  keeps the path it made and removes nothing without one (an empty path
+  would resolve to the project). A per-session tree, not the build server's
+  build lock: `buildTarget/run` and `buildTarget/test` hold that lock while
+  their program runs, so a debug launch would wait for them to end. Debug
+  builds no longer refresh `.cappu/generated-sources` for the LSP (`cappu
+  compile` and the build server's compile do). Source lookup keeps the
+  project's `.cappu/generated-sources/sources` as a root next to the
+  session's, for the classes of an attached VM.
 - **`StdoutPipe`/`Wait` ordering:** the debuggee's stdout/stderr are pumped to DAP
   `output` events by two goroutines; a `sync.WaitGroup` waits for both to hit EOF
   **before** `cmd.Wait()` (Go forbids `Wait` before pipe reads complete).
@@ -940,6 +968,28 @@ run takes its status once, before reading the reports, for both the
 test-task and the answer, so a late cancel cannot answer 3 after a
 test-report. Task ids are a per-session counter; a test's location is a
 text match of its method in `src/test/java`, like `buildTarget/scalaTestClasses`.
+
+`debugSession/start` serves `dapserver` on a loopback listener of its own,
+one per request: it answers with `tcp://127.0.0.1:<port>`, accepts one
+connection (a deadline, `debugAcceptTimeout`, closes the listener when none
+comes) and runs `dapserver.RunLaunch` on it in a goroutine. The server keeps
+each listener and connection (`debugSessions`) and, when `Run` ends, closes
+them and waits: a session whose connection closes without a `disconnect`
+ends like a disconnect would (a launched program ends, an attached one is
+detached from), so no suspended JVM it launched outlives the server. The
+listener has no authentication, the first connection gets the session, the
+same exposure as a JDWP port or Bloop's adapter. What runs is decided by the
+BSP request, not by the client's DAP `launch`, which Bloop's adapter also
+treats as "start" (only `noDebug` is read). `RunLaunch` carries the
+request's launch into the session, which replaces the client's arguments
+with it. Metals is not such a client for Java: it sends
+`debugSession/start` only when `debugProvider.languageIds` contains
+`scala` (or the server is sbt), and otherwise runs its own adapter from
+`jvmRunEnvironment` / `jvmTestEnvironment`; cappu keeps `["java"]`, since
+advertising `scala` would claim a language it does not build. The handler is
+`shared` (it only reads the config) and holds no build mutex: the session
+compiles into a tree of its own (see the debugger's per-session trees), which
+no build of the server writes.
 
 `workspace/reload` swaps the session's `*config.Config`, so the config is
 shared state too. The reload is one more build request (async, under the
