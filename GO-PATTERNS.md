@@ -688,7 +688,12 @@ stay byte-comparable, like the LSP pair.
   every bytecode instruction, so "the same depth again" costs a round trip per
   instruction of whatever loop that frame runs. A step ends after a return at
   the instruction following the call, which is the next line when the call
-  was the line's last instruction, so the step out needs no step after it.
+  was the line's last instruction, so the step out needs no step after it. A
+  step request lives until it is cleared, also when a breakpoint inside the
+  method it steps over (in a filtered class too) stopped the thread first:
+  then it ends later, after a `continue`, with a `stopped` nobody asked for.
+  So a stop of the stepping thread (`stepThread`), and a `pause`, clear it;
+  another thread's stop leaves it under way.
 - **`-g` loses to `-g:none`, `-g:source,lines,vars` does not.** javac treats
   `-g` and `-g:<kinds>` as two options, and `-g:none` or `-g:lines` among
   `javacOptions` beats a plain `-g` in either order. The debug build passes

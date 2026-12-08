@@ -202,9 +202,11 @@ is source to show:
   into `java.util.ArrayList`. The classes are `dapOptions.stepFilters` in
   `cappu.json`, default `["java.*", "javax.*", "jdk.*", "sun.*"]`; each entry
   is a class name or one with a leading or trailing `*` (anything else, a bare
-  `*` included, is a config error). A list replaces the default: keep the JDK entries when adding your own, `[]` steps into
-  everything. The filter is per class, not per call: project code that a
-  filtered class calls (a lambda passed to `forEach`) is still stopped in.
+  `*` included, is a config error). A list replaces the default: keep the JDK
+  entries when adding your own, `[]` steps into everything. The filter is per
+  class, not per call: project code that a filtered class calls (a lambda
+  passed to `forEach`) is still stopped in. Only steps are filtered: a
+  breakpoint in a filtered class stops.
 - Not in synthetic methods (the bridge method of a generic override): the
   step runs on through them. A lambda's own body is stopped in.
 - Not in code without line numbers (a dependency compiled with `-g:none`, the
@@ -213,9 +215,11 @@ is source to show:
   callback's further calls from that frame are not stepped into, set a
   breakpoint for those.
 
-One step is under way at a time. When another thread stops before a step has
-ended (a breakpoint), the step stays under way until the next step, which
-drops it.
+One step is under way at a time. A stop of the stepping thread before its
+step has ended (a breakpoint in the method it steps over, an exception) ends
+the step, and so does a `pause`: `continue` then runs freely. When another
+thread stops before a step has ended (a breakpoint), the step stays under way
+until the next step, which drops it.
 
 ## Library sources
 

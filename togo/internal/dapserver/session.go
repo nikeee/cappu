@@ -136,6 +136,7 @@ type Session struct {
 	nextBpID      int
 	stepRequestID int32
 	hasStep       bool
+	stepThread    uint64 // the thread of the step in effect
 	// stepDepth is the depth of the step the client asked for, for a step that
 	// has to go on from a synthetic method.
 	stepDepth int32
@@ -1194,6 +1195,7 @@ func (s *Session) requestStep(threadID uint64, depth int32) error {
 	}
 	s.stepRequestID = requestID
 	s.hasStep = true
+	s.stepThread = threadID
 	return nil
 }
 
@@ -1253,6 +1255,7 @@ func (s *Session) onPause(raw json.RawMessage) (any, error) {
 	}
 	s.held++
 	s.inStop = true
+	s.clearStep() // the stepping thread stops too, which ends its step
 	s.conn.SendEvent("stopped", dap.StoppedEventBody{Reason: "pause", ThreadID: args.ThreadID, AllThreadsStopped: true})
 	return struct{}{}, nil
 }
@@ -1401,6 +1404,7 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 	// line above it that moved there), and a step can end on a breakpoint: one
 	// composite, one stop.
 	stopped := false
+	var stopThread uint64
 	// stepsOn: a step ended where there is no source to show and was asked for
 	// again (continueStep). It goes on unless a breakpoint of the same
 	// composite stops there.
@@ -1412,7 +1416,10 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 	passed, evaluated := false, false
 	checked := map[*requestedBp]bool{}
 	defer func() {
-		if stepsOn && stopped {
+		if stopped && stopThread == s.stepThread {
+			// A stop of the stepping thread ends its step (a breakpoint in the
+			// method it steps over, a step that went on): a continue runs freely.
+			// Another thread's stop leaves it under way.
 			s.clearStep()
 		}
 		if evaluated && !stopped && !s.anyInvocation() {
@@ -1447,7 +1454,7 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 				passed = true
 				continue
 			}
-			stopped = true
+			stopped, stopThread = true, ev.Thread
 			reason := "breakpoint"
 			if entry {
 				reason = "entry"
@@ -1471,7 +1478,7 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 				stepsOn = true
 				continue
 			}
-			stopped = true
+			stopped, stopThread = true, ev.Thread
 			s.clearStopState()
 			s.inStop = true
 			s.eventThreads[ev.Thread] = true
@@ -1489,7 +1496,7 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 				passed = true
 				continue
 			}
-			stopped = true
+			stopped, stopThread = true, ev.Thread
 			s.clearStopState()
 			s.inStop = true
 			s.eventThreads[ev.Thread] = true
