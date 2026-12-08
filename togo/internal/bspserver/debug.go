@@ -2,10 +2,13 @@ package bspserver
 
 // debugSession/start (issue #50): the client gets the address of cappu's
 // debug adapter (dapserver), which serves one DAP session there whose launch
-// runs the program the request names. Metals, which proxies its editor's DAP
-// session to that address, then sends a launch of its own; as in Bloop's
-// adapter, that launch only starts the program (and says whether to debug
-// it), the request chose what runs.
+// runs the program the request names. The client's own launch request, as in
+// Bloop's adapter, only starts the program (and says whether to debug it).
+// Metals does not debug Java this way: it sends debugSession/start only to a
+// server whose debugProvider names "scala" (or to sbt), otherwise it runs
+// its own adapter from buildTarget/jvmRunEnvironment and jvmTestEnvironment.
+// The address is a loopback port without authentication: its first
+// connection gets the session, as with a JDWP port or Bloop's adapter.
 
 import (
 	"encoding/json"
@@ -66,7 +69,8 @@ func (d *debugSessions) done(c io.Closer) {
 }
 
 // end closes every listener and connection and waits for the sessions to end:
-// a closed connection ends its program (dapserver.Run).
+// a closed connection ends its session as a disconnect would (dapserver.Run),
+// a launched program ends, an attached one is detached from.
 func (d *debugSessions) end() {
 	d.mu.Lock()
 	d.ended = true

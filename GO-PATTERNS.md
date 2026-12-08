@@ -963,12 +963,18 @@ connection (a deadline, `debugAcceptTimeout`, closes the listener when none
 comes) and runs `dapserver.RunLaunch` on it in a goroutine. The server keeps
 each listener and connection (`debugSessions`) and, when `Run` ends, closes
 them and waits: a session whose connection closes without a `disconnect`
-ends its program like a disconnect would, so no suspended JVM outlives the
-server. What runs is decided by the BSP request, not by the client's DAP
-`launch`: Metals proxies its editor's session to the address and sends a
-launch of its own, which Bloop's adapter also treats as "start" (only
-`noDebug` is read). `RunLaunch` carries the request's launch into the
-session, which replaces the client's arguments with it. The handler is
+ends like a disconnect would (a launched program ends, an attached one is
+detached from), so no suspended JVM it launched outlives the server. The
+listener has no authentication, the first connection gets the session, the
+same exposure as a JDWP port or Bloop's adapter. What runs is decided by the
+BSP request, not by the client's DAP `launch`, which Bloop's adapter also
+treats as "start" (only `noDebug` is read). `RunLaunch` carries the
+request's launch into the session, which replaces the client's arguments
+with it. Metals is not such a client for Java: it sends
+`debugSession/start` only when `debugProvider.languageIds` contains
+`scala` (or the server is sbt), and otherwise runs its own adapter from
+`jvmRunEnvironment` / `jvmTestEnvironment`; cappu keeps `["java"]`, since
+advertising `scala` would claim a language it does not build. The handler is
 `shared` (it only reads the config) and holds no build mutex: the session
 compiles into a tree of its own (see the debugger's per-session trees), which
 no build of the server writes.

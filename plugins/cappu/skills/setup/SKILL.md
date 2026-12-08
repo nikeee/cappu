@@ -167,10 +167,16 @@ into the package store (`CAPPU_PACKAGE_STORE`), skipping those without one
 target it names.
 
 The server debugs too (`debugProvider` `languageIds: ["java"]`, `canDebug`
-on both targets). `debugSession/start { targets: [one target], dataKind?,
+on both targets), for a client that sends `debugSession/start`. Metals does
+not: it sends it only to a server whose `debugProvider` names `scala` (or to
+sbt), and otherwise debugs with its own adapter from
+`buildTarget/jvmRunEnvironment` / `jvmTestEnvironment`.
+`debugSession/start { targets: [one target], dataKind?,
 data? }` answers `{ uri: "tcp://127.0.0.1:<port>" }`, where cappu's debug
 adapter (the one `cappu dap` runs, see the debug skill) takes one connection
-within 60 seconds and serves one DAP session. What its `launch` runs comes
+within 60 seconds and serves one DAP session. The port has no
+authentication: the first local connection gets the session, as with a JDWP
+port or Bloop's adapter. What its `launch` runs comes
 from the request, the client's launch arguments are not read except
 `noDebug`; it runs in the project directory, as `buildTarget/run` does:
 
@@ -189,7 +195,8 @@ from the request, the client's launch arguments are not read except
 More than one target, test class or method, `scala-main-class` on `test`,
 test suites on `main` and any other `dataKind` fail with invalid params
 (-32602). Ending the server (or the client closing the connection without a
-`disconnect`) ends the session and its program.
+`disconnect`) ends the session as a `disconnect` would: a launched program
+ends, an attached one is detached from and goes on running.
 
 ## Agent mode
 

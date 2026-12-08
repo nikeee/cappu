@@ -19,9 +19,10 @@ You read state through `variables` and `evaluate` and change it with
 `setVariable`. VS Code
 gets a `cappu` debugger type from cappu's `vscode-extension/`; from an agent
 you drive the protocol yourself, and a runnable Node client is in
-`references/dap-client.md`. A build server client (Metals) gets the same
-adapter from `cappu bsp`'s `debugSession/start`, which also chooses what the
-launch runs (see the setup skill).
+`references/dap-client.md`. A build server client that sends
+`debugSession/start` to `cappu bsp` gets the same adapter, and the request
+chooses what the launch runs (see the setup skill); Metals does not send it
+for Java and runs its own adapter.
 
 Each session builds in a tree of its own, `.cappu/debug-build/session-<pid>-<n>`
 (its classes, what the annotation processors generate for it, a test
