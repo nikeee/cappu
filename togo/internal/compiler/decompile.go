@@ -3380,6 +3380,10 @@ type bodyDecompiler struct {
 	// in one, a test may reach the shared outcome through the `goto` javac
 	// ends the first arm with (landedOn).
 	choosing int
+	// armEnds are where the first arms of the conditionals used as tests
+	// being folded end, while their second arms are: the tests the
+	// conditional goes on to, not terms of the second arm (chainFrom).
+	armEnds map[int]bool
 	// innerFlags are the access flags of the nested classes this file names.
 	innerFlags map[string]uint16
 	// bootstraps is the BootstrapMethods table, which every invokedynamic indexes into.
@@ -8783,7 +8787,18 @@ func (d *bodyDecompiler) conditionTernary(condition expr, target, fallthrough_ i
 			back()
 			continue
 		}
+		// With the first arm folded, folded tests are all that reach where it
+		// ends, and a deep second arm would fold that in as well.
+		ends := map[int]bool{}
+		maps.Copy(ends, d.armEnds)
+		for _, end := range []int{whenFalse.Target, whenFalse.Fallthrough} {
+			landed, _ := d.landing(end, folded)
+			ends[landed] = true
+		}
+		armEnds := d.armEnds
+		d.armEnds = ends
 		whenTrue, found, err := arm(target, fallthrough_)
+		d.armEnds = armEnds
 		if err != nil {
 			return jump{}, false, err
 		}
@@ -8887,7 +8902,7 @@ func (d *bodyDecompiler) chainFrom(
 		}
 		steps, bind = steps[3:], found
 	}
-	if folded[start] || d.visited[start] {
+	if folded[start] || d.visited[start] || d.armEnds[start] {
 		return jump{}, false, nil, nil, nil
 	}
 	// An assignment used as a value is a term too - `a == null || (b =

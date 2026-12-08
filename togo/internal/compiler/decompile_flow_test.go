@@ -681,3 +681,54 @@ func TestDecompileKeepsAFloatComparisonFalseOnNaN(t *testing.T) {
 		"} while (!(arg0 <= arg1));",
 		"if (arg0 ? !(arg1 <= arg2) : !(arg1 >= arg2)) {")
 }
+
+// A conditional used as a test may be the first operand of `&&` or `||`.
+// Once the first arm is folded, everything that reaches the test after the
+// conditional comes from folded tests, and the second arm must not take it
+// for a term of its own: it is where the first arm ends too.
+func TestDecompileFoldsAConditionalBeforeAShortCircuit(t *testing.T) {
+	source := roundTrip(t, "Before", `public class Before {
+  static StringBuilder log = new StringBuilder();
+  static boolean t(String s, int v) { log.append(s); return v > 0; }
+  static int and(int c, int x, int y, int z, int w) {
+    if ((t("c", c) ? t("x", x) || t("y", y) : t("z", z)) && t("w", w)) {
+      return 5;
+    }
+    return 6;
+  }
+  static int or(int c, int x, int y, int z, int w) {
+    if ((t("c", c) ? t("x", x) : t("z", z) && t("y", y)) || t("w", w)) {
+      log.append("then;");
+    } else {
+      log.append("else;");
+    }
+    return 7;
+  }
+  static int loop(int c, int x, int y, int z, int w) {
+    int n = 0;
+    while ((t("c", c - n) ? t("x", x - n) || t("y", y - n) : t("z", z - n)) && t("w", w - n)) {
+      n++;
+    }
+    return n;
+  }
+  public static void main(String[] args) {
+    int[] v = {-1, 1, 2};
+    for (int c : v) {
+      for (int x : v) {
+        for (int y : v) {
+          for (int z : v) {
+            for (int w : v) {
+              log.setLength(0);
+              String r = and(c, x, y, z, w) + " " + or(c, x, y, z, w) + " " + loop(c, x, y, z, w);
+              System.out.println(c + " " + x + " " + y + " " + z + " " + w + " " + r + " | " + log);
+            }
+          }
+        }
+      }
+    }
+  }
+}
+`)
+	wantNoText(t, source, "cappu:")
+	wantText(t, source, "if ((t(\"c\", arg0) ? t(\"x\", arg1) || t(\"y\", arg2) : t(\"z\", arg3)) && t(\"w\", arg4)) {")
+}
