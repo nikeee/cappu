@@ -105,6 +105,9 @@ func (d *bodyDecompiler) cutAt(at, stop int, kind, reason string) (int, error) {
 			lines = append(lines, methodLine{d.lineMethod, entry.Line})
 		}
 	}
+	if marks := d.classFile.marks; marks != nil {
+		lines = append(lines, madeLines(d.classFile, instructions, marks, 0)...)
+	}
 	if len(lines) > 0 {
 		d.noteWritten(lines)
 	}
@@ -277,7 +280,7 @@ var catchesAPart = []string{
 // `synchronized`, let it pass - unless the `finally` ends the program first
 // (exitsTheProgram), so the throw never gets out.
 func (d *bodyDecompiler) caughtAround(region map[int]bool) bool {
-	self := d.self()
+	scope := d.scope()
 	starts := slices.Collect(maps.Keys(region))
 	for try := range d.activeTries {
 		if !slices.ContainsFunc(starts, try.covers) {
@@ -285,7 +288,7 @@ func (d *bodyDecompiler) caughtAround(region map[int]bool) bool {
 		}
 		for _, c := range try.Clauses {
 			for _, caught := range catchesAPart {
-				if slices.Contains(c.Types, typeName(caught, self)) {
+				if slices.Contains(c.Types, typeName(caught, scope)) {
 					return true
 				}
 			}
@@ -300,16 +303,59 @@ func (d *bodyDecompiler) caughtAround(region map[int]bool) bool {
 }
 
 // exitsTheProgram reports whether instructions call System.exit,
-// Runtime.exit or Runtime.halt, which end the program where they run.
+// Runtime.exit or Runtime.halt, which end the program where they run - or a
+// method of this class or a class nested with it that does, followed up to
+// exitCalls methods deep. A call past that may exit too: the cut is refused,
+// which is loud. A call into any other class is taken to return.
 func (d *bodyDecompiler) exitsTheProgram(instructions []Instruction) bool {
+	return exits(d.classFile, instructions, exitCalls, map[MemberRef]bool{})
+}
+
+// exitCalls is how many calls deep exitsTheProgram follows.
+const exitCalls = 4
+
+func exits(classFile *ClassFile, instructions []Instruction, depth int, seen map[MemberRef]bool) bool {
+	top := classFile.ThisClass
+	if cut := strings.IndexByte(top, '$'); cut >= 0 {
+		top = top[:cut]
+	}
 	for _, one := range instructions {
-		if one.Mnemonic != "invokestatic" && one.Mnemonic != "invokevirtual" {
+		if !invokes[one.Mnemonic] {
 			continue
 		}
-		target, ok := PoolMemberRef(d.classFile.Pool, uint16(one.Arg))
-		if ok && (target.Owner == "java/lang/System" && target.Name == "exit" ||
-			target.Owner == "java/lang/Runtime" && (target.Name == "exit" || target.Name == "halt")) {
+		target, ok := PoolMemberRef(classFile.Pool, uint16(one.Arg))
+		if !ok {
+			continue
+		}
+		if target.Owner == "java/lang/System" && target.Name == "exit" ||
+			target.Owner == "java/lang/Runtime" && (target.Name == "exit" || target.Name == "halt") {
 			return true
+		}
+		if target.Owner != top && !strings.HasPrefix(target.Owner, top+"$") || seen[target] {
+			continue
+		}
+		seen[target] = true
+		if depth == 0 {
+			return true
+		}
+		declaring := classFile
+		if target.Owner != classFile.ThisClass {
+			if declaring, ok = SiblingClass(classFile.Siblings, target.Owner); !ok {
+				continue
+			}
+		}
+		for _, method := range declaring.Methods {
+			if method.Name != target.Name || method.Descriptor != target.Descriptor {
+				continue
+			}
+			code, err := ReadCode(method, declaring.Pool)
+			if err != nil || code == nil {
+				break
+			}
+			called, err := DecodeInstructions(declaring, code.Code)
+			if err != nil || exits(declaring, called, depth-1, seen) {
+				return true
+			}
 		}
 	}
 	return false

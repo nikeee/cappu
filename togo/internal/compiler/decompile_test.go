@@ -1568,6 +1568,58 @@ func TestDecompileWritesConditionalOperandsInARowInATernaryArm(t *testing.T) {
 	wantNoText(t, source, "cappu:")
 }
 
+// A `?:` returned from inside a loop has its arms meet at the `return`, past
+// the loop's body: where the loop's own merge points end, the method's say
+// where the value goes (#75). So do the arms of one assigned on the way out,
+// where the block they meet in ends the method. Not where that block goes on:
+// a `?:` assigned before a `break` meets past the loop, where the code that
+// follows is not the loop's to write.
+func TestDecompileWritesATernaryReturnedInsideALoop(t *testing.T) {
+	source := roundTrip(t, "Returned", `public class Returned {
+  static boolean bit(char[] g, int pt) {
+    for (int i = 0; i < g.length; i++) { if (pt <= g[i]) return (g[i] & 2) != 0; }
+    return true;
+  }
+  static int pick(int[] g, int pt) {
+    int i = 0;
+    while (i < g.length) { if (pt <= g[i]) return g[i] > 2 ? 7 : 8; i++; }
+    return 0;
+  }
+  static boolean pairs(char[] g, int pt) {
+    if (g.length > 0) {
+      for (int i = 0; i < g.length; i += 2) {
+        if (pt <= g[i]) return (g[i + 1] & 2) != 0;
+      }
+      return true;
+    }
+    return pt > 3;
+  }
+  static int mismatch(long[] a, long[] b, boolean big) {
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) {
+        long x = a[i] ^ b[i];
+        int o = big ? Long.numberOfLeadingZeros(x) >> 3 : Long.numberOfTrailingZeros(x) >> 3;
+        return (i << 3) + o;
+      }
+    }
+    return -1;
+  }
+  public static void main(String[] args) {
+    long[] l = {1, 2, 3};
+    System.out.println(mismatch(l, new long[] {1, 2, 3}, true) + " " + mismatch(l, new long[] {1, 6, 3}, true) + " " +
+        mismatch(l, new long[] {1, 2, 3 << 20}, false));
+    char[] g = {5, 2, 9, 0};
+    System.out.println(bit(g, 3) + " " + bit(g, 7) + " " + bit(g, 12) + " " + pick(new int[] {1, 5, 2}, 4) + " " +
+        pick(new int[] {1, 2}, 2) + " " + pick(new int[0], 1) + " " + pairs(g, 3) + " " + pairs(g, 7) + " " +
+        pairs(new char[0], 4));
+  }
+}
+`)
+	wantText(t, source, "return (arg0[var2] & 2) != 0;", "return arg0[var2] > 2 ? 7 : 8;",
+		" = arg2 ? Long.numberOfLeadingZeros(")
+	wantNoText(t, source, "cappu:")
+}
+
 // `null` is of every reference type: `T x = null; ... x = get();` is one
 // variable, typed by the first real value, and `x = null` later does not begin
 // another one. Without a debug table the store's type was all a slot had to go
@@ -1655,9 +1707,10 @@ func TestDecompileKeepsANullStoreInItsVariable(t *testing.T) {
 // one beside it) means source cast it, and the cast is written back. On a
 // method of a call's result the `Object` is as likely a generic `T`, where the
 // cast would not compile against the parameterized type and its absence may
-// take another overload: that is a refusal. The receiver has to be the call's
-// own, not whatever a static call's arguments happen to sit on, and not a
-// `new`, which names its type arguments itself.
+// take another overload: the receiver is cast to the raw class the call names,
+// whose members are erased, so `(Object) null` is what they take (#75). The
+// receiver has to be the call's own, not whatever a static call's arguments
+// happen to sit on, and not a `new`, which names its type arguments itself.
 const nullArgSource = `import java.util.Optional;
 public class NullArg {
   static String v() { return String.valueOf((Object) null); }
@@ -1702,14 +1755,16 @@ func TestDecompileCastsANullArgumentOnlyWhereAnOverloadWouldTakeIt(t *testing.T)
 		"return use(foo(), String.valueOf((Object) null));",
 		"return foo() + String.valueOf((Object) null);",
 		"return new NullArg().bar((Object) null);",
+		"return ((Optional) arg0.find(\"k\")).orElse((Object) null);",
+		"return ((StringBuilder) arg0.append(foo())).append((Object) null).toString();",
+		"return ((NullArg) make()).bar((Object) null);",
 	} {
 		if !strings.Contains(source, want) {
 			t.Errorf("expected %q:\n%s", want, source)
 		}
 	}
-	// direct, underAppend and onCall: a null to a method of a call's result.
-	if count := strings.Count(source, "/* cappu: a null argument to a method of a call's result"); count != 3 {
-		t.Errorf("expected three refusals, got %d:\n%s", count, source)
+	if strings.Contains(source, "cappu:") {
+		t.Errorf("expected no refusal:\n%s", source)
 	}
 	again := filepath.Join(dir, "again")
 	compileWithJavacOn(t, again, "NullArg", source, dir)
@@ -1717,13 +1772,14 @@ func TestDecompileCastsANullArgumentOnlyWhereAnOverloadWouldTakeIt(t *testing.T)
   public static void main(String[] x) {
     System.out.println(NullArg.v() + " " + NullArg.o(java.util.Optional.empty()) + " " + NullArg.w() + " " + NullArg.s()
       + " " + NullArg.chained(java.util.Map.of("k", java.util.Optional.of("v"))) + " " + NullArg.underStatic() + " " + NullArg.underConcat()
-      + " " + new NullArg().onNew());
+      + " " + new NullArg().onNew() + " " + NullArg.direct(k -> java.util.Optional.empty()) + " " + NullArg.underAppend(new StringBuilder())
+      + " " + new NullArg().onCall());
   }
 }`
 	compileWithJavacOn(t, dir, "NullArgDriver", driver, dir)
 	expected := runJava(t, dir, "NullArgDriver")
 	actual := runJava(t, again+string(os.PathListSeparator)+dir, "NullArgDriver")
-	if actual != expected || actual != "null null null 1 v fnull fnull O\n" {
+	if actual != expected || actual != "null null null 1 v fnull fnull O null fnull O\n" {
 		t.Errorf("the decompiled class runs differently: %q vs %q", actual, expected)
 	}
 }
@@ -3854,17 +3910,86 @@ func TestDecompileWritesAMaterializedBooleanArrayIndexAsTheTernary(t *testing.T)
 
 // A `char`, `byte` or `short` post-increment is an `iload`/`iadd`/`i2c`/`istore`,
 // not an `iinc`: the store is a statement, so writing it in front of the value
-// already on the stack would make that value read the incremented one.
-func TestDecompileSaysWhenAnAssignmentHappensWhileTheVariableIsOnTheStack(t *testing.T) {
+// already on the stack would make that value read the incremented one. The
+// load on top of the stack is what `x++` leaves, as for an `iinc` (#75).
+func TestDecompileWritesANarrowPostIncrementUsedAsAValue(t *testing.T) {
 	source, err := Decompile(emitClassBytesNoDebug(t, "Narrow",
 		`public class Narrow { static int f(char c) { return g(c++, c); }`+
 			` static int g(int a, int b) { return a - b; } }`))
 	if err != nil {
 		t.Fatalf("decompile: %v", err)
 	}
-	if !strings.Contains(source, "cappu: an assignment to a variable that is already on the stack") {
-		t.Errorf("expected the assignment bail:\n%s", source)
-	}
+	wantText(t, source, "return g((int) arg0++, (int) arg0);")
+	source = roundTrip(t, "Narrows", `public class Narrows {
+  static int g(int a, int b) { return a * 1000 + b; }
+  static String cache(short start, int n) {
+    Short[] c = new Short[n];
+    short value = start;
+    for (int i = 0; i < n; i++) c[i] = Short.valueOf(value++);
+    return java.util.Arrays.toString(c) + value;
+  }
+  static int chars(char c) { return g(c++, c) + g(c--, c); }
+  static int bytes(byte b) { int r = g(b--, b); r += g(b++, b); return r + b; }
+  public static void main(String[] args) {
+    System.out.println(cache((short) -2, 4) + " " + chars('a') + " " + bytes((byte) -128));
+  }
+}
+`)
+	wantText(t, source, "Short.valueOf(var3++)", "g((int) arg0++, (int) arg0) + g((int) arg0--, (int) arg0)",
+		"g((int) arg0--, (int) arg0)", "g((int) arg0++, (int) arg0)")
+	wantNoText(t, source, "cappu:")
+}
+
+// A `long`, `float` or `double` post-increment used as a value is a load, a
+// `dup2` (`dup`), a constant one, an add or a subtract and a store: the copy
+// left on the stack is what `x++` leaves (#75).
+func TestDecompileWritesAWidePostIncrementUsedAsAValue(t *testing.T) {
+	source := roundTrip(t, "Wides", `public class Wides {
+  static double g(double a, double b) { return a * 1000 + b; }
+  static String cache(long start, int n) {
+    Long[] c = new Long[n];
+    long value = start;
+    for (int i = 0; i < n; i++) c[i] = Long.valueOf(value++);
+    return java.util.Arrays.toString(c) + value;
+  }
+  static double floats(float f) { return g(f++, f) + g(f--, f); }
+  static double doubles(double d) { double r = g(d--, d); r += g(d++, d); return r + d; }
+  public static void main(String[] args) {
+    System.out.println(cache(Long.MAX_VALUE - 1, 3) + " " + floats(1.5f) + " " + doubles(-0.5));
+  }
+}
+`)
+	wantText(t, source, "Long.valueOf(var4++)",
+		"g((double) arg0++, (double) arg0) + g((double) arg0--, (double) arg0)",
+		"g(arg0--, arg0)", "g(arg0++, arg0)")
+	wantNoText(t, source, "cappu:")
+}
+
+// A pre-increment used as a value is an `iinc` and a load of the variable
+// behind it. Where the variable was read before, into a value still on the
+// stack, the increment is no statement of its own: that read is written to
+// its left and still reads the old value (#75).
+func TestDecompileWritesAPreIncrementUsedAsAValue(t *testing.T) {
+	source := roundTrip(t, "Pre", `public class Pre {
+  static int hash(byte[] val) {
+    int h = 0;
+    int i = val.length;
+    while (i > 0) h += i * val[--i];
+    return h;
+  }
+  static int up(int[] a) {
+    int i = 0;
+    int s = 0;
+    while (i < a.length - 1) s += i * a[++i];
+    return s;
+  }
+  public static void main(String[] args) {
+    System.out.println(hash(new byte[] {1, 2, 3, 4}) + " " + up(new int[] {5, 6, 7, 8}));
+  }
+}
+`)
+	wantText(t, source, "var1 = var1 + var2 * arg0[--var2];", "var2 = var2 + var1 * arg0[++var1];")
+	wantNoText(t, source, "cappu:")
 }
 
 // An increment is not a value that may be written twice or moved - and it is

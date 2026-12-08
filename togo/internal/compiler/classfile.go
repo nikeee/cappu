@@ -126,6 +126,13 @@ type ClassFile struct {
 	// methods they are of - one table for the class and every class written
 	// inside it.
 	marks *lineMethods
+	// rawReceivers is set by methodParts around the pass that writes a null
+	// argument to a method of a call's result with the receiver cast to its
+	// raw class (callArguments).
+	rawReceivers bool
+	// nested are the classes InnerClasses lists, by their binary names with
+	// `.` between the packages (scopeOf), once read.
+	nested map[string]bool
 	// written are the classes whose bodies the file being written holds: the
 	// class at its top, the ones it declares and the anonymous ones read back
 	// where they were created. All of them share the list.

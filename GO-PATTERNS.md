@@ -1368,7 +1368,10 @@ for UnsupportedOperationException or a supertype, the catch-all of a
 `finally` that cannot complete normally, or a `finally` that calls
 System.exit, Runtime.exit or Runtime.halt before its rethrow): the program
 would go on in the handler, where the original never went, and compute a wrong
-value with no word of it. `caughtAround` sees only the method itself: a caller
+value with no word of it. A `finally` exits through a method of this class or
+one nested with it as well: `exitsTheProgram` follows those calls a few levels
+deep, and one past that counts as exiting (loud); a call into any other class
+is taken to return. `caughtAround` sees only the method itself: a caller
 that catches RuntimeException around a call of a body refused whole or in part
 swallows the throw just the same, so there the refusal is silent too. When the
 answer is no, the refusal is raised again for
@@ -1384,6 +1387,14 @@ otherwise show up as new errors in the sweep. `writtenInPart` refuses such a
 body whole: one that names anything but the class itself by a `$` name, or
 passes a lambda or method reference without its interface.
 
+The same bar holds for any rule that writes what used to be refused, since
+the bodies it lets through bring every gap they hold into the sweep. A null
+argument to a method of a call's result is written with the receiver cast to
+its raw class (`ClassFile.rawReceivers`) only in a second pass of a body the
+first pass refused for exactly that, and only when that pass writes the body
+whole and `writtenInPart` lets it through; otherwise the first pass's refusal
+stands. A body the first pass writes is never touched.
+
 ## Line mapping: markers in comments, carried over the formatter
 
 A debugger speaks the lines of the LineNumberTable of one method; the
@@ -1391,8 +1402,12 @@ decompiled text has others. The map is per method (`LineMap`, keyed by
 `MethodKey`: class, name, descriptor), since a lambda, an anonymous class's
 method and the outer method share a source line but not a table. Every `stmt`
 notes the pc it was written at (`stmt.Pc`, one more than the pc, zero for a
-brace), a statement written after its body - an `if`, a loop test, a `switch` -
-at the branch that opens it, a `break` or `continue` at its `goto`, and
+brace - but the `}` of a `synchronized`, at the `goto` past its handler, since
+javac puts the release on that line), a statement written after its body - an
+`if`, a loop test, a `switch` - at the branch that opens it, a `break` or
+`continue` at its `goto` (one that is a whole arm of an `if` at the `goto`
+the condition lands on, or else at the branch: never where the arm before it
+ended, `armPc`), and
 `bodyDecompiler.pc` goes back with the stack wherever a speculation is undone.
 `stmt.Upto` ends the tests folded into a condition, so every line of a
 condition that goes on over several lines is the `if` or loop that holds it.
@@ -1412,10 +1427,16 @@ statement that writes a lambda or an anonymous class claims their lines
 coarsely, and the markers inside put them on their own lines. Block lambdas
 and the methods of an anonymous class are marked inside; its constructor and
 initializer blocks are not, since the heuristics that read them back would see
-the markers. Enum constants carry the lines of `<clinit>` that build them. A
+the markers. Enum constants carry the lines of `<clinit>` that build them (a
+line several are built on, the first's). A
 body refused whole maps every line to its throw, a refused part its lines to
-the part's throw. A method the text leaves out (a bridge, `values`, a record
-accessor, an implicit constructor) has no lines rather than a guess.
+the part's throw, and so do the lambdas and the local and anonymous classes
+created in them, which the text writes nowhere (`madeLines`, following what
+those create in turn). A method the text leaves out (a bridge, one of an anonymous
+class too, `values`, a record accessor, an implicit constructor) has no lines
+rather than a guess - except an anonymous class's constructor, whose lines
+are the statement that creates it (`classLines`, which skips the bridges and
+the other methods javac made up, but not a lambda's).
 
 The formatter counts a comment where it wraps a line, so formatting the marked
 text gives other line breaks, and reflows string literals at other `" + "`
@@ -1603,3 +1624,17 @@ on PATH whenever that JDK is one of those releases (a subset check, so every
 leg of the CI matrix that has jmods runs it) and `UPDATE_BASELINES=1` merges
 that JDK in. And the code refuses to answer from it for a class file newer
 than its newest release, as it does for a class the table does not list.
+
+## Nested class names: from InnerClasses, never from the `$`
+
+`$` is a legal character of any class name, so `lib/Lib$Gen` may be a
+top-level class as well as a member of `Lib`. Only the InnerClasses attribute
+tells them apart: javac lists there every nested class a class file names.
+The decompiler writes a `$` as a `.` only before a class that list holds
+(`sourceTypeText`, through the `typeScope` every type rendering takes), and
+the simple-name pass cuts the top-level class out of a name at the same place
+(`namedClasses`). The list is the one of the class file whose constant pool
+holds the name: the supertypes of an anonymous class are listed in the
+anonymous class's own, not in the one of the class that creates it, so its
+`new Super() {` is written with both (`typeScope.with`). A class file without
+InnerClasses has nothing to go by, and there the `$` still splits.

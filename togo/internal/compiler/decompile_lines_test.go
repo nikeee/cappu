@@ -244,6 +244,20 @@ func TestDecompileMapsAJumpToItsStatement(t *testing.T) {
     }
     return n;
   }
+  static int tern(double x, double y, boolean p) {
+    int g = 0;
+    while (x != 0.0) {
+      if (++g > 6) break;
+      if (!(p ? x + g > y : x >= y)) {
+        break;
+      }
+      for (;;) {
+        if (++g > 6) break;
+        System.out.println(g);
+      }
+    }
+    return g;
+  }
 }
 `})
 	b := readClass(t, classes, "Jumps")
@@ -262,6 +276,8 @@ func TestDecompileMapsAJumpToItsStatement(t *testing.T) {
 		34: "+ ",       // the jump back: the statement before it
 		41: "\"bad\"",  // the catch head: the first statement of the clause
 		46: "parseInt", // the way out past the finally: the statement before it
+		// The `break` a test of the condition lands on, past the arm before it.
+		54: "break;",
 	})
 }
 
@@ -306,7 +322,9 @@ func TestDecompileMapsAConditionToItsStatement(t *testing.T) {
 
 // A body refused whole maps every line of it to the throw that stands in for
 // it; one written around a refused part maps the lines of the part to the
-// part's throw and the rest to what is written.
+// part's throw and the rest to what is written. The lambdas and the local and
+// anonymous classes in what is refused, which the text writes nowhere, go to
+// the throw too.
 func TestDecompileMapsARefusedBodyToItsThrow(t *testing.T) {
 	classes := compileJava(t, map[string]string{"Refused.java": `public class Refused {
   static int whole(int[] a) {
@@ -331,6 +349,25 @@ func TestDecompileMapsARefusedBodyToItsThrow(t *testing.T) {
     }
     return sum * 3;
   }
+  static int made(int[] a) {
+    int sum = 0;
+    for (int x : a) sum += x;
+    int r;
+    if (sum > 100) {
+      class Four { int of(int v) { return 4 * v; } }
+      java.util.function.IntUnaryOperator f = v -> {
+        java.util.function.IntSupplier w = () -> v + 1;
+        return w.getAsInt() * 2;
+      };
+      Object o = new Object() {
+        public String toString() { return "o"; }
+      };
+      r = f.applyAsInt(new Four().of(sum)) + o.hashCode();
+    } else {
+      r = -1;
+    }
+    return r + sum;
+  }
 }
 `})
 	b := readClass(t, classes, "Refused")
@@ -345,6 +382,102 @@ func TestDecompileMapsARefusedBodyToItsThrow(t *testing.T) {
 	wantMappedLines(t, text, methodMap(lines, "Refused", "part"), map[int]string{
 		15: "== null", 16: "= 0;", 20: "part not decompiled", 22: "* 3;",
 	})
+	wantMappedLines(t, text, methodMap(lines, "Refused$1Thrice", "of"), map[int]string{7: refused})
+	wantMappedLines(t, text, methodMap(lines, "Refused$1Twice", "of"), map[int]string{19: "part not decompiled"})
+	wantMappedLines(t, text, methodMap(lines, "Refused", "made"), map[int]string{25: refused, 37: refused})
+	wantMappedLines(t, text, methodMap(lines, "Refused$1Four", "of"), map[int]string{29: refused})
+	wantMappedLines(t, text, methodMap(lines, "Refused", "lambda$made$"), map[int]string{31: refused, 32: refused})
+	// The lambda inside that lambda too, whichever number javac gives each.
+	made := 0
+	for key, of := range lines {
+		if key.Class == "Refused" && strings.HasPrefix(key.Name, "lambda$made$") {
+			made++
+			wantMappedLines(t, text, of, map[int]string{31: refused})
+		}
+	}
+	if made != 2 {
+		t.Errorf("%d lambdas of made have lines, want 2: %v", made, lines)
+	}
+	wantMappedLines(t, text, classMap(lines, "Refused$1"), map[int]string{34: refused, 35: refused})
+}
+
+// The statement that creates an anonymous class holds the lines of its
+// constructor, which the text leaves out - not those of the bridge javac
+// writes for its generic method, or a breakpoint on that line binds there.
+func TestDecompileMapsNoBridgeOfAnAnonymousClass(t *testing.T) {
+	classes := compileJava(t, map[string]string{"Anon6.java": `import java.util.function.Supplier;
+
+public class Anon6 {
+  static String make(int n) {
+    int k = n * 2;
+    Supplier<String> s = new Supplier<String>() {
+      String prefix = "v";
+      public String get() {
+        return prefix + k;
+      }
+    };
+    return s.get();
+  }
+}
+`})
+	b := readClass(t, classes, "Anon6")
+	text, lines, err := DecompileMapped(b, SiblingsBeside(filepath.Join(classes, "Anon6.class"), "Anon6"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bridge, ok := lines[MethodKey{"Anon6$1", "get", "()Ljava/lang/Object;"}]; ok {
+		t.Errorf("the bridge of the anonymous class has lines: %v\n%s", bridge, text)
+	}
+	wantMappedLines(t, text, lines[MethodKey{"Anon6$1", "<init>", "(I)V"}], map[int]string{6: "new Supplier"})
+	wantMappedLines(t, text, lines[MethodKey{"Anon6$1", "get", "()Ljava/lang/String;"}], map[int]string{9: "return "})
+}
+
+// The line that closes a `synchronized` block, where javac releases the
+// monitor on the way out, maps to the `}` that closes it - not to the
+// statement after it, which has not run yet.
+func TestDecompileMapsTheEndOfASynchronizedBlockToItsBrace(t *testing.T) {
+	classes := compileJava(t, map[string]string{"Sync.java": `public class Sync {
+  static int sync(Object lock, int k) {
+    synchronized (lock) {
+      k++;
+      if (k > 3) {
+        return k;
+      }
+    }
+    return -k;
+  }
+}
+`})
+	b := readClass(t, classes, "Sync")
+	text, lines, err := DecompileMapped(b, SiblingsBeside(filepath.Join(classes, "Sync.class"), "Sync"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sync := methodMap(lines, "Sync", "sync")
+	wantMappedLines(t, text, sync, map[int]string{3: "synchronized (", 4: "++", 9: "return -"})
+	output := strings.Split(text, "\n")
+	if at := sync[8]; at < 1 || at >= len(output) || strings.TrimSpace(output[at-1]) != "}" ||
+		!strings.Contains(output[at], "return -") {
+		t.Errorf("line 8 maps to %d, want the `}` before `return -`:\n%s", at, text)
+	}
+}
+
+// Enum constants declared on one line map it to the first of them, as any
+// other line goes to the first statement written on it - also where the
+// text puts them on lines of their own, as a body in between does.
+func TestDecompileMapsEnumConstantsOnOneLineToTheFirst(t *testing.T) {
+	classes := compileJava(t, map[string]string{"Hue.java": `public enum Hue {
+  RED, GREEN { int w() { return 2; } }, BLUE;
+  int w() { return 1; }
+}
+`})
+	b := readClass(t, classes, "Hue")
+	text, lines, err := DecompileMapped(b, SiblingsBeside(filepath.Join(classes, "Hue.class"), "Hue"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantMappedLines(t, text, methodMap(lines, "Hue", "<clinit>"), map[int]string{2: "RED"})
+	wantMappedLines(t, text, methodMap(lines, "Hue$1", "w"), map[int]string{2: "return 2;"})
 }
 
 // The markers survive a formatter that moves them around: one left alone on
