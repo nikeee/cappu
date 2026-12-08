@@ -601,7 +601,8 @@ func (s *Server) onCodeLens(params json.RawMessage) (any, *lsp.ResponseError) {
 	}
 	var out []lsp.CodeLens
 	// Run and Debug start the class through the client (a cappu dap launch);
-	// Run test runs `cappu test --class <class>` or `--method <class>#<method>`.
+	// Run test runs `cappu test --class <class>` or `--method <class>#<method>`,
+	// Debug test the same tests under the debugger (a cappu dap test launch).
 	main, test := s.runLensPlaces(p.TextDocument.URI)
 	for _, entry := range services.GetRunLenses(s.program, sourceFile) {
 		r := s.rangeOf(entry.Name)
@@ -615,9 +616,9 @@ func (s *Server) onCodeLens(params json.RawMessage) (any, *lsp.ResponseError) {
 			}
 		case !test:
 		case entry.Method == "":
-			out = append(out, lens("Run test", "cappu.runTest", entry.Class))
+			out = append(out, lens("Run test", "cappu.runTest", entry.Class), lens("Debug test", "cappu.debugTest", entry.Class))
 		default:
-			out = append(out, lens("Run test", "cappu.runTest", entry.Class, entry.Method))
+			out = append(out, lens("Run test", "cappu.runTest", entry.Class, entry.Method), lens("Debug test", "cappu.debugTest", entry.Class, entry.Method))
 		}
 	}
 	for _, entry := range services.GetCodeLenses(s.program, s.checker, sourceFile) {

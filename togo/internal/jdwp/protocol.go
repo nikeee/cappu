@@ -94,6 +94,7 @@ const (
 	VMResume             byte = 9
 	VMExit               byte = 10
 	VMCreateString       byte = 11
+	VMClassPaths         byte = 13
 )
 
 // ReferenceType commands.

@@ -461,7 +461,8 @@ Seeded from tsgo; not yet exercised here.
   erasure, an unresolved type matches nothing, a private method of a
   supertype is no member, and every item reads its own `@Deprecated`.
 - **A code lens command is the client's.** The server only names it
-  (`cappu.run`, `cappu.debug`, `cappu.runTest`, `cappu.showReferences`) with
+  (`cappu.run`, `cappu.debug`, `cappu.runTest`, `cappu.debugTest`,
+  `cappu.showReferences`) with
   plain JSON arguments (the document URI first); the VS Code extension
   registers and contributes each, turning the arguments into what VS Code
   wants (a `cappu` launch configuration, a task running `cappu test`: a
@@ -617,6 +618,37 @@ stay byte-comparable, like the LSP pair.
   events that arrive before `OnEvent` is registered. The same goes for a
   `configurationDone` that arrives before `launch`. `terminated` is sent only
   by the wait on the process, after the output is drained, never on `VMDeath`.
+- **Attach: a running VM sends no start event and needs no resume.** A JVM
+  started with `suspend=y` sends `VMStart` after the handshake, like a
+  launched one; one started with `suspend=n` and attached to later sends
+  none. The session does not tell them apart: `configurationDone` waits for
+  the start event as after a launch, which for a running VM never comes. A
+  resume there would be wrong anyway: it is VM-wide and would take away the
+  suspension of a breakpoint hit between the attach and `configurationDone`.
+  `disconnect` sends `VirtualMachine.Dispose` in place of `Exit`: the agent
+  clears the event requests and resumes the threads the debugger suspended,
+  as often as needed. The dial and the handshake get a deadline, since a port
+  that accepts but does not speak JDWP leaves the handshake read waiting
+  forever. That wait runs off the request loop (`RespondLater`), which
+  handles one request at a time: a `disconnect` meanwhile cancels its
+  context, which ends the dial and, through `context.AfterFunc`, the
+  handshake read (a deadline of now). A connection that lands all the same
+  gets what the disconnect asked for: `Dispose`, or `Exit` for
+  `terminateDebuggee`. `terminated` follows `Client.Done`, as
+  for a program in a terminal.
+- **A test launch builds like `cappu test`, in a tree of its own.** `cappu
+  test`, the Run test lens and the build server wipe `.cappu/test-build`
+  (`CompileTests` removes `test-classes` first) while a debuggee would run
+  from it, so the test launch passes `DebugTestConfig(cfg)`, a copy of the
+  config whose `TestBuildDir` (no JSON field) is
+  `.cappu/debug-build/test-build`; every path of the `testing` package
+  follows it, and `cappu clean` removes it with `debug-build`. The main
+  classes go to its `classes` through `compile.RunCompile` (resources and
+  annotation processors as for `cappu test`), with `Options.DebugInfo`, which
+  also forces javac like every debug build; the test classes through
+  `testing.CompileTests` with `-g:source,lines,vars` in front. Frames of test
+  classes find their source because `sourcePathForClass` looks in
+  `src/test/java` after the `sourcePaths`.
 - **`StdoutPipe`/`Wait` ordering:** the debuggee's stdout/stderr are pumped to DAP
   `output` events by two goroutines; a `sync.WaitGroup` waits for both to hit EOF
   **before** `cmd.Wait()` (Go forbids `Wait` before pipe reads complete).
@@ -661,6 +693,37 @@ stay byte-comparable, like the LSP pair.
   `-g` and `-g:<kinds>` as two options, and `-g:none` or `-g:lines` among
   `javacOptions` beats a plain `-g` in either order. The debug build passes
   the spelled-out form, which wins in either order.
+- **A frame outside the project gets a `sourceReference`.** `sourcePathForClass`
+  finds files under the source roots (the source paths, `src/test/java` and
+  the processors' generated sources), by package path or, since javac does
+  not insist on it, by file name and `package` declaration (an index of the
+  roots built once); for anything else `librarySourceOf` hands out one
+  reference per top-level class and session, and the `source` request reads
+  the text lazily. A class in one of the project's own class directories (the
+  debug build's, the test launch's, `cappu test`'s and `cappu run`'s, compared
+  with symlinks resolved) is never decompiled: when its file is not found it
+  has no source, not a stand-in with other lines. After an attach the class path is the entries of
+  the VM's (`VirtualMachine.ClassPaths`, relative entries below its
+  `user.dir`) that exist here when the host is a loopback one, which a
+  container's forwarded port or an ssh tunnel also is, then the project's test
+  class path; every jar holding a class is asked for a sources jar before the
+  first is decompiled, as a fat jar maps to no package; and the adapter's JDK
+  serves JDK sources only when its `release` file's `JAVA_VERSION` is the
+  version `VirtualMachine.Version` reports, which is `java.version`, not
+  `java.vm.version` (both cut at the first `+` or `-`). JDK 8 has neither
+  `lib/src.zip` nor `jmods/`: its frames get no source. The class's jar comes
+  from an index of every class-path jar's entries, built once
+  (`zip.OpenReader` reads only the central directory), not from opening jars
+  per frame. A jar maps to its locked package
+  by the path `cappu install` gives it, the package to its sources jar by
+  `install.StorePathFor` with the `sources` classifier; nothing is fetched. A
+  JDK's `src.zip` keeps each file below its module's directory since JDK 9, so
+  its entries are indexed by the path after a dot-named first segment. The
+  class reader and the decompiler run on whatever a jar holds, and `dap.Conn`
+  recovers no handler's panic: one while reading the text is the `source`
+  request's error, one while finding it (in `stackTrace`) means no source
+  (`recover` in `librarySource.read` and `findLibrarySource`), as in the MCP
+  `decompile` tool.
 - **`ThreadReference.Frames` rejects a range past the stack** (INVALID_INDEX, INVALID_LENGTH),
   so `stackTrace` paging asks `FrameCount` first and clamps `startFrame` /
   `levels` to it; the count is also `totalFrames`.

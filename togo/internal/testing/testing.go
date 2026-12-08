@@ -30,23 +30,29 @@ import (
 	"github.com/nikeee/cappu/internal/sources"
 )
 
-// testBuildRoot is derived build state under .cappu (gitignored via /.cappu/).
-const testBuildRoot = ".cappu/test-build"
+// testBuildRoot is derived build state under .cappu (gitignored via /.cappu/):
+// .cappu/test-build unless cfg.TestBuildDir says otherwise.
+func testBuildRoot(cfg *config.Config) string {
+	if cfg.TestBuildDir != "" {
+		return cfg.TestBuildDir
+	}
+	return ".cappu/test-build"
+}
 
 // MainClassesDir is where the project's main classes compile to for a test run.
 func MainClassesDir(cfg *config.Config) string {
-	return cfg.ResolvePath(filepath.Join(testBuildRoot, "classes"))
+	return cfg.ResolvePath(filepath.Join(testBuildRoot(cfg), "classes"))
 }
 
 // TestClassesDir is where the compiled test classes go.
 func TestClassesDir(cfg *config.Config) string {
-	return cfg.ResolvePath(filepath.Join(testBuildRoot, "test-classes"))
+	return cfg.ResolvePath(filepath.Join(testBuildRoot(cfg), "test-classes"))
 }
 
 // GeneratedTestSourcesDir is where the testAnnotationProcessor jars write
 // their sources (javac's -s) during the test compile.
 func GeneratedTestSourcesDir(cfg *config.Config) string {
-	return cfg.ResolvePath(filepath.Join(testBuildRoot, "generated-sources"))
+	return cfg.ResolvePath(filepath.Join(testBuildRoot(cfg), "generated-sources"))
 }
 
 // FindTestSources lists all .java files under src/test/java.
@@ -111,8 +117,9 @@ func CompileTestsArgs(cfg *config.Config, sources []string) []string {
 // test-classes dir is wiped first so a since-deleted test cannot still be
 // discovered by --scan-class-path, and so is the generated test sources dir.
 // The end of ctx kills javac, and whatever it wrote is removed with the dirs.
+// javacArgs go before the build's own (the debugger's -g:source,lines,vars).
 // Port of compileTests.
-func CompileTests(ctx context.Context, cfg *config.Config, testSources []string) []javacdiag.CompileDiagnostic {
+func CompileTests(ctx context.Context, cfg *config.Config, testSources []string, javacArgs ...string) []javacdiag.CompileDiagnostic {
 	dir, generated := TestClassesDir(cfg), GeneratedTestSourcesDir(cfg)
 	_ = os.RemoveAll(dir)
 	_ = os.RemoveAll(generated)
@@ -121,7 +128,7 @@ func CompileTests(ctx context.Context, cfg *config.Config, testSources []string)
 		_ = os.MkdirAll(generated, 0o755) // javac does not create -s
 	}
 	javac := build.Javac(cfg)
-	cmd := exec.CommandContext(ctx, javac, CompileTestsArgs(cfg, testSources)...)
+	cmd := exec.CommandContext(ctx, javac, slices.Concat(javacArgs, CompileTestsArgs(cfg, testSources))...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	cmd.WaitDelay = time.Second // a wrapper's child may hold stderr past the kill
@@ -337,7 +344,7 @@ public class CappuFailFastListener implements TestExecutionListener {
 
 // failFastDir holds the compiled fail-fast listener and its service entry.
 func failFastDir(cfg *config.Config) string {
-	return cfg.ResolvePath(filepath.Join(testBuildRoot, "fail-fast"))
+	return cfg.ResolvePath(filepath.Join(testBuildRoot(cfg), "fail-fast"))
 }
 
 // PrepareFailFast compiles the fail-fast listener against the launcher jar and

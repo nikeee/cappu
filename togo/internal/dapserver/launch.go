@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 )
 
@@ -39,21 +40,12 @@ type LaunchOptions struct {
 	Cwd         string
 }
 
-// DebuggeeJavaArgs is the full java argument vector: the JDWP agent, then the
-// caller's JVM args, then classpath and main class, then program args. Pure (no
-// spawning) so the ordering is unit-testable. Port of debuggeeJavaArgs.
-func DebuggeeJavaArgs(classPath, mainClass string, opts LaunchOptions) []string {
-	return javaArgs(jdwpAgentArg, classPath, mainClass, opts)
-}
-
-// javaArgs is the java argument vector with the given JDWP agent argument
-// first, or without one when agent is "".
-func javaArgs(agent, classPath, mainClass string, opts LaunchOptions) []string {
-	var args []string
-	if agent != "" {
-		args = append(args, agent)
-	}
-	args = append(args, opts.VMArgs...)
+// javaArgs is the java argument vector of the program, without a JDWP agent:
+// the caller's JVM args, then classpath and main class, then program args.
+// Pure (no spawning) so the ordering is unit-testable. Port of
+// debuggeeJavaArgs.
+func javaArgs(classPath, mainClass string, opts LaunchOptions) []string {
+	args := slices.Clone(opts.VMArgs)
 	args = append(args, "-cp", classPath, mainClass)
 	return append(args, opts.ProgramArgs...)
 }
@@ -70,8 +62,10 @@ func terminalAgentArg(port int, suspend bool) string {
 	return fmt.Sprintf("-agentlib:jdwp=transport=dt_socket,server=n,suspend=%s,address=127.0.0.1:%d", s, port)
 }
 
-func LaunchUnderJdwp(java, classPath, mainClass string, opts LaunchOptions) (*Launched, error) {
-	launched, err := startJava(java, DebuggeeJavaArgs(classPath, mainClass, opts), opts)
+// LaunchUnderJdwp starts java with the JDWP agent in front of args, the java
+// arguments of the program (javaArgs without an agent).
+func LaunchUnderJdwp(java string, args []string, opts LaunchOptions) (*Launched, error) {
+	launched, err := startJava(java, append([]string{jdwpAgentArg}, args...), opts)
 	if err != nil {
 		return nil, err
 	}
@@ -90,8 +84,8 @@ func LaunchUnderJdwp(java, classPath, mainClass string, opts LaunchOptions) (*La
 
 // LaunchPlain starts the program without the JDWP agent, for a run without
 // debugging. Port stays 0.
-func LaunchPlain(java, classPath, mainClass string, opts LaunchOptions) (*Launched, error) {
-	return startJava(java, javaArgs("", classPath, mainClass, opts), opts)
+func LaunchPlain(java string, args []string, opts LaunchOptions) (*Launched, error) {
+	return startJava(java, args, opts)
 }
 
 // startJava starts java with its stdout and stderr piped.

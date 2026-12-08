@@ -95,13 +95,9 @@ public class GenProcessor extends AbstractProcessor {
 }
 `
 
-// A project that only compiles with its annotation processor can be debugged:
-// the debug build runs javac with the build's -processorpath and -s.
-func TestDebugLaunchRunsAnnotationProcessors(t *testing.T) {
-	if _, err := exec.LookPath("javac"); err != nil {
-		t.Skip("javac not on PATH")
-	}
-	dir := t.TempDir()
+// genProcessorJar is the jar of processorSource, which generates gen.Greeting.
+func genProcessorJar(t *testing.T) []byte {
+	t.Helper()
 	work := t.TempDir()
 	src := filepath.Join(work, "GenProcessor.java")
 	if err := os.WriteFile(src, []byte(processorSource), 0o644); err != nil {
@@ -114,13 +110,22 @@ func TestDebugLaunchRunsAnnotationProcessors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	jar := compiler.WriteZip([]compiler.ZipEntryInput{
+	return compiler.WriteZip([]compiler.ZipEntryInput{
 		{Name: "META-INF/services/javax.annotation.processing.Processor", Bytes: []byte("GenProcessor\n")},
 		{Name: "GenProcessor.class", Bytes: classBytes},
 	})
+}
+
+// A project that only compiles with its annotation processor can be debugged:
+// the debug build runs javac with the build's -processorpath and -s.
+func TestDebugLaunchRunsAnnotationProcessors(t *testing.T) {
+	if _, err := exec.LookPath("javac"); err != nil {
+		t.Skip("javac not on PATH")
+	}
+	dir := t.TempDir()
 	writeFiles(t, dir, map[string]string{
 		"cappu.json":                    `{}`,
-		".cappu/lib/processors/gen.jar": string(jar),
+		".cappu/lib/processors/gen.jar": string(genProcessorJar(t)),
 		"src/main/java/app/M.java": `package app;
 public class M {
   public static void main(String[] a) {

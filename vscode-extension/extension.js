@@ -8,6 +8,7 @@ import {
   mainConfiguration,
   resolveConfiguration,
   resolveCwd,
+  testConfiguration,
   testTask,
 } from "./debugConfiguration.js";
 
@@ -36,8 +37,9 @@ export function activate(context) {
       { scheme: "file", language: "json", pattern: "**/cappu.json" },
       { scheme: "file", language: "jsonc", pattern: "**/cappu.json" },
     ],
-    // The run lenses' commands (cappu.run, cappu.debug, cappu.runTest) are
-    // registered below; the server sends those lenses only on request.
+    // The run lenses' commands (cappu.run, cappu.debug, cappu.runTest,
+    // cappu.debugTest) are registered below; the server sends those lenses
+    // only on request.
     initializationOptions: { runLenses: true },
   };
 
@@ -64,7 +66,7 @@ export function activate(context) {
 
   // The run lenses: Run and Debug launch the main class through the cappu
   // debugger (Run without debugging), Run test runs `cappu test` for the class
-  // or method as a task.
+  // or method as a task, Debug test launches those tests under the debugger.
   const startMain = (uri, mainClass, noDebug) => {
     const file = vscode.Uri.parse(uri);
     return vscode.debug.startDebugging(
@@ -85,6 +87,13 @@ export function activate(context) {
       const folder = vscode.workspace.getWorkspaceFolder(file);
       return vscode.tasks.executeTask(
         testTask(vscode, cappu, file.fsPath, folder, testClass, method),
+      );
+    }),
+    vscode.commands.registerCommand("cappu.debugTest", (uri, testClass, method) => {
+      const file = vscode.Uri.parse(uri);
+      return vscode.debug.startDebugging(
+        vscode.workspace.getWorkspaceFolder(file),
+        testConfiguration(file.fsPath, testClass, method),
       );
     }),
   );

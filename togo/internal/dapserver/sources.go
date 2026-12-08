@@ -1,0 +1,387 @@
+package dapserver
+
+// The source of a frame outside the project's source paths (issue #63): a
+// class of a dependency or of the JDK. Its frames get a source with a
+// sourceReference, and the `source` request serves the text: a dependency's
+// from its -sources.jar when the package store holds one, a JDK class's from
+// the JDK's lib/src.zip, any other from cappu's decompiler. The lines of
+// decompiled text are not the class's own (#78).
+
+import (
+	"archive/zip"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/nikeee/cappu/internal/cli"
+	"github.com/nikeee/cappu/internal/compiler"
+	"github.com/nikeee/cappu/internal/config"
+	"github.com/nikeee/cappu/internal/dap"
+	"github.com/nikeee/cappu/internal/install"
+	"github.com/nikeee/cappu/internal/jdwp"
+	"github.com/nikeee/cappu/internal/lockfile"
+	jtest "github.com/nikeee/cappu/internal/testing"
+)
+
+// librarySource is where the text of one top-level class comes from: an entry
+// of a zip (a -sources.jar or src.zip), else the class to decompile.
+type librarySource struct {
+	name    string // the file name, "ArrayList.java"
+	archive string
+	entry   string
+	class   func() ([]byte, compiler.Siblings)
+	content string // read on the first source request
+}
+
+// librarySourceOf is the source of a frame in a class outside the project, by
+// reference; nil when there is none. A class's source is looked up once per
+// session, and the frames of a class and its nested classes share one
+// reference. Caller holds s.mu.
+func (s *Session) librarySourceOf(classID uint64, fqcn string) *dap.Source {
+	top := strings.SplitN(fqcn, "$", 2)[0]
+	ref, known := s.sourceRefByClass[top]
+	if !known {
+		binary := strings.ReplaceAll(top, ".", "/")
+		rel := binary + ".java"
+		if name := s.sourceFile(classID); name != "" {
+			rel = path.Join(path.Dir(rel), name)
+		}
+		if src, ok := s.findLibrarySource(binary, rel); ok {
+			s.sourceRefs = append(s.sourceRefs, src)
+			ref = len(s.sourceRefs)
+		}
+		s.sourceRefByClass[top] = ref
+	}
+	if ref == 0 {
+		return nil
+	}
+	src := &dap.Source{Name: s.sourceRefs[ref-1].name, SourceReference: ref, PresentationHint: "deemphasize"}
+	if s.sourceRefs[ref-1].class != nil {
+		src.Origin = "decompiled" // its lines are not the frame's (#78)
+	}
+	return src
+}
+
+// findLibrarySource finds the text of the top-level class binary, whose
+// source file is rel within its source tree: in the class path the program
+// runs with, then in the JDK. What it reads (jars, jmods, the VM's answers) is
+// not the adapter's: a panic there means no source, not a dead adapter.
+func (s *Session) findLibrarySource(binary, rel string) (src librarySource, ok bool) {
+	defer func() {
+		if recover() != nil {
+			src, ok = librarySource{}, false
+		}
+	}()
+	src = librarySource{name: path.Base(rel)}
+	if s.attached && s.classPath == nil {
+		s.classPath = s.attachedClassPath()
+	}
+	if jars := s.jarsOf(binary); len(jars) > 0 {
+		// Any jar's sources jar: the first jar can be one no package maps to
+		// (a fat jar the attached VM runs), the project's own has one.
+		for _, jar := range jars {
+			if sources := sourcesJar(s.cfg, jar); sources != "" && zipHas(sources, rel) {
+				src.archive, src.entry = sources, rel
+				return src, true
+			}
+		}
+		jar := jars[0]
+		release := 0
+		if s.cfg.CompilerOptions.Release != nil {
+			release = *s.cfg.CompilerOptions.Release
+		}
+		src.class = func() ([]byte, compiler.Siblings) {
+			data, err := os.ReadFile(jar)
+			if err != nil {
+				return nil, nil
+			}
+			opened, err := compiler.OpenJar(data, release)
+			if err != nil {
+				return nil, nil
+			}
+			b, _ := opened.Read(binary)
+			return b, opened.Read
+		}
+		return src, true
+	}
+	for _, dir := range s.classPath {
+		if strings.HasSuffix(dir, ".jar") {
+			continue
+		}
+		file := filepath.Join(dir, filepath.FromSlash(binary)+".class")
+		b, err := os.ReadFile(file)
+		if err != nil {
+			continue
+		}
+		if s.isProjectOutput(dir) {
+			// Compiled from a source of the project that sourcePathForClass did
+			// not find: no text rather than a decompiled stand-in.
+			return src, false
+		}
+		src.class = func() ([]byte, compiler.Siblings) { return b, compiler.SiblingsBeside(file, binary) }
+		return src, true
+	}
+	home := s.jdkHome()
+	if home == "" {
+		return src, false
+	}
+	if s.jdkSources == nil {
+		s.jdkSources = jdkSourceEntries(filepath.Join(home, "lib", "src.zip"))
+	}
+	if entry := s.jdkSources[rel]; entry != "" {
+		src.archive, src.entry = filepath.Join(home, "lib", "src.zip"), entry
+		return src, true
+	}
+	if s.jdkImage == nil {
+		s.jdkImage = compiler.NewJdkImage(home)
+	}
+	if s.jdkImage == nil {
+		return src, false
+	}
+	family := s.jdkImage.ReadClassFamily(binary)
+	if family == nil {
+		return src, false
+	}
+	src.class = func() ([]byte, compiler.Siblings) {
+		byName := map[string][]byte{}
+		for _, b := range family {
+			if read, err := compiler.ReadClassFile(b); err == nil {
+				byName[read.ThisClass] = b
+			}
+		}
+		return family[0], func(name string) ([]byte, bool) { b, ok := byName[name]; return b, ok }
+	}
+	return src, true
+}
+
+// attachedClassPath is the class path of the VM the session attached to: the
+// entries of its own (VirtualMachine.ClassPaths) that are on this machine when
+// it is attached through a loopback port, then the project's test run's,
+// which stands in for the rest. A loopback port can lead elsewhere (a
+// container behind a forwarded port, an ssh tunnel), whose paths are not ours.
+func (s *Session) attachedClassPath() []string {
+	var classPath []string
+	if s.attachLocal {
+		if base, entries, err := jdwp.ClassPaths(s.client); err == nil {
+			for _, entry := range entries {
+				if !filepath.IsAbs(entry) {
+					entry = filepath.Join(base, entry)
+				}
+				if _, err := os.Stat(entry); err == nil {
+					classPath = append(classPath, entry)
+				}
+			}
+		}
+	}
+	return append(classPath, jtest.TestRuntimeClassPath(s.cfg)...)
+}
+
+// isProjectOutput reports whether dir is a class directory the project's
+// sources compile to: the debug build's, the test launch's, `cappu test`'s (an
+// attach stands in the latter's class path) or `cappu run`'s (an attached VM
+// can run from it), by any path to it.
+func (s *Session) isProjectOutput(dir string) bool {
+	real := func(path string) string {
+		if resolved, err := filepath.EvalSymlinks(path); err == nil {
+			return resolved
+		}
+		return filepath.Clean(path)
+	}
+	dir = real(dir)
+	testCfg := DebugTestConfig(s.cfg)
+	for _, out := range []string{DebugClassesDir(s.cfg), jtest.MainClassesDir(testCfg), jtest.TestClassesDir(testCfg), jtest.MainClassesDir(s.cfg), jtest.TestClassesDir(s.cfg), cli.RunClassesDir(s.cfg)} {
+		if real(out) == dir {
+			return true
+		}
+	}
+	return false
+}
+
+// jarsOf are the jars of the class path that hold the class binary, in class
+// path order. The classes of every jar are indexed on first use.
+func (s *Session) jarsOf(binary string) []string {
+	if s.classJars == nil {
+		s.classJars = map[string][]string{}
+		for _, entry := range s.classPath {
+			if !strings.HasSuffix(entry, ".jar") {
+				continue
+			}
+			r, err := zip.OpenReader(entry)
+			if err != nil {
+				continue
+			}
+			for _, f := range r.File {
+				if name, ok := strings.CutSuffix(f.Name, ".class"); ok && !slices.Contains(s.classJars[name], entry) {
+					s.classJars[name] = append(s.classJars[name], entry)
+				}
+			}
+			_ = r.Close()
+		}
+	}
+	return s.classJars[binary]
+}
+
+// sourcesJar is the -sources.jar in the package store of the locked package
+// that `cappu install` installed as jar, "" when the store has none.
+func sourcesJar(cfg *config.Config, jar string) string {
+	lock := lockfile.Read(cfg)
+	if lock == nil {
+		return ""
+	}
+	for _, installed := range []struct {
+		dir      string
+		packages []lockfile.LockedPackage
+	}{
+		{config.DefaultClassPath, lock.Packages},
+		{config.DefaultCompileOnlyPath, lock.CompileOnlyPackages},
+		{config.DefaultRuntimeOnlyPath, lock.RuntimeOnlyPackages},
+		{config.DefaultTestClassPath, lock.TestPackages},
+	} {
+		for _, pkg := range installed.packages {
+			c := pkg.Coords()
+			if filepath.Join(cfg.ResolvePath(installed.dir), c.ArtifactJarName()) != jar {
+				continue
+			}
+			if path, ok := install.StorePathFor(c.GAV().WithClassifier("sources")); ok {
+				if _, err := os.Stat(path); err == nil {
+					return path
+				}
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
+// jdkHome is the JDK the program runs on as far as the adapter can tell: the
+// one it starts java from. After an attach only when its version (the release
+// file's JAVA_VERSION) is the VM's: the sources of another one have other
+// lines. "" when there is none.
+func (s *Session) jdkHome() string {
+	java, err := exec.LookPath(jtest.ResolveJava(s.cfg))
+	if err != nil {
+		return ""
+	}
+	if real, err := filepath.EvalSymlinks(java); err == nil {
+		java = real
+	}
+	home := filepath.Dir(filepath.Dir(java))
+	if s.attached {
+		release, _ := os.ReadFile(filepath.Join(home, "release"))
+		m := javaVersionRe.FindSubmatch(release)
+		vm, err := jdwp.VirtualMachineVersion(s.client)
+		if m == nil || err != nil || javaVersion(vm) != javaVersion(string(m[1])) {
+			return ""
+		}
+	}
+	return home
+}
+
+var javaVersionRe = regexp.MustCompile(`(?m)^JAVA_VERSION="([^"]+)"`)
+
+// javaVersion is a Java version without its pre-release and build parts:
+// "25" for "25-ea" and "25-ea+3", "21.0.5" for "21.0.5" (java.version and a
+// release file's JAVA_VERSION have no build part, java.vm.version would).
+func javaVersion(version string) string {
+	if i := strings.IndexAny(version, "+-"); i >= 0 {
+		return version[:i]
+	}
+	return version
+}
+
+// jdkSourceEntries maps the path of each source in a JDK's src.zip within its
+// package tree ("java/util/ArrayList.java") to its entry, which since JDK 9
+// is below the module's directory ("java.base/java/util/ArrayList.java").
+// Empty when there is no src.zip.
+func jdkSourceEntries(srcZip string) map[string]string {
+	entries := map[string]string{}
+	r, err := zip.OpenReader(srcZip)
+	if err != nil {
+		return entries
+	}
+	defer func() { _ = r.Close() }()
+	for _, f := range r.File {
+		if !strings.HasSuffix(f.Name, ".java") {
+			continue
+		}
+		rel := f.Name
+		if first, rest, ok := strings.Cut(f.Name, "/"); ok && strings.Contains(first, ".") {
+			rel = rest // a module directory: the JDK's packages have no dot-named top level
+		}
+		if entries[rel] == "" {
+			entries[rel] = f.Name
+		}
+	}
+	return entries
+}
+
+// zipHas reports whether the zip at path has the entry.
+func zipHas(path, entry string) bool {
+	r, err := zip.OpenReader(path)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = r.Close() }()
+	_, err = r.Open(entry)
+	return err == nil
+}
+
+// read is the source's text. The class reader and the decompiler read
+// whatever someone packed: a class they trip over is this request's error,
+// not the end of the adapter (dap.Conn recovers no handler's panic).
+func (src *librarySource) read() (text string, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			text, err = "", fmt.Errorf("%s cannot be read back (%v)", src.name, r)
+		}
+	}()
+	if src.archive != "" {
+		r, err := zip.OpenReader(src.archive)
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = r.Close() }()
+		f, err := r.Open(src.entry)
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = f.Close() }()
+		b, err := io.ReadAll(f)
+		return string(b), err
+	}
+	b, siblings := src.class()
+	if b == nil {
+		return "", fmt.Errorf("the class of %s cannot be read", src.name)
+	}
+	return cli.DecompileToSourceWith(b, siblings)
+}
+
+func (s *Session) onSource(raw json.RawMessage) (any, error) {
+	var args dap.SourceArguments
+	_ = json.Unmarshal(raw, &args)
+	ref := args.SourceReference
+	if args.Source != nil && args.Source.SourceReference > 0 {
+		ref = args.Source.SourceReference // it wins, says the protocol
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ref <= 0 || ref > len(s.sourceRefs) {
+		return nil, fmt.Errorf("no source has the reference %d", ref)
+	}
+	src := &s.sourceRefs[ref-1]
+	if src.content == "" {
+		text, err := src.read()
+		if err != nil {
+			return nil, err
+		}
+		src.content = text
+	}
+	return dap.SourceResponseBody{Content: src.content, MimeType: "text/x-java"}, nil
+}
