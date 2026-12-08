@@ -417,13 +417,13 @@ func TestMcpDecompileTool(t *testing.T) {
 		t.Errorf("decompile(jar as file) = %s, isError=%v", text, isError)
 	}
 	// Arguments are typed, as the TS SDK's zod schemas are.
-	resp := c.request(t, "tools/call", map[string]any{"name": "decompile", "arguments": map[string]any{"className": "lib.Util", "disasm": "true"}})
-	if resp["error"] == nil {
-		t.Errorf("a string disasm should be rejected, got %v", resp)
+	text, isError = callTool(t, c, "decompile", map[string]any{"className": "lib.Util", "disasm": "true"})
+	if !isError || !strings.Contains(text, "disasm is not a boolean") {
+		t.Errorf("a string disasm should be rejected, got %s", text)
 	}
-	resp = c.request(t, "tools/call", map[string]any{"name": "decompile", "arguments": map[string]any{"file": nil, "className": "lib.Util"}})
-	if resp["error"] == nil {
-		t.Errorf("a null file should be rejected, got %v", resp)
+	text, isError = callTool(t, c, "decompile", map[string]any{"file": nil, "className": "lib.Util"})
+	if !isError || !strings.Contains(text, "file is not a string") {
+		t.Errorf("a null file should be rejected, got %s", text)
 	}
 }
 

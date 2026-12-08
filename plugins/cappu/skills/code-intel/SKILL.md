@@ -160,6 +160,7 @@ inside method bodies (casts, locals) are not written.
 ## Gotchas checklist
 
 - [ ] MCP answers, you edit: nothing from `rename_symbol`, `organize_imports`, `code_actions` or `format` is written for you.
+- [ ] A missing or mistyped argument comes back as a tool error (`isError`, `invalid arguments for <tool>: ...` naming the argument), not a protocol error: fix the call and retry.
 - [ ] `code_actions` positions are 1-based lines and columns; `file` arguments are absolute paths (`format` and `decompile` also take one relative to the server's working directory).
 - [ ] Project tools missing? There is no `cappu.json` at or above the directory the server started in; run `cappu init` there (no restart), or restart the server in the project root.
 - [ ] `diagnostics` is cappu's checker, not javac; confirm with `cappu compile`.

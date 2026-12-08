@@ -57,7 +57,7 @@ All commands: cappu help`
 // oldest first. A client that asks for one of them gets it back; any other
 // request gets the newest, as the lifecycle spec asks (the TS SDK negotiates
 // the same way), and a client that cannot speak that one disconnects.
-var supportedProtocolVersions = []string{"2024-11-05", "2025-03-26", "2025-06-18"}
+var supportedProtocolVersions = []string{"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"}
 
 // structuredOutputVersion is the protocol version that brought outputSchema
 // and structuredContent; clients on an older one get the text block alone.
@@ -827,7 +827,7 @@ func (s *Server) handleToolCall(ctx context.Context, req mcpRequest) {
 }
 
 // callTool is the result of a tool call, or the error of a call that is
-// invalid as a request (unknown tool, bad arguments).
+// invalid as a request (unknown tool, arguments that are no object).
 func (s *Server) callTool(ctx context.Context, name string, args json.RawMessage) (map[string]any, error) {
 	s.mu.Lock()
 	locked := true
@@ -846,8 +846,13 @@ func (s *Server) callTool(ctx context.Context, name string, args json.RawMessage
 		if t.name != name || !s.visible(t) {
 			continue
 		}
-		if err := validateArgs(t, args); err != nil {
+		if malformed, err := validateArgs(t, args); malformed {
 			return nil, err
+		} else if err != nil {
+			// An argument the inputSchema rejects is a tool execution error
+			// from 2025-11-25 on, so the model sees it and can correct the
+			// call; clients on an older revision take such a result as well.
+			return toolText(map[string]any{"error": err.Error()}, true), nil
 		}
 		var data any
 		var err error
@@ -957,18 +962,19 @@ func (s *Server) reportProgress(ctx context.Context, token json.RawMessage, name
 // validateArgs enforces the tool's declared required fields and property
 // types; the TS SDK zod-validates the same schemas, so a missing arg errors
 // instead of silently becoming "", and a `"true"` is not a boolean (nor is
-// null an absent optional).
-func validateArgs(t toolDef, args json.RawMessage) error {
+// null an absent optional). malformed reports arguments that are no JSON
+// object at all, which the CallToolRequest schema already rules out.
+func validateArgs(t toolDef, args json.RawMessage) (malformed bool, err error) {
 	var m map[string]any
 	if len(args) > 0 {
 		if err := json.Unmarshal(args, &m); err != nil {
-			return fmt.Errorf("invalid arguments for %s: %w", t.name, err)
+			return true, fmt.Errorf("invalid arguments for %s: %w", t.name, err)
 		}
 	}
 	required, _ := t.inputSchema["required"].([]string)
 	for _, key := range required {
 		if _, ok := m[key]; !ok {
-			return fmt.Errorf("invalid arguments for %s: missing %s", t.name, key)
+			return false, fmt.Errorf("invalid arguments for %s: missing %s", t.name, key)
 		}
 	}
 	properties, _ := t.inputSchema["properties"].(map[string]any)
@@ -987,10 +993,10 @@ func validateArgs(t toolDef, args json.RawMessage) error {
 			_, ok = value.([]any)
 		}
 		if !ok {
-			return fmt.Errorf("invalid arguments for %s: %s is not a %s", t.name, key, want)
+			return false, fmt.Errorf("invalid arguments for %s: %s is not a %s", t.name, key, want)
 		}
 	}
-	return nil
+	return false, nil
 }
 
 func toolText(data any, isError bool) map[string]any {

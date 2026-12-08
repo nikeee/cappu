@@ -279,17 +279,17 @@ func TestMcpNoStructuredOutputBefore20250618(t *testing.T) {
 }
 
 // A revision the server speaks is answered as asked; any other gets the
-// newest one, so a client on a later revision (2025-11-25) is not set back to
-// 2024-11-05 and keeps the structured output.
+// newest one, so a client on a later revision (2026-07-28 falling back to the
+// handshake) is not set back to 2024-11-05 and keeps the structured output.
 func TestMcpProtocolVersionNegotiation(t *testing.T) {
 	for requested, want := range map[string]string{
 		"2024-11-05": "2024-11-05",
 		"2025-03-26": "2025-03-26",
 		"2025-06-18": "2025-06-18",
-		"2025-11-25": "2025-06-18",
-		"2026-07-28": "2025-06-18",
-		"2024-10-07": "2025-06-18",
-		"":           "2025-06-18",
+		"2025-11-25": "2025-11-25",
+		"2026-07-28": "2025-11-25",
+		"2024-10-07": "2025-11-25",
+		"":           "2025-11-25",
 	} {
 		c := startMcpTestServer(t, nil)
 		params := map[string]any{}
@@ -303,6 +303,40 @@ func TestMcpProtocolVersionNegotiation(t *testing.T) {
 		_, structured := listTools(t, c)["search_symbols"]["outputSchema"]
 		if structured != (want >= structuredOutputVersion) {
 			t.Errorf("asked for %q: outputSchema listed = %v", requested, structured)
+		}
+	}
+}
+
+// Arguments a tool's inputSchema rejects come back as a tool execution error
+// the model can read and correct (2025-11-25 says so, for every revision
+// here); arguments that are not an object, which the CallToolRequest schema
+// already rules out, and an unknown tool stay protocol errors.
+func TestMcpInvalidArgumentsAreToolErrors(t *testing.T) {
+	c := startMcpTestServer(t, nil)
+	c.request(t, "initialize", map[string]any{"protocolVersion": "2025-11-25"})
+	for _, args := range []map[string]any{
+		{},             // query missing
+		{"query": 3},   // not a string
+		{"query": nil}, // null is not a string either
+	} {
+		resp := c.request(t, "tools/call", map[string]any{"name": "search_symbols", "arguments": args})
+		result, _ := resp["result"].(map[string]any)
+		if result == nil || result["isError"] != true || result["structuredContent"] != nil {
+			t.Errorf("search_symbols(%v) = %v, want a tool error without structuredContent", args, resp)
+			continue
+		}
+		if text := result["content"].([]any)[0].(map[string]any)["text"].(string); !strings.Contains(text, "invalid arguments for search_symbols") || !strings.Contains(text, "query") {
+			t.Errorf("search_symbols(%v) says %s, want the argument named", args, text)
+		}
+	}
+	for _, params := range []map[string]any{
+		{"name": "search_symbols", "arguments": "query"},
+		{"name": "search_symbols", "arguments": []any{"query"}},
+		{"name": "nope", "arguments": map[string]any{}},
+	} {
+		resp := c.request(t, "tools/call", params)
+		if failure, _ := resp["error"].(map[string]any); failure["code"] != -32602.0 {
+			t.Errorf("tools/call(%v) = %v, want a -32602 protocol error", params, resp)
 		}
 	}
 }

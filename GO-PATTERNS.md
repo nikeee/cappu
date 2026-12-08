@@ -919,8 +919,18 @@ Version negotiation: `supportedProtocolVersions` lists the revisions the
 server speaks, oldest first. A requested one is echoed, anything else gets the
 newest (the lifecycle spec's SHOULD, and what the TS SDK does). Answering an
 unknown version with the oldest instead set every client on a later revision
-(2025-11-25, the last one with the handshake) back to 2024-11-05 and cost it
-the structured output. A feature tied to a revision compares the
+back to 2024-11-05 and cost it the structured output. Adding a revision to the
+list means reading its changelog for what a tools-only stdio server must do.
+For 2025-11-25, the last revision with the handshake, that was one thing: an
+argument the inputSchema rejects is a tool execution error (`isError`, so the
+model sees it and can correct the call), not a protocol error. Arguments that
+are no JSON object, which the CallToolRequest schema rules out, and an unknown
+tool stay -32602. The server answers that way on every revision, since an
+older client takes a tool result as well. The rest of 2025-11-25 is optional
+for such a server (icons, tasks and `execution.taskSupport`,
+`Implementation.description`) or holds already (JSON Schema 2020-12 as the
+default dialect reads our schemas the same way, the tool names follow the
+naming rules). A feature tied to a revision compares the
 negotiated string (`version >= structuredOutputVersion`): revisions are
 `YYYY-MM-DD`, so they sort as text. The 2026-07-28 revision drops the
 handshake for per-request `_meta` and `server/discover`. A dual-era client
