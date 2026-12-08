@@ -56,6 +56,19 @@ export function mainConfiguration(file, mainClass, noDebug) {
   return config;
 }
 
+// The launch configuration of the language server's Debug test code lens: a
+// cappu dap test launch of the class, or of one method of it, in the file's
+// project.
+export function testConfiguration(file, testClass, method) {
+  const simple = testClass.slice(testClass.lastIndexOf(".") + 1);
+  const name = `Debug ${method ? `${simple}.${method}` : simple}`;
+  const config = { type: "cappu", request: "launch", name, test: true, testClass };
+  if (method) config.testMethod = method;
+  const project = projectDir(path.dirname(file));
+  if (project) config.cwd = project;
+  return config;
+}
+
 // The task of the language server's Run test code lens: cappu test for the
 // class, or for one method of it, in the file's project (else in the
 // workspace folder, else in the file's directory). A task, not a terminal, so

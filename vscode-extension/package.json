@@ -54,6 +54,12 @@
         "title": "Run Test",
         "category": "Cappu",
         "enablement": "false"
+      },
+      {
+        "command": "cappu.debugTest",
+        "title": "Debug Test",
+        "category": "Cappu",
+        "enablement": "false"
       }
     ],
     "breakpoints": [

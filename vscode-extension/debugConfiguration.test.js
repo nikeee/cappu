@@ -10,6 +10,7 @@ import {
   mainConfiguration,
   resolveConfiguration,
   resolveCwd,
+  testConfiguration,
   testTask,
 } from "./debugConfiguration.js";
 
@@ -254,7 +255,7 @@ test("every command of the language server's code lenses is contributed and regi
   }
   const extension = fs.readFileSync(path.join(import.meta.dirname, "extension.js"), "utf8");
   const contributed = new Set(manifest.contributes.commands.map(c => c.command));
-  assert.ok(sent.has("cappu.runTest"), [...sent].join(", "));
+  assert.ok(sent.has("cappu.runTest") && sent.has("cappu.debugTest"), [...sent].join(", "));
   // the server sends the run lenses only to a client that asks for them
   assert.ok(server.includes('json:"runLenses"'));
   assert.ok(extension.includes("initializationOptions: { runLenses: true }"));
@@ -287,6 +288,37 @@ test("the Run and Debug lenses launch their main class in the file's project", t
 test("outside a project the Run lens leaves cwd to the workspace folder", outsideProjects, t => {
   const file = path.join(tempDir(t), "App.java");
   assert.equal(mainConfiguration(file, "App", true).cwd, undefined);
+});
+
+test("the Debug test lens debugs its class or method in the file's project", t => {
+  const { root } = tempProject(t);
+  const file = path.join(root, "src", "test", "java", "example", "AppTest.java");
+  assert.deepEqual(testConfiguration(file, "example.AppTest"), {
+    type: "cappu",
+    request: "launch",
+    name: "Debug AppTest",
+    test: true,
+    testClass: "example.AppTest",
+    cwd: root,
+  });
+  assert.deepEqual(testConfiguration(file, "example.A$B", "adds"), {
+    type: "cappu",
+    request: "launch",
+    name: "Debug A$B.adds",
+    test: true,
+    testClass: "example.A$B",
+    testMethod: "adds",
+    cwd: root,
+  });
+  // only launch attributes
+  for (const key of Object.keys(testConfiguration(file, "example.AppTest", "adds"))) {
+    assert.ok(["type", "request", "name"].includes(key) || key in launchProperties, key);
+  }
+});
+
+test("outside a project the Debug test lens leaves cwd to VS Code", outsideProjects, t => {
+  const file = path.join(tempDir(t), "AppTest.java");
+  assert.equal(testConfiguration(file, "AppTest").cwd, undefined);
 });
 
 // The parts of the vscode module testTask uses.

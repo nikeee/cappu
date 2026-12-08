@@ -451,7 +451,8 @@ Seeded from tsgo; not yet exercised here.
   erasure, an unresolved type matches nothing, a private method of a
   supertype is no member, and every item reads its own `@Deprecated`.
 - **A code lens command is the client's.** The server only names it
-  (`cappu.run`, `cappu.debug`, `cappu.runTest`, `cappu.showReferences`) with
+  (`cappu.run`, `cappu.debug`, `cappu.runTest`, `cappu.debugTest`,
+  `cappu.showReferences`) with
   plain JSON arguments (the document URI first); the VS Code extension
   registers and contributes each, turning the arguments into what VS Code
   wants (a `cappu` launch configuration, a task running `cappu test`: a
