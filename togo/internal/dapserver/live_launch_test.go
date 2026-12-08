@@ -18,6 +18,7 @@ import (
 
 	"github.com/nikeee/cappu/internal/compiler"
 	"github.com/nikeee/cappu/internal/config"
+	"github.com/nikeee/cappu/internal/dap"
 )
 
 // startFiles writes a project (paths relative to its root) to a temp dir and
@@ -50,13 +51,20 @@ func writeFiles(t *testing.T, dir string, files map[string]string) {
 // startSession starts a session on the project in dir and initializes it.
 func startSession(t *testing.T, dir string, init map[string]any) *driver {
 	t.Helper()
+	return startSessionWith(t, dir, init, nil)
+}
+
+// startSessionWith is startSession for a session whose launch requests run
+// launch (RunLaunch), nil for none.
+func startSessionWith(t *testing.T, dir string, init map[string]any, launch *dap.LaunchArguments) *driver {
+	t.Helper()
 	cfg, err := config.Load("", dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
-	go func() { _ = Run(cfg, inR, outW) }()
+	go func() { _ = RunLaunch(cfg, inR, outW, launch) }()
 	t.Cleanup(func() { _ = inW.Close() })
 	d := newDriver(inW, outR)
 	args := map[string]any{"adapterID": "cappu"}
@@ -95,13 +103,9 @@ public class GenProcessor extends AbstractProcessor {
 }
 `
 
-// A project that only compiles with its annotation processor can be debugged:
-// the debug build runs javac with the build's -processorpath and -s.
-func TestDebugLaunchRunsAnnotationProcessors(t *testing.T) {
-	if _, err := exec.LookPath("javac"); err != nil {
-		t.Skip("javac not on PATH")
-	}
-	dir := t.TempDir()
+// genProcessorJar is the jar of processorSource, which generates gen.Greeting.
+func genProcessorJar(t *testing.T) []byte {
+	t.Helper()
 	work := t.TempDir()
 	src := filepath.Join(work, "GenProcessor.java")
 	if err := os.WriteFile(src, []byte(processorSource), 0o644); err != nil {
@@ -114,13 +118,37 @@ func TestDebugLaunchRunsAnnotationProcessors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	jar := compiler.WriteZip([]compiler.ZipEntryInput{
+	return compiler.WriteZip([]compiler.ZipEntryInput{
 		{Name: "META-INF/services/javax.annotation.processing.Processor", Bytes: []byte("GenProcessor\n")},
 		{Name: "GenProcessor.class", Bytes: classBytes},
 	})
+}
+
+// sessionTree is the one path rel below a session's own build tree
+// (.cappu/debug-build/<session>/rel) that exists.
+func sessionTree(t *testing.T, dir string, rel ...string) string {
+	t.Helper()
+	matches, _ := filepath.Glob(filepath.Join(append([]string{dir, ".cappu", "debug-build", "*"}, rel...)...))
+	if len(matches) != 1 {
+		t.Fatalf("%v below the sessions' build trees, want one %s", matches, filepath.Join(rel...))
+	}
+	return matches[0]
+}
+
+// A project that only compiles with its annotation processor can be debugged:
+// the debug build runs javac with the build's -processorpath and -s, which is
+// in the session's own tree: no other build writes it (a build server's
+// compile, another session's), and the session's build writes no other's.
+// The tree is gone once the disconnect is answered: a client may end the
+// adapter right after (VS Code sends it SIGTERM, or taskkill on Windows).
+func TestDebugLaunchRunsAnnotationProcessors(t *testing.T) {
+	if _, err := exec.LookPath("javac"); err != nil {
+		t.Skip("javac not on PATH")
+	}
+	dir := t.TempDir()
 	writeFiles(t, dir, map[string]string{
 		"cappu.json":                    `{}`,
-		".cappu/lib/processors/gen.jar": string(jar),
+		".cappu/lib/processors/gen.jar": string(genProcessorJar(t)),
 		"src/main/java/app/M.java": `package app;
 public class M {
   public static void main(String[] a) {
@@ -138,10 +166,14 @@ public class M {
 	if !strings.Contains(d.output(), "generated!") {
 		t.Fatalf("program output = %q", d.output())
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".cappu", "generated-sources", "sources", "gen", "Greeting.java")); err != nil {
-		t.Errorf("generated Greeting.java missing: %v", err)
+	sessionTree(t, dir, "generated-sources", "sources", "gen", "Greeting.java")
+	if _, err := os.Stat(filepath.Join(dir, ".cappu", "generated-sources")); err == nil {
+		t.Error("the debug build wrote the build's .cappu/generated-sources")
 	}
 	d.request(t, "disconnect", nil)
+	if left, _ := os.ReadDir(filepath.Join(dir, ".cappu", "debug-build")); len(left) != 0 {
+		t.Fatalf("%s is left behind after the disconnect", left[0].Name())
+	}
 }
 
 const twoMains = `package app;
@@ -172,7 +204,10 @@ func TestDebugLaunchDetectsTheMainClass(t *testing.T) {
 }
 
 // Several classes with a main and no mainClass anywhere: the launch fails and
-// names them; a mainClass in the launch request picks one.
+// names them; a mainClass in the launch request picks one. In a session whose
+// launch was chosen before it began, the launch request's mainClass does not
+// count: the advice is to name the class where the launch was chosen, a
+// build server's debugSession/start.
 func TestDebugLaunchAmbiguousMainClass(t *testing.T) {
 	d, dir := startFiles(t, map[string]string{
 		"cappu.json":               `{}`,
@@ -181,8 +216,15 @@ func TestDebugLaunchAmbiguousMainClass(t *testing.T) {
 	}, nil)
 	launch := d.request(t, "launch", map[string]any{})
 	message, _ := launch["message"].(string)
-	if launch["success"] != false || !strings.Contains(message, "app.A, app.B") || !strings.Contains(message, "mainClass") {
+	if launch["success"] != false || !strings.Contains(message, "app.A, app.B") || !strings.Contains(message, "mainClass in the launch request") {
 		t.Fatalf("launch = %v", launch)
+	}
+
+	d = startSessionWith(t, dir, nil, &dap.LaunchArguments{})
+	launch = d.request(t, "launch", map[string]any{"mainClass": "app.B"})
+	message, _ = launch["message"].(string)
+	if launch["success"] != false || !strings.Contains(message, "app.A, app.B") || !strings.Contains(message, "scala-main-class") || strings.Contains(message, "launch request") {
+		t.Fatalf("preset launch = %v", launch)
 	}
 
 	d = startSession(t, dir, nil)
@@ -236,7 +278,7 @@ public class M {
 	if out := d.output(); !strings.Contains(out, "args=[-Dcappu.t=1]") {
 		t.Fatalf("JVM arguments = %q", out)
 	}
-	class, err := os.ReadFile(filepath.Join(dir, ".cappu", "debug-build", "classes", "app", "M.class"))
+	class, err := os.ReadFile(sessionTree(t, dir, "classes", "app", "M.class"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,6 +13,7 @@ package dapserver
 // Port of src/services/dap/debugSession.ts.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,13 +23,17 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/nikeee/cappu/internal/build"
+	"github.com/nikeee/cappu/internal/compiler"
 	"github.com/nikeee/cappu/internal/config"
 	"github.com/nikeee/cappu/internal/dap"
 	"github.com/nikeee/cappu/internal/jdwp"
+	"github.com/nikeee/cappu/internal/processors"
 	jtest "github.com/nikeee/cappu/internal/testing"
 )
 
@@ -100,6 +105,29 @@ type Session struct {
 	terminal      net.Listener
 	control       *jdwp.Client
 	disconnected  bool
+	// launch is what a launch request runs when the program was chosen before
+	// the session began (RunLaunch), nil otherwise.
+	launch *dap.LaunchArguments
+	// tree is the session's build tree (sessionConfig), which its end
+	// removes; empty for none. cmdDone is closed once cmd has exited;
+	// cmdOutput are the read ends of its stdout and stderr pipes.
+	tree      string
+	cmdDone   chan struct{}
+	cmdOutput []io.Closer
+	// attached is set for a VM the session attached to instead of starting
+	// it: a disconnect leaves it running unless asked to end it. attachLocal
+	// is set when that VM runs on this machine, so its paths are ours.
+	attached    bool
+	attachLocal bool
+	// started is set by the session's launch or attach request: there is one
+	// per session, another would leave the first one's connection behind. A
+	// failed one leaves nothing and clears it.
+	// cancelAttach ends the wait of an attach for its VM; terminateAttach
+	// tells a connection that comes anyway that the disconnect asked to end
+	// the VM.
+	started         bool
+	cancelAttach    context.CancelFunc
+	terminateAttach bool
 
 	threadDap  map[uint64]int
 	threadJdwp map[int]uint64
@@ -117,11 +145,14 @@ type Session struct {
 	nextBpID      int
 	stepRequestID int32
 	hasStep       bool
+	stepThread    uint64 // the thread of the step in effect
 	// stepDepth is the depth of the step the client asked for, for a step that
 	// has to go on from a synthetic method.
 	stepDepth int32
-	// firstColumn is the client's number for a line's first column.
-	firstColumn int
+	// firstLine and firstColumn are the client's numbers for a source's first
+	// line and a line's first column (initialize's linesStartAt1 and
+	// columnsStartAt1); the JVM's lines start at 1.
+	firstLine, firstColumn int
 
 	// stopOnEntry: a one-shot breakpoint on main()'s first line; its requestID
 	// is matched in the breakpoint event to report reason "entry".
@@ -173,6 +204,21 @@ type Session struct {
 	hasExceptionRequest bool
 	exceptions          map[uint64]exceptionStop
 
+	// The sources of frames outside the project (sources.go): the class path
+	// the program runs with and the jar of each class in it, the reference
+	// of each top-level class (0 for one without a source) and the source of
+	// each reference, the JDK's src.zip entries and its jmods.
+	classPath        []string
+	classJars        map[string][]classJar
+	sourceRefByClass map[string]int
+	sourceRefs       []librarySource
+	jdkSources       map[string]string
+	jdkImage         *compiler.JdkImage
+
+	// sourcesByName indexes the files of the source roots by file name, for
+	// a class whose file is not in its package's directory.
+	sourcesByName map[string][]string
+
 	sigCache     map[uint64]string
 	methodsCache map[uint64][]jdwp.MethodInfo
 	sourceFiles  map[uint64]string
@@ -199,44 +245,48 @@ type Session struct {
 
 func NewSession(conn *dap.Conn, cfg *config.Config) *Session {
 	s := &Session{
-		conn:          conn,
-		cfg:           cfg,
-		threadDap:     map[uint64]int{},
-		threadJdwp:    map[int]uint64{},
-		nextThread:    1,
-		frames:        map[int]frameHandle{},
-		nextFrameID:   1,
-		varNodes:      map[int]varNode{},
-		nextVarRef:    1,
-		breakpoints:   map[string]*sourceBreakpoints{},
-		classPrepared: map[string]bool{},
-		bpByRequest:   map[int32]*requestedBp{},
-		bpLocations:   map[int32]jdwp.Location{},
-		exceptions:    map[uint64]exceptionStop{},
-		nextBpID:      1,
-		firstColumn:   1,
-		eventThreads:  map[uint64]bool{},
-		invoking:      map[uint64]int{},
-		timedOut:      map[uint64]bool{},
-		frameGen:      map[uint64]int{},
-		chains:        map[chainType][]chainType{},
-		evNotify:      make(chan struct{}, 1),
-		sigCache:      map[uint64]string{},
-		methodsCache:  map[uint64][]jdwp.MethodInfo{},
-		sourceFiles:   map[uint64]string{},
-		fieldsCache:   map[uint64][]jdwp.FieldInfo{},
-		lineTables:    map[[2]uint64][]jdwp.LineTableEntry{},
-		superCache:    map[uint64]uint64{},
+		conn:             conn,
+		cfg:              cfg,
+		threadDap:        map[uint64]int{},
+		threadJdwp:       map[int]uint64{},
+		nextThread:       1,
+		frames:           map[int]frameHandle{},
+		nextFrameID:      1,
+		varNodes:         map[int]varNode{},
+		nextVarRef:       1,
+		breakpoints:      map[string]*sourceBreakpoints{},
+		classPrepared:    map[string]bool{},
+		bpByRequest:      map[int32]*requestedBp{},
+		bpLocations:      map[int32]jdwp.Location{},
+		exceptions:       map[uint64]exceptionStop{},
+		sourceRefByClass: map[string]int{},
+		nextBpID:         1,
+		firstLine:        1,
+		firstColumn:      1,
+		eventThreads:     map[uint64]bool{},
+		invoking:         map[uint64]int{},
+		timedOut:         map[uint64]bool{},
+		frameGen:         map[uint64]int{},
+		chains:           map[chainType][]chainType{},
+		evNotify:         make(chan struct{}, 1),
+		sigCache:         map[uint64]string{},
+		methodsCache:     map[uint64][]jdwp.MethodInfo{},
+		sourceFiles:      map[uint64]string{},
+		fieldsCache:      map[uint64][]jdwp.FieldInfo{},
+		lineTables:       map[[2]uint64][]jdwp.LineTableEntry{},
+		superCache:       map[uint64]uint64{},
 	}
 	s.evCond = sync.NewCond(&s.evMu)
 	conn.OnRequest("initialize", s.onInitialize)
 	conn.OnRequest("launch", s.onLaunch)
+	conn.OnRequest("attach", s.onAttach)
 	conn.OnRequest("setBreakpoints", s.onSetBreakpoints)
 	conn.OnRequest("setExceptionBreakpoints", s.onSetExceptionBreakpoints)
 	conn.OnRequest("exceptionInfo", s.onExceptionInfo)
 	conn.OnRequest("configurationDone", s.onConfigurationDone)
 	conn.OnRequest("threads", s.onThreads)
 	conn.OnRequest("stackTrace", s.onStackTrace)
+	conn.OnRequest("source", s.onSource)
 	conn.OnRequest("scopes", s.onScopes)
 	conn.OnRequest("variables", s.onVariables)
 	conn.OnRequest("setVariable", s.onSetVariable)
@@ -247,7 +297,7 @@ func NewSession(conn *dap.Conn, cfg *config.Config) *Session {
 	conn.OnRequest("stepOut", func(r json.RawMessage) (any, error) { return s.onStep(r, jdwp.StepDepthOut) })
 	conn.OnRequest("pause", s.onPause)
 	conn.OnRequest("disconnect", s.onDisconnect)
-	conn.OnRequest("terminate", s.onDisconnect)
+	conn.OnRequest("terminate", s.onTerminate)
 	return s
 }
 
@@ -256,6 +306,9 @@ func (s *Session) onInitialize(raw json.RawMessage) (any, error) {
 	_ = json.Unmarshal(raw, &args)
 	s.mu.Lock()
 	s.runInTerminal = args.SupportsRunInTerminalRequest
+	if args.LinesStartAt1 != nil && !*args.LinesStartAt1 {
+		s.firstLine = 0
+	}
 	if args.ColumnsStartAt1 != nil && !*args.ColumnsStartAt1 {
 		s.firstColumn = 0
 	}
@@ -266,6 +319,7 @@ func (s *Session) onInitialize(raw json.RawMessage) (any, error) {
 	return dap.Capabilities{
 		SupportsConfigurationDoneRequest:  true,
 		SupportsTerminateRequest:          true,
+		SupportTerminateDebuggee:          true,
 		SupportsSetVariable:               true,
 		SupportsEvaluateForHovers:         true,
 		SupportsConditionalBreakpoints:    true,
@@ -280,46 +334,96 @@ func (s *Session) onInitialize(raw json.RawMessage) (any, error) {
 // client is asked for. Every other console is the adapter's own pipes.
 var terminalKinds = map[string]string{"integratedTerminal": "integrated", "externalTerminal": "external"}
 
-func (s *Session) onLaunch(raw json.RawMessage) (any, error) {
+func (s *Session) onLaunch(raw json.RawMessage) (_ any, err error) {
 	var args dap.LaunchArguments
 	_ = json.Unmarshal(raw, &args)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
-	for _, d := range CompileForDebug(s.cfg, !args.NoDebug) {
-		if d.Severity == "error" {
-			return nil, fmt.Errorf("debug build failed: %s", d.Message)
-		}
+	if s.launch != nil {
+		// The program was chosen before the session began: the client's launch
+		// starts it, with the debugger or without.
+		noDebug := args.NoDebug
+		args = *s.launch
+		args.NoDebug = noDebug
 	}
-	mainClass, err := ResolveMainClass(s.cfg, args)
-	if err != nil {
+	if err := s.claimProgram(); err != nil {
 		return nil, err
 	}
-	classPath := DebuggeeClassPath(s.cfg, args.ClassPath)
-	java := jtest.ResolveJava(s.cfg)
+	defer func() {
+		if err != nil {
+			s.unclaim() // nothing runs: the client may launch again
+		}
+	}()
+
 	opts := LaunchOptions{
 		VMArgs:      DebuggeeVMArgs(s.cfg, args),
 		ProgramArgs: args.Args,
 		Env:         DebuggeeEnv(s.cfg, args),
 		Cwd:         args.Cwd,
 	}
-	// A run without debugging stops nowhere, on entry neither.
-	s.stopOnEntry = args.StopOnEntry && !args.NoDebug
-	s.mainSignature = "L" + strings.ReplaceAll(mainClass, ".", "/") + ";"
+	// program is the java arguments without the JDWP agent. A test launch runs
+	// the JUnit console launcher, whose main is not the program's: there is
+	// no main class to stop on entry in.
+	var program []string
+	var mainClass string
+	title := "tests"
+	if args.Test {
+		testCfg := DebugTestConfig(s.cfg)
+		if program, err = DebuggeeTestArgs(testCfg, args); err != nil {
+			return nil, err
+		}
+		s.classPath = jtest.TestRuntimeClassPath(testCfg)
+	} else {
+		for _, d := range CompileForDebug(s.cfg, !args.NoDebug) {
+			if d.Severity == "error" {
+				return nil, fmt.Errorf("debug build failed: %s", d.Message)
+			}
+		}
+		advice := "pass mainClass in the launch request"
+		if s.launch != nil { // whose mainClass does not count
+			advice = "name it in debugSession/start's scala-main-class data"
+		}
+		if mainClass, err = ResolveMainClass(s.cfg, args, advice); err != nil {
+			return nil, err
+		}
+		classPath := DebuggeeClassPath(s.cfg, args.ClassPath)
+		s.classPath = filepath.SplitList(classPath)
+		program = javaArgs(classPath, mainClass, opts)
+		title = mainClass
+		// A run without debugging stops nowhere, on entry neither.
+		s.stopOnEntry = args.StopOnEntry && !args.NoDebug
+		s.mainSignature = "L" + strings.ReplaceAll(mainClass, ".", "/") + ";"
+	}
+	java := jtest.ResolveJava(s.cfg)
 
 	if kind := terminalKinds[args.Console]; kind != "" && s.runInTerminal {
-		return s.launchInTerminal(kind, args.NoDebug, java, classPath, mainClass, opts)
+		return s.launchInTerminal(kind, args.NoDebug, java, program, title, mainClass, opts)
 	}
 	var launched *Launched
 	if args.NoDebug {
-		launched, err = LaunchPlain(java, classPath, mainClass, opts)
+		launched, err = LaunchPlain(java, program, opts)
 	} else {
-		launched, err = LaunchUnderJdwp(java, classPath, mainClass, opts)
+		launched, err = LaunchUnderJdwp(java, program, opts)
 	}
 	if err != nil {
 		return nil, err
 	}
+	// Connected before anything waits for the JVM: a failed connection ends
+	// the launch, not the session.
+	var client *jdwp.Client
+	if !args.NoDebug {
+		if client, err = jdwp.Connect("127.0.0.1", launched.Port); err != nil {
+			// The JVM is running (and suspended); kill it so a failed launch
+			// does not leak a frozen process.
+			_ = launched.Cmd.Process.Kill()
+			_ = launched.Cmd.Wait()
+			return nil, err
+		}
+	}
 	s.cmd = launched.Cmd
+	done := make(chan struct{})
+	s.cmdDone = done
+	s.cmdOutput = []io.Closer{launched.stdoutPipe, launched.Stderr}
 
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -328,21 +432,13 @@ func (s *Session) onLaunch(raw json.RawMessage) (any, error) {
 	go func() {
 		wg.Wait()
 		_ = launched.Cmd.Wait()
+		close(done)
 		s.conn.SendEvent("exited", dap.ExitedEventBody{ExitCode: launched.Cmd.ProcessState.ExitCode()})
 		s.conn.SendEvent("terminated", nil)
 	}()
-	if args.NoDebug {
-		return struct{}{}, nil
+	if client != nil {
+		s.attach(client, mainClass)
 	}
-
-	client, err := jdwp.Connect("127.0.0.1", launched.Port)
-	if err != nil {
-		// The JVM is running (and suspended); kill it so a failed launch does
-		// not leak a frozen process.
-		_ = launched.Cmd.Process.Kill()
-		return nil, err
-	}
-	s.attach(client, mainClass)
 	return struct{}{}, nil
 }
 
@@ -358,8 +454,10 @@ var terminalConnectTimeout = 60 * time.Second
 // the program through it. That is why a run without debugging gets the agent
 // too, unsuspended and with no events requested. The launch is answered
 // later, once the program is connected: the client's response to the reverse
-// request is read by the goroutine this handler runs on. Caller holds s.mu.
-func (s *Session) launchInTerminal(kind string, noDebug bool, java, classPath, mainClass string, opts LaunchOptions) (any, error) {
+// request is read by the goroutine this handler runs on. program are the java
+// arguments without the agent, title names the terminal and mainClass is ""
+// for a test launch. Caller holds s.mu.
+func (s *Session) launchInTerminal(kind string, noDebug bool, java string, program []string, title, mainClass string, opts LaunchOptions) (any, error) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -371,15 +469,18 @@ func (s *Session) launchInTerminal(kind string, noDebug bool, java, classPath, m
 	agent := terminalAgentArg(listener.Addr().(*net.TCPAddr).Port, !noDebug)
 	request := dap.RunInTerminalArguments{
 		Kind:  kind,
-		Title: mainClass,
+		Title: title,
 		Cwd:   cwd,
-		Args:  append([]string{java}, javaArgs(agent, classPath, mainClass, opts)...),
+		Args:  append([]string{java, agent}, program...),
 		Env:   opts.Env,
 	}
 	s.terminal = listener
 	respond := s.conn.RespondLater()
 	go func() {
 		if err := s.attachTerminal(listener, request, noDebug, mainClass); err != nil {
+			s.mu.Lock()
+			s.unclaim()
+			s.mu.Unlock()
 			respond(nil, err)
 			return
 		}
@@ -443,8 +544,128 @@ func (s *Session) attachTerminal(listener net.Listener, request dap.RunInTermina
 	return nil
 }
 
-// attach takes over the connection to a VM that is suspended at its start.
-// Caller holds s.mu.
+// attachTimeout is how long an attach request waits for the connection and
+// for the JDWP handshake.
+var attachTimeout = 10 * time.Second
+
+// onAttach connects to the JDWP agent of a JVM the adapter did not start
+// (-agentlib:jdwp=transport=dt_socket,server=y): nothing is built, and the
+// connection's end is the session's. A VM that waits for a debugger
+// (suspend=y) sends its start event and runs once the client is done
+// configuring, like a launched one. One that runs already (suspend=n) sends
+// none: the resume that waits for it never comes, and none is needed.
+func (s *Session) onAttach(raw json.RawMessage) (any, error) {
+	var args dap.AttachArguments
+	_ = json.Unmarshal(raw, &args)
+	if args.Port == 0 {
+		return nil, errors.New("attach needs the port of the JVM's JDWP agent")
+	}
+	s.mu.Lock()
+	err := s.claimProgram()
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	host := args.HostName
+	if host == "" {
+		host = "localhost"
+	}
+	address := net.JoinHostPort(host, strconv.Itoa(args.Port))
+	// The wait for the VM is not the request loop's: a disconnect meanwhile
+	// cancels it.
+	ctx, cancel := context.WithCancel(context.Background())
+	s.mu.Lock()
+	s.cancelAttach = cancel
+	s.mu.Unlock()
+	respond := s.conn.RespondLater()
+	go func() {
+		defer cancel()
+		client, err := dialJdwp(ctx, address)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if err := s.attachLanded(client, err, host, address); err != nil {
+			respond(nil, err)
+			return
+		}
+		respond(struct{}{}, nil)
+	}()
+	return nil, nil
+}
+
+// attachLanded takes over the connection an attach waited for, or the error
+// it got. A disconnect meanwhile ends a connection that came anyway. Caller
+// holds s.mu.
+func (s *Session) attachLanded(client *jdwp.Client, err error, host, address string) error {
+	s.cancelAttach = nil
+	if s.disconnected {
+		if err == nil {
+			if s.terminateAttach {
+				_ = jdwp.VMExitCmd(client, 0)
+			} else {
+				_ = jdwp.VMDisposeCmd(client)
+			}
+			client.Close()
+		}
+		return errDisconnected
+	}
+	if err != nil {
+		s.unclaim()
+		return fmt.Errorf("could not attach to %s: %w", address, err)
+	}
+	s.attached = true
+	s.attachLocal = host == "localhost" || net.ParseIP(host).IsLoopback()
+	go func() {
+		<-client.Done()
+		s.conn.SendEvent("terminated", nil)
+	}()
+	s.attach(client, "")
+	return nil
+}
+
+// claimProgram takes the session's one launch or attach. Caller holds s.mu.
+func (s *Session) claimProgram() error {
+	if s.started {
+		return errors.New("this session already has a launch or attach: start another session for another program")
+	}
+	s.started = true
+	return nil
+}
+
+// unclaim undoes a launch or attach that failed: the next one starts from
+// scratch (an attach reads the VM's class path, a launch of another main class
+// stops on entry in its own). Caller holds s.mu.
+func (s *Session) unclaim() {
+	s.started = false
+	s.classPath, s.classJars = nil, nil
+	s.stopOnEntry, s.mainSignature = false, ""
+	s.cmd, s.terminal = nil, nil
+}
+
+// dialJdwp connects to a JDWP agent and does the handshake, each within
+// attachTimeout: whatever listens on the port has to speak JDWP in time too.
+// The end of ctx ends either.
+func dialJdwp(ctx context.Context, address string) (*jdwp.Client, error) {
+	conn, err := (&net.Dialer{Timeout: attachTimeout}).DialContext(ctx, "tcp", address)
+	if err != nil {
+		return nil, err
+	}
+	_ = conn.SetDeadline(time.Now().Add(attachTimeout))
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
+	client, err := jdwp.Attach(conn)
+	if !stop() && err == nil {
+		client.Close()
+		err = ctx.Err()
+	}
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	_ = conn.SetDeadline(time.Time{})
+	return client, nil
+}
+
+// attach takes over the connection to a VM that is suspended at its start,
+// or, for an attach request, to one that may run already. Caller holds s.mu.
 func (s *Session) attach(client *jdwp.Client, mainClass string) {
 	client.OnEvent(s.enqueueEvent)
 	s.client = client
@@ -524,7 +745,8 @@ func (s *Session) onSetBreakpoints(raw json.RawMessage) (any, error) {
 		boundTo: map[uint64]bool{},
 	}
 	for _, b := range requested {
-		bp := &requestedBp{line: int32(b.Line), actual: int32(b.Line), id: s.nextBpID}
+		line := int32(b.Line + 1 - s.firstLine)
+		bp := &requestedBp{line: line, actual: line, id: s.nextBpID}
 		bp.configure(b)
 		entry.requested = append(entry.requested, bp)
 		s.nextBpID++
@@ -821,12 +1043,14 @@ func (s *Session) onStackTrace(raw json.RawMessage) (any, error) {
 		var src *dap.Source
 		if path := s.sourcePathForClass(f.Location.ClassID, fqcn); path != "" {
 			src = &dap.Source{Name: filepath.Base(path), Path: path}
+		} else {
+			src = s.librarySourceOf(f.Location.ClassID, fqcn)
 		}
 		out = append(out, dap.StackFrame{
 			ID:     id,
 			Name:   fqcn + "." + methodName,
 			Source: src,
-			Line:   int(s.lineForLocation(f.Location)),
+			Line:   s.clientLine(s.lineForLocation(f.Location)),
 			Column: s.firstColumn,
 		})
 	}
@@ -1002,6 +1226,7 @@ func (s *Session) requestStep(threadID uint64, depth int32) error {
 	}
 	s.stepRequestID = requestID
 	s.hasStep = true
+	s.stepThread = threadID
 	return nil
 }
 
@@ -1061,14 +1286,35 @@ func (s *Session) onPause(raw json.RawMessage) (any, error) {
 	}
 	s.held++
 	s.inStop = true
+	s.clearStep() // the stepping thread stops too, which ends its step
 	s.conn.SendEvent("stopped", dap.StoppedEventBody{Reason: "pause", ThreadID: args.ThreadID, AllThreadsStopped: true})
 	return struct{}{}, nil
 }
 
-func (s *Session) onDisconnect(json.RawMessage) (any, error) {
+func (s *Session) onDisconnect(raw json.RawMessage) (any, error) {
+	var args dap.DisconnectArguments
+	_ = json.Unmarshal(raw, &args)
+	return s.end(args.TerminateDebuggee)
+}
+
+func (s *Session) onTerminate(json.RawMessage) (any, error) { return s.end(true) }
+
+// end ends the session and the program with it. A program the session
+// attached to goes on running, detached (VirtualMachine.Dispose: its event
+// requests are cleared and its threads resumed), unless terminate is set. A
+// launched one always ends: its output is the adapter's pipes. Then the
+// session's build tree goes, before the disconnect is answered: a client
+// may end the adapter right after (VS Code sends SIGTERM, or taskkill /F on
+// Windows), and the tree must outlive the program, which Windows does not
+// let go of files it runs from.
+func (s *Session) end(terminate bool) (any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.disconnected = true
+	if s.cancelAttach != nil {
+		s.terminateAttach = terminate
+		s.cancelAttach()
+	}
 	if s.terminal != nil {
 		// A launch into a terminal is still waiting: for the client's answer to
 		// runInTerminal, which may never come, or for the program, which then
@@ -1078,16 +1324,37 @@ func (s *Session) onDisconnect(json.RawMessage) (any, error) {
 	}
 	for _, client := range []*jdwp.Client{s.client, s.control} {
 		if client != nil {
-			_ = jdwp.VMExitCmd(client, 0)
+			if s.attached && !terminate {
+				_ = jdwp.VMDisposeCmd(client)
+			} else {
+				_ = jdwp.VMExitCmd(client, 0)
+			}
 			client.Close()
 		}
 	}
 	if s.cmd != nil && s.cmd.Process != nil {
 		_ = s.cmd.Process.Kill()
+		// A process the program started with its output (inheritIO) holds
+		// the pipes open: closed here, the pumps end, and the wait for the
+		// program behind them ends once it is gone.
+		for _, pipe := range s.cmdOutput {
+			_ = pipe.Close()
+		}
+		select {
+		case <-s.cmdDone:
+		case <-time.After(programEndTimeout):
+		}
+	}
+	if s.tree != "" {
+		_ = os.RemoveAll(s.tree)
+		s.tree = ""
 	}
 	s.stopEvents() // let the processEvents goroutine exit instead of leaking
 	return struct{}{}, nil
 }
+
+// programEndTimeout bounds the wait of end for a killed program to be gone.
+var programEndTimeout = 10 * time.Second
 
 // enqueueEvent is the JDWP event callback; it runs on the JDWP read goroutine
 // and must never block (see the evQueue comment), so it only appends.
@@ -1189,6 +1456,7 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 	// line above it that moved there), and a step can end on a breakpoint: one
 	// composite, one stop.
 	stopped := false
+	var stopThread uint64
 	// stepsOn: a step ended where there is no source to show and was asked for
 	// again (continueStep). It goes on unless a breakpoint of the same
 	// composite stops there.
@@ -1200,7 +1468,10 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 	passed, evaluated := false, false
 	checked := map[*requestedBp]bool{}
 	defer func() {
-		if stepsOn && stopped {
+		if stopped && stopThread == s.stepThread {
+			// A stop of the stepping thread ends its step (a breakpoint in the
+			// method it steps over, a step that went on): a continue runs freely.
+			// Another thread's stop leaves it under way.
 			s.clearStep()
 		}
 		if evaluated && !stopped && !s.anyInvocation() {
@@ -1235,7 +1506,7 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 				passed = true
 				continue
 			}
-			stopped = true
+			stopped, stopThread = true, ev.Thread
 			reason := "breakpoint"
 			if entry {
 				reason = "entry"
@@ -1259,7 +1530,7 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 				stepsOn = true
 				continue
 			}
-			stopped = true
+			stopped, stopThread = true, ev.Thread
 			s.clearStopState()
 			s.inStop = true
 			s.eventThreads[ev.Thread] = true
@@ -1277,7 +1548,7 @@ func (s *Session) handleJdwpEvent(comp jdwp.Composite) {
 				passed = true
 				continue
 			}
-			stopped = true
+			stopped, stopThread = true, ev.Thread
 			s.clearStopState()
 			s.inStop = true
 			s.eventThreads[ev.Thread] = true
@@ -1404,6 +1675,15 @@ func (s *Session) lineTable(classID, methodID uint64) []jdwp.LineTableEntry {
 	return lines
 }
 
+// clientLine is the JVM's line in the client's numbering; 0, a line not
+// known, stays 0. Caller holds s.mu.
+func (s *Session) clientLine(line int32) int {
+	if line <= 0 {
+		return 0
+	}
+	return int(line) - 1 + s.firstLine
+}
+
 func (s *Session) lineForLocation(loc jdwp.Location) int32 {
 	var line int32
 	var bestIndex uint64
@@ -1464,11 +1744,52 @@ func (s *Session) sourcePathForClass(classID uint64, fqcn string) string {
 	if name := s.sourceFile(classID); name != "" {
 		rel = filepath.Join(filepath.Dir(rel), name)
 	}
-	for _, sp := range s.cfg.CompilerOptions.SourcePaths {
-		p := s.cfg.ResolvePath(filepath.Join(sp, rel))
+	roots := s.sourceRoots()
+	for _, root := range roots {
+		p := filepath.Join(root, rel)
 		if _, err := os.Stat(p); err == nil {
 			return p
 		}
 	}
+	// javac does not insist that a file sits in its package's directory: one
+	// of that name that declares the package.
+	pkg := ""
+	if i := strings.LastIndex(top, "."); i >= 0 {
+		pkg = top[:i]
+	}
+	if s.sourcesByName == nil {
+		s.sourcesByName = map[string][]string{}
+		for _, root := range roots {
+			for _, file := range build.JavaFilesIn(root) {
+				s.sourcesByName[filepath.Base(file)] = append(s.sourcesByName[filepath.Base(file)], file)
+			}
+		}
+	}
+	for _, file := range s.sourcesByName[filepath.Base(rel)] {
+		if packageOfSource(file) == pkg {
+			return file
+		}
+	}
 	return ""
+}
+
+// sourceRoots are the directories the project's classes are compiled from:
+// the sourcePaths, the test sources (a test launch runs them) and what the
+// annotation processors generated for either: the main ones in the session's
+// tree and in the project's builds' (an attached VM runs what those built),
+// the test ones in the test launch's tree and in `cappu test`'s (whose class
+// path an attach stands in).
+func (s *Session) sourceRoots() []string {
+	var roots []string
+	for _, sp := range s.cfg.CompilerOptions.SourcePaths {
+		roots = append(roots, s.cfg.ResolvePath(sp))
+	}
+	project := *s.cfg
+	project.GeneratedDir = ""
+	return append(roots,
+		s.cfg.ResolvePath(config.DefaultTestSourcePath),
+		processors.GeneratedSourcesDir(s.cfg),
+		processors.GeneratedSourcesDir(&project),
+		jtest.GeneratedTestSourcesDir(DebugTestConfig(s.cfg)),
+		jtest.GeneratedTestSourcesDir(s.cfg))
 }

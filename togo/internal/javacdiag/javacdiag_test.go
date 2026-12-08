@@ -2,6 +2,7 @@ package javacdiag
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -159,5 +160,43 @@ func TestParseJavacFailureUnlocatedAndCapped(t *testing.T) {
 	werror := "warning: [path] bad path element \"/x.jar\": no such file or directory\nerror: warnings found and -Werror specified\n1 error\n1 warning\n"
 	if got := ParseJavacFailure(werror, "javac failed"); len(got) != 2 || got[1] != (CompileDiagnostic{Severity: "error", Message: "warnings found and -Werror specified"}) {
 		t.Errorf("-Werror over an unlocated warning: %+v", got)
+	}
+}
+
+// The -Werror reason is javac's own line only: not a caret at column 0, not
+// the JVM's "Picked up ..." and "WARNING: ..." lines, not the summary of
+// CRLF output.
+func TestParseJavacFailureReasonIsJavacsLine(t *testing.T) {
+	werror := CompileDiagnostic{Severity: "error", Message: "warnings found and -Werror specified"}
+	for name, stderr := range map[string]string{
+		"caret at column 0": "/p/A.java:2: warning: [serial] serializable class A has no definition of serialVersionUID\n" +
+			"class A implements java.io.Serializable {\n" +
+			"^\n" +
+			"error: warnings found and -Werror specified\n1 error\n1 warning\n",
+		"JVM lines": "Picked up JAVA_TOOL_OPTIONS: -Xmx1g\n" +
+			"WARNING: A terminally deprecated method in sun.misc.Unsafe has been called\n" +
+			"/p/A.java:3: warning: [rawtypes] found raw type: List\n" +
+			"class A { List l; }\n" +
+			"          ^\n" +
+			"error: warnings found and -Werror specified\n1 error\n1 warning\n",
+		"CRLF": "/p/A.java:3: warning: [rawtypes] found raw type: List\r\n" +
+			"class A { List l; }\r\n" +
+			"          ^\r\n" +
+			"error: warnings found and -Werror specified\r\n1 error\r\n1 warning\r\n",
+	} {
+		got := ParseJavacFailure(stderr, "javac failed")
+		if len(got) != 2 || got[0].Severity != "warning" || strings.HasSuffix(got[0].Message, "\r") || got[1] != werror {
+			t.Errorf("%s: %+v, want the warning and %+v", name, got, werror)
+		}
+	}
+}
+
+// A javac run that exited 0 has warnings only: a stray located "error" line
+// (a processor's Messager) would otherwise fail `cappu test` after a passing
+// compile.
+func TestParseJavacWarningsKeepsWarningsOnly(t *testing.T) {
+	got := ParseJavacWarnings("/p/A.java:1: error: stray\n/p/A.java:2: warning: real\nerror: processor said no\n")
+	if len(got) != 1 || got[0].Message != "real" {
+		t.Errorf("ParseJavacWarnings = %+v, want the warning only", got)
 	}
 }

@@ -10,6 +10,7 @@ import {
   mainConfiguration,
   resolveConfiguration,
   resolveCwd,
+  testConfiguration,
   testTask,
 } from "./debugConfiguration.js";
 
@@ -18,6 +19,7 @@ const manifest = JSON.parse(
 );
 const [debuggerContribution] = manifest.contributes.debuggers;
 const launchProperties = debuggerContribution.configurationAttributes.launch.properties;
+const attachProperties = debuggerContribution.configurationAttributes.attach.properties;
 
 const appText =
   "package example;\n\npublic class App {\n  public static void main(String[] args) {}\n}\n";
@@ -47,15 +49,18 @@ function tempProject(t) {
   return { root, pkgDir };
 }
 
-test("the launch attributes mirror dap.LaunchArguments", () => {
+// Asserts that the attributes are the fields of the Go struct in dap's
+// protocol.go, with the JSON schema of each field's Go type.
+function assertMirrors(properties, structName) {
   const protocol = fs.readFileSync(
     path.join(import.meta.dirname, "..", "togo", "internal", "dap", "protocol.go"),
     "utf8",
   );
-  const struct = /type LaunchArguments struct \{([^}]*)\}/.exec(protocol)[1];
+  const struct = new RegExp(`type ${structName} struct \\{([^}]*)\\}`).exec(protocol)[1];
   const jsonTypes = {
     string: { type: "string" },
     bool: { type: "boolean" },
+    int: { type: "number" },
     "[]string": { type: "array", items: { type: "string" } },
     "map[string]string": { type: "object", additionalProperties: { type: "string" } },
   };
@@ -65,28 +70,45 @@ test("the launch attributes mirror dap.LaunchArguments", () => {
       jsonTypes[goType],
     ]),
   );
-  assert.deepEqual(Object.keys(launchProperties).sort(), Object.keys(fields).sort());
+  assert.deepEqual(Object.keys(properties).sort(), Object.keys(fields).sort());
   for (const [name, schema] of Object.entries(fields)) {
-    const { type, items, additionalProperties } = launchProperties[name];
+    const { type, items, additionalProperties } = properties[name];
     assert.deepEqual(
       JSON.parse(JSON.stringify({ type, items, additionalProperties })),
       schema,
       name,
     );
   }
+}
+
+test("the launch attributes mirror dap.LaunchArguments", () => {
+  assertMirrors(launchProperties, "LaunchArguments");
 });
 
-test("initial configurations and snippets use only launch attributes", () => {
-  const known = new Set(["type", "request", "name", ...Object.keys(launchProperties)]);
+test("the attach attributes mirror dap.AttachArguments, and cwd picks the project", () => {
+  const { cwd, ...properties } = attachProperties;
+  assertMirrors(properties, "AttachArguments");
+  // the extension's own: adapterCwd starts cappu dap in the project around it
+  assert.equal(cwd.type, "string");
+  assert.deepEqual(debuggerContribution.configurationAttributes.attach.required, ["port"]);
+});
+
+test("initial configurations and snippets use only the attributes of their request", () => {
   const configs = [
     ...debuggerContribution.initialConfigurations,
     ...debuggerContribution.configurationSnippets.map(s => s.body),
   ];
   for (const config of configs) {
     assert.equal(config.type, debuggerContribution.type);
-    assert.equal(config.request, "launch");
+    const attributes = debuggerContribution.configurationAttributes[config.request];
+    assert.ok(attributes, config.request);
+    const known = new Set(["type", "request", "name", ...Object.keys(attributes.properties)]);
     for (const key of Object.keys(config)) assert.ok(known.has(key), key);
   }
+  assert.deepEqual(
+    [...new Set(configs.map(c => c.request))].sort(),
+    Object.keys(debuggerContribution.configurationAttributes).sort(),
+  );
 });
 
 test("a Java file with a main method is the main class, run in its project", t => {
@@ -233,7 +255,7 @@ test("every command of the language server's code lenses is contributed and regi
   }
   const extension = fs.readFileSync(path.join(import.meta.dirname, "extension.js"), "utf8");
   const contributed = new Set(manifest.contributes.commands.map(c => c.command));
-  assert.ok(sent.has("cappu.runTest"), [...sent].join(", "));
+  assert.ok(sent.has("cappu.runTest") && sent.has("cappu.debugTest"), [...sent].join(", "));
   // the server sends the run lenses only to a client that asks for them
   assert.ok(server.includes('json:"runLenses"'));
   assert.ok(extension.includes("initializationOptions: { runLenses: true }"));
@@ -266,6 +288,37 @@ test("the Run and Debug lenses launch their main class in the file's project", t
 test("outside a project the Run lens leaves cwd to the workspace folder", outsideProjects, t => {
   const file = path.join(tempDir(t), "App.java");
   assert.equal(mainConfiguration(file, "App", true).cwd, undefined);
+});
+
+test("the Debug test lens debugs its class or method in the file's project", t => {
+  const { root } = tempProject(t);
+  const file = path.join(root, "src", "test", "java", "example", "AppTest.java");
+  assert.deepEqual(testConfiguration(file, "example.AppTest"), {
+    type: "cappu",
+    request: "launch",
+    name: "Debug AppTest",
+    test: true,
+    testClass: "example.AppTest",
+    cwd: root,
+  });
+  assert.deepEqual(testConfiguration(file, "example.A$B", "adds"), {
+    type: "cappu",
+    request: "launch",
+    name: "Debug A$B.adds",
+    test: true,
+    testClass: "example.A$B",
+    testMethod: "adds",
+    cwd: root,
+  });
+  // only launch attributes
+  for (const key of Object.keys(testConfiguration(file, "example.AppTest", "adds"))) {
+    assert.ok(["type", "request", "name"].includes(key) || key in launchProperties, key);
+  }
+});
+
+test("outside a project the Debug test lens leaves cwd to VS Code", outsideProjects, t => {
+  const file = path.join(tempDir(t), "AppTest.java");
+  assert.equal(testConfiguration(file, "AppTest").cwd, undefined);
 });
 
 // The parts of the vscode module testTask uses.

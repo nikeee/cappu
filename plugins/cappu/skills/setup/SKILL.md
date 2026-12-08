@@ -166,6 +166,38 @@ into the package store (`CAPPU_PACKAGE_STORE`), skipping those without one
 `buildTarget/cleanCache` runs `cappu clean` for the whole project, whichever
 target it names.
 
+The server debugs too (`debugProvider` `languageIds: ["java"]`, `canDebug`
+on both targets), for a client that sends `debugSession/start`. Metals does
+not: it sends it only to a server whose `debugProvider` names `scala` (or to
+sbt), and otherwise debugs with its own adapter from
+`buildTarget/jvmRunEnvironment` / `jvmTestEnvironment`.
+`debugSession/start { targets: [one target], dataKind?,
+data? }` answers `{ uri: "tcp://127.0.0.1:<port>" }`, where cappu's debug
+adapter (the one `cappu dap` runs, see the debug skill) takes one connection
+within 60 seconds and serves one DAP session. The port has no
+authentication: the first local connection gets the session, as with a JDWP
+port or Bloop's adapter. What its `launch` runs comes
+from the request, the client's launch arguments are not read except
+`noDebug`; it runs in the project directory, as `buildTarget/run` does:
+
+- `main` without data: the main class `buildTarget/run` picks (when no
+  class or several declare `main` and `compilerOptions.mainClass` is unset,
+  the launch fails and says to name it in `scala-main-class` data);
+  `scala-main-class` data `{ class, arguments, jvmOptions,
+  environmentVariables: ["NAME=value"] }` names it.
+- `test` without data: every JUnit test; `scala-test-suites` data
+  `["pkg.FooTest"]` one class; `scala-test-suites-selection` data
+  `{ suites: [{ className, tests: [] or [method] }], jvmOptions,
+  environmentVariables }` one class or one method.
+- `scala-attach-remote` on either target: no launch, the client's `attach`
+  request (`hostName`, `port`) says where the JVM runs.
+
+More than one target, test class or method, `scala-main-class` on `test`,
+test suites on `main` and any other `dataKind` fail with invalid params
+(-32602). Ending the server (or the client closing the connection without a
+`disconnect`) ends the session as a `disconnect` would: a launched program
+ends, an attached one is detached from and goes on running.
+
 ## Agent mode
 
 When any of `CLAUDECODE`, `AGENT`, `CURSOR_AGENT`, `GEMINI_CLI` (and similar

@@ -51,7 +51,9 @@ jobs:
           working-directory: togo
 
       - run: go vet ./...
-      - run: go test -coverprofile=coverage.out ./...
+      # internal/compiler's javac round trips run close to go test's default
+      # 10-minute limit per package on a hosted runner.
+      - run: go test -timeout 30m -coverprofile=coverage.out ./...
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v5
@@ -97,7 +99,7 @@ jobs:
           (cd /tmp/jdk-project && "$GITHUB_WORKSPACE/togo/dist/cappu" install)
           echo "/tmp/jdk-project/.cappu/jdks/temurin-21/bin" >> "$GITHUB_PATH"
 
-      - run: go test ./...
+      - run: go test -timeout 30m ./...
 
   build:
     name: Build static binaries

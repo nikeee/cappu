@@ -63,6 +63,19 @@ func TestCompileWerrorSaysWhy(t *testing.T) {
 	}
 }
 
+// The -Werror reason stays javac's line when the warning's caret is at
+// column 0 (it used to read "error: ^ warnings found ...").
+func TestCompileWerrorCaretAtColumnZero(t *testing.T) {
+	_, cfg := javacProject(t, map[string]string{
+		"cappu.json":               `{"compilerOptions": {"output": "classes", "javacOptions": ["-Xlint:serial", "-Werror"]}}`,
+		"src/main/java/app/A.java": "package app;\nclass A implements java.io.Serializable {\n}\n",
+	})
+	code, _, stderr := runCaptured(t, func() int { return RunCompile(nil, nil, "", true, cfg) })
+	if code != 1 || !strings.Contains(stderr, "\nerror: warnings found and -Werror specified\n") {
+		t.Errorf("exit %d, stderr %q, want exit 1 and the -Werror error", code, stderr)
+	}
+}
+
 // With -Werror a warning in a test source fails `cappu test` before any test
 // runs (it used to run zero tests and exit 0).
 func TestTestWerrorFailsTheTestCompile(t *testing.T) {

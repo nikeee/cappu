@@ -27,6 +27,8 @@ type mcpTestClient struct {
 	// the notifications the server sent, in order.
 	responses     map[int]map[string]any
 	notifications []map[string]any
+	// done is closed when the server's Run returns.
+	done chan struct{}
 }
 
 func startMcpTestServer(t *testing.T, cfg *config.Config) *mcpTestClient {
@@ -38,9 +40,10 @@ func serveMcpTestServer(t *testing.T, server *Server) *mcpTestClient {
 	t.Helper()
 	cin, sin := io.Pipe()
 	sout, cout := io.Pipe()
-	go func() { _ = server.Run(cin, cout) }()
+	done := make(chan struct{})
+	go func() { _ = server.Run(cin, cout); close(done) }()
 	t.Cleanup(func() { _ = sin.Close(); _ = sout.Close() })
-	return &mcpTestClient{in: sin, out: bufio.NewReader(sout), responses: map[int]map[string]any{}}
+	return &mcpTestClient{in: sin, out: bufio.NewReader(sout), responses: map[int]map[string]any{}, done: done}
 }
 
 func (c *mcpTestClient) write(t *testing.T, msg map[string]any) {
@@ -101,12 +104,12 @@ func (c *mcpTestClient) request(t *testing.T, method string, params any) map[str
 
 func TestMcpInitialize(t *testing.T) {
 	c := startMcpTestServer(t, nil)
-	resp := c.request(t, "initialize", map[string]any{"protocolVersion": protocolVersion})
+	resp := c.request(t, "initialize", map[string]any{"protocolVersion": "2024-11-05"})
 	result, ok := resp["result"].(map[string]any)
 	if !ok {
 		t.Fatalf("no result: %v", resp)
 	}
-	if result["protocolVersion"] != protocolVersion {
+	if result["protocolVersion"] != "2024-11-05" {
 		t.Errorf("protocolVersion = %v", result["protocolVersion"])
 	}
 	info, _ := result["serverInfo"].(map[string]any)
@@ -414,13 +417,13 @@ func TestMcpDecompileTool(t *testing.T) {
 		t.Errorf("decompile(jar as file) = %s, isError=%v", text, isError)
 	}
 	// Arguments are typed, as the TS SDK's zod schemas are.
-	resp := c.request(t, "tools/call", map[string]any{"name": "decompile", "arguments": map[string]any{"className": "lib.Util", "disasm": "true"}})
-	if resp["error"] == nil {
-		t.Errorf("a string disasm should be rejected, got %v", resp)
+	text, isError = callTool(t, c, "decompile", map[string]any{"className": "lib.Util", "disasm": "true"})
+	if !isError || !strings.Contains(text, "disasm is not a boolean") {
+		t.Errorf("a string disasm should be rejected, got %s", text)
 	}
-	resp = c.request(t, "tools/call", map[string]any{"name": "decompile", "arguments": map[string]any{"file": nil, "className": "lib.Util"}})
-	if resp["error"] == nil {
-		t.Errorf("a null file should be rejected, got %v", resp)
+	text, isError = callTool(t, c, "decompile", map[string]any{"file": nil, "className": "lib.Util"})
+	if !isError || !strings.Contains(text, "file is not a string") {
+		t.Errorf("a null file should be rejected, got %s", text)
 	}
 }
 

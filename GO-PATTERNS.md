@@ -461,7 +461,8 @@ Seeded from tsgo; not yet exercised here.
   erasure, an unresolved type matches nothing, a private method of a
   supertype is no member, and every item reads its own `@Deprecated`.
 - **A code lens command is the client's.** The server only names it
-  (`cappu.run`, `cappu.debug`, `cappu.runTest`, `cappu.showReferences`) with
+  (`cappu.run`, `cappu.debug`, `cappu.runTest`, `cappu.debugTest`,
+  `cappu.showReferences`) with
   plain JSON arguments (the document URI first); the VS Code extension
   registers and contributes each, turning the arguments into what VS Code
   wants (a `cappu` launch configuration, a task running `cappu test`: a
@@ -617,9 +618,75 @@ stay byte-comparable, like the LSP pair.
   events that arrive before `OnEvent` is registered. The same goes for a
   `configurationDone` that arrives before `launch`. `terminated` is sent only
   by the wait on the process, after the output is drained, never on `VMDeath`.
+- **Attach: a running VM sends no start event and needs no resume.** A JVM
+  started with `suspend=y` sends `VMStart` after the handshake, like a
+  launched one; one started with `suspend=n` and attached to later sends
+  none. The session does not tell them apart: `configurationDone` waits for
+  the start event as after a launch, which for a running VM never comes. A
+  resume there would be wrong anyway: it is VM-wide and would take away the
+  suspension of a breakpoint hit between the attach and `configurationDone`.
+  `disconnect` sends `VirtualMachine.Dispose` in place of `Exit`: the agent
+  clears the event requests and resumes the threads the debugger suspended,
+  as often as needed. The dial and the handshake get a deadline, since a port
+  that accepts but does not speak JDWP leaves the handshake read waiting
+  forever. That wait runs off the request loop (`RespondLater`), which
+  handles one request at a time: a `disconnect` meanwhile cancels its
+  context, which ends the dial and, through `context.AfterFunc`, the
+  handshake read (a deadline of now). A connection that lands all the same
+  gets what the disconnect asked for: `Dispose`, or `Exit` for
+  `terminateDebuggee`. `terminated` follows `Client.Done`, as
+  for a program in a terminal.
+- **A test launch builds like `cappu test`, in a tree of its own.** `cappu
+  test`, the Run test lens and the build server wipe `.cappu/test-build`
+  (`CompileTests` removes `test-classes` first) while a debuggee would run
+  from it, so the test launch passes `DebugTestConfig(cfg)`, a copy of the
+  config whose `TestBuildDir` (no JSON field) is `test-build` in the
+  session's tree (below); every path of the `testing` package follows it,
+  and `cappu clean` removes it with `debug-build`. The main
+  classes go to its `classes` through `compile.RunCompile` (resources and
+  annotation processors as for `cappu test`), with `Options.DebugInfo`, which
+  also forces javac like every debug build; the test classes through
+  `testing.CompileTests` with `-g:source,lines,vars` in front. Frames of test
+  classes find their source because `sourcePathForClass` looks in
+  `src/test/java` after the `sourcePaths`.
+- **Every debug session builds in a tree of its own.** A build server opens
+  a session per `debugSession/start`, and a second `cappu dap` may run next
+  to the first: with one `.cappu/debug-build` the second launch rebuilt the
+  classes the first one's program ran from, and the debug compile wrote the
+  annotation processors' output to `.cappu/generated-sources`, as the build
+  server's own compile did at the same time. `Run`/`RunLaunch` hand the
+  session `sessionConfig(cfg)`, a copy whose `DebugBuildDir` is a directory
+  `os.MkdirTemp` makes below `.cappu/debug-build` (`session-*`; a name from
+  the pid is not unique: another PID namespace, a reused pid) and whose
+  `GeneratedDir` (both no JSON field, like `TestBuildDir`) is that tree's
+  `generated-sources`; `processors.GeneratedRoot` follows the latter, so
+  every path of the compile does. `Session.end` removes the tree, after the
+  launched program is gone (Windows keeps the files a process runs from)
+  and before the disconnect is answered: VS Code never closes the adapter's
+  stdin, it ends the adapter right after that answer (SIGTERM, `taskkill /F`
+  on Windows), so a cleanup after `conn.Run` never ran there. `cappu dap`
+  also turns the first SIGTERM, SIGINT or SIGHUP into the end of its input
+  (`endOnSignal`, an `io.Pipe` in front of stdin or the TCP connection), so
+  a signal without a disconnect ends the session as a closed input does:
+  the launched program ends and its tree goes. It then exits with 128 plus
+  the signal's number, as a shell reports a process the signal ended; VS
+  Code treats that like the null exit code a SIGTERM kill gave before (any
+  code but 0 is an adapter that did not exit by itself). The session
+  keeps the path it made and removes nothing without one (an empty path
+  would resolve to the project). A per-session tree, not the build server's
+  build lock: `buildTarget/run` and `buildTarget/test` hold that lock while
+  their program runs, so a debug launch would wait for them to end. Debug
+  builds no longer refresh `.cappu/generated-sources` for the LSP (`cappu
+  compile` and the build server's compile do). Source lookup keeps the
+  project's `.cappu/generated-sources/sources` as a root next to the
+  session's, for the classes of an attached VM.
 - **`StdoutPipe`/`Wait` ordering:** the debuggee's stdout/stderr are pumped to DAP
   `output` events by two goroutines; a `sync.WaitGroup` waits for both to hit EOF
-  **before** `cmd.Wait()` (Go forbids `Wait` before pipe reads complete).
+  **before** `cmd.Wait()` (Go forbids `Wait` before pipe reads complete). EOF
+  comes when every writer is gone, and a process the program started with
+  its output (`inheritIO`) is one: after killing the program, `Session.end`
+  closes the read ends itself, so the pumps end and the wait for the program
+  ends once it is reaped, not when that process ends.
 - **A reverse request cannot be awaited on the read goroutine.** `runInTerminal`
   goes from the adapter to the client, and the client's response is read by
   `Conn.Run`, the goroutine every handler runs on: a handler that waits for it
@@ -656,11 +723,54 @@ stay byte-comparable, like the LSP pair.
   every bytecode instruction, so "the same depth again" costs a round trip per
   instruction of whatever loop that frame runs. A step ends after a return at
   the instruction following the call, which is the next line when the call
-  was the line's last instruction, so the step out needs no step after it.
+  was the line's last instruction, so the step out needs no step after it. A
+  step request lives until it is cleared, also when a breakpoint inside the
+  method it steps over (in a filtered class too) stopped the thread first:
+  then it ends later, after a `continue`, with a `stopped` nobody asked for.
+  So a stop of the stepping thread (`stepThread`), and a `pause`, clear it;
+  another thread's stop leaves it under way.
+- **DAP lines and columns are the client's.** `initialize`'s `linesStartAt1`
+  and `columnsStartAt1` (true when absent) set `firstLine` and `firstColumn`.
+  A breakpoint's line is converted on the way in and on the way out
+  (`clientLine`), as is a frame's; an unknown line (0) stays 0, and
+  `Breakpoint.line` has no `omitempty`, since 0 is a line for such a client.
 - **`-g` loses to `-g:none`, `-g:source,lines,vars` does not.** javac treats
   `-g` and `-g:<kinds>` as two options, and `-g:none` or `-g:lines` among
   `javacOptions` beats a plain `-g` in either order. The debug build passes
   the spelled-out form, which wins in either order.
+- **A frame outside the project gets a `sourceReference`.** `sourcePathForClass`
+  finds files under the source roots (the source paths, `src/test/java` and
+  the processors' generated sources), by package path or, since javac does
+  not insist on it, by file name and `package` declaration (an index of the
+  roots built once); for anything else `librarySourceOf` hands out one
+  reference per top-level class and session, and the `source` request reads
+  the text lazily. A class in one of the project's own class directories (the
+  debug build's, the test launch's, `cappu test`'s and `cappu run`'s, compared
+  with symlinks resolved) is never decompiled: when its file is not found it
+  has no source, not a stand-in with other lines. After an attach the class
+  path is the entries of the VM's (`VirtualMachine.ClassPaths`, relative
+  entries below its `user.dir`) that exist here when the host is a loopback
+  one, which a container's forwarded port or an ssh tunnel also is, then the
+  project's test class path. The first jar holding a class is the one it
+  loads from; a later jar's sources jar serves only when that jar's entry for
+  the class has the first's CRC32 (a fat jar copies the class unchanged,
+  another version of the dependency does not), else the first jar's class is
+  decompiled. The adapter's JDK serves JDK sources only when its `release`
+  file's `JAVA_VERSION` is the version `VirtualMachine.Version` reports,
+  which is `java.version`, not `java.vm.version` (both cut at the first `+`
+  or `-`). JDK 8 has neither `lib/src.zip` nor `jmods/`: its frames get no
+  source. The class's jars come from an index of every class-path jar's
+  entries and their CRC32s, built once (`zip.OpenReader` reads only the
+  central directory), not from opening jars per frame. A jar maps to its
+  locked package by the path `cappu install` gives it, the package to its
+  sources jar by `install.StorePathFor` with the `sources` classifier;
+  nothing is fetched. A JDK's `src.zip` keeps each file below its module's
+  directory since JDK 9, so its entries are indexed by the path after a
+  dot-named first segment. The class reader and the decompiler run on
+  whatever a jar holds, and `dap.Conn` recovers no handler's panic: one while
+  reading the text is the `source` request's error, one while finding it (in
+  `stackTrace`) means no source (`recover` in `librarySource.read` and
+  `findLibrarySource`), as in the MCP `decompile` tool.
 - **`ThreadReference.Frames` rejects a range past the stack** (INVALID_INDEX, INVALID_LENGTH),
   so `stackTrace` paging asks `FrameCount` first and clamps `startFrame` /
   `levels` to it; the count is also `totalFrames`.
@@ -866,6 +976,28 @@ test-task and the answer, so a late cancel cannot answer 3 after a
 test-report. Task ids are a per-session counter; a test's location is a
 text match of its method in `src/test/java`, like `buildTarget/scalaTestClasses`.
 
+`debugSession/start` serves `dapserver` on a loopback listener of its own,
+one per request: it answers with `tcp://127.0.0.1:<port>`, accepts one
+connection (a deadline, `debugAcceptTimeout`, closes the listener when none
+comes) and runs `dapserver.RunLaunch` on it in a goroutine. The server keeps
+each listener and connection (`debugSessions`) and, when `Run` ends, closes
+them and waits: a session whose connection closes without a `disconnect`
+ends like a disconnect would (a launched program ends, an attached one is
+detached from), so no suspended JVM it launched outlives the server. The
+listener has no authentication, the first connection gets the session, the
+same exposure as a JDWP port or Bloop's adapter. What runs is decided by the
+BSP request, not by the client's DAP `launch`, which Bloop's adapter also
+treats as "start" (only `noDebug` is read). `RunLaunch` carries the
+request's launch into the session, which replaces the client's arguments
+with it. Metals is not such a client for Java: it sends
+`debugSession/start` only when `debugProvider.languageIds` contains
+`scala` (or the server is sbt), and otherwise runs its own adapter from
+`jvmRunEnvironment` / `jvmTestEnvironment`; cappu keeps `["java"]`, since
+advertising `scala` would claim a language it does not build. The handler is
+`shared` (it only reads the config) and holds no build mutex: the session
+compiles into a tree of its own (see the debugger's per-session trees), which
+no build of the server writes.
+
 `workspace/reload` swaps the session's `*config.Config`, so the config is
 shared state too. The reload is one more build request (async, under the
 build mutex): a build never sees the config change halfway through, and a
@@ -908,6 +1040,107 @@ the caret's index is the column in Java chars: UTF-16 code units, the unit BSP
 itself. `javacdiag` reads it into `CompileDiagnostic.Column`; cappu's own
 compiler counts code points there, which differs past the Basic Multilingual
 Plane.
+
+## MCP server: protocol (internal/mcp)
+
+MCP is newline-delimited JSON-RPC 2.0 (no `Content-Length` framing), so the
+server reads lines itself instead of using `internal/lsp.Conn`; payloads stay
+`map[string]any` as in BSP.
+
+Version negotiation: `supportedProtocolVersions` lists the revisions the
+server speaks, oldest first. A requested one is echoed, anything else gets the
+newest (the lifecycle spec's SHOULD, and what the TS SDK does). Answering an
+unknown version with the oldest instead set every client on a later revision
+back to 2024-11-05 and cost it the structured output. Adding a revision to the
+list means reading its changelog for what a tools-only stdio server must do.
+For 2025-11-25, the last revision with the handshake, that was one thing: an
+argument the inputSchema rejects is a tool execution error (`isError`, so the
+model sees it and can correct the call), not a protocol error. Arguments that
+are no JSON object, which the CallToolRequest schema rules out, and an unknown
+tool stay -32602. The server answers that way on every revision, since an
+older client takes a tool result as well. The rest of 2025-11-25 is optional
+for such a server (icons, tasks and `execution.taskSupport`,
+`Implementation.description`) or holds already (JSON Schema 2020-12 as the
+default dialect reads our schemas the same way, the tool names follow the
+naming rules). A feature tied to a revision compares the
+negotiated string (`version >= structuredOutputVersion`): revisions are
+`YYYY-MM-DD`, so they sort as text. The 2026-07-28 revision drops the
+handshake for per-request `_meta` and `server/discover`. A dual-era client
+(one that also speaks the handshake revisions) probes with `server/discover`,
+takes our `method not found` for a legacy server and falls back to
+`initialize`; a client that speaks only 2026-07-28 cannot use this server.
+
+A tool's title, its open-world flag and its output type live in
+`toolmeta.go`, keyed by name, apart from the registrations in `server.go`; the
+annotations that are the same for every tool (read-only, not destructive,
+idempotent) are written in `handleToolsList`. The `outputSchema` is
+derived by reflection from a zero value of the result type (`schemaOf`),
+following what `encoding/json` writes: tag names, `omitempty` / `omitzero`
+fields optional, embedded structs flattened, a nil slice, map or pointer
+allowed as null, a type that contains itself (`lsp.DocumentSymbol`) left an
+open object. Unlike `cappu.schema.json`, which is written by hand and checked
+by a drift test, this schema cannot drift from its type. What can drift is the
+handler, which may return something other than the declared type, so the test
+calls every tool on a fixture that fills the results and validates
+`structuredContent` against the schema, an undeclared property counting as a
+mismatch. A failed call (`isError`) carries no `structuredContent`. Every
+tool is `readOnlyHint`, and `destructiveHint: false` / `idempotentHint: true`
+are spelled out although the spec gives them meaning only next to
+`readOnlyHint: false`: their defaults are the wrong way round for a client
+that reads them anyway. `openWorldHint` is true for the six project tools,
+`dependency_tree` included, since it resolves from the package sources.
+
+Tool calls run on goroutines of their own, and so does `tools/list`, which
+waits for the lock that a ping must not wait for. `Server.mu` covers
+everything that touches the programs, as the compiler front end is not
+goroutine-safe; a project tool takes the `ProjectTools` pointer under it and
+does its network work outside. The read loop registers a call by id before it
+reads the next line, so a `notifications/cancelled` right behind it finds the
+call; a second call under an id that is still running is refused (-32600),
+since neither the client nor a cancellation could tell the two apart. A
+cancelled call is never answered. One that still waits for the lock does no
+work, and neither does one cancelled while it reloads `cappu.json` or
+refreshes the sources, both of which can take long: the context is checked
+again after them (the tests hold a call in that window with a named pipe in
+place of the file it reads). A language tool already running finishes (the
+checker cannot be interrupted) and its result is dropped. A project tool waits on the network,
+which takes no context: as `install.SourcesJar` does for BSP, it runs on a
+goroutine of its own and the call selects on it and `ctx.Done()`, so a
+cancelled one is let go at once and its fetch finishes in the background.
+Otherwise `Run`, which waits at EOF for the calls in flight so that piped-in
+requests are all answered, would wait for an answer nobody reads, as long as
+the `httpx` transport timeouts allow. With a `progressToken` the call reports
+progress 0 when it starts, one more every `progressInterval` (no tool knows how
+far along it is, so the count is a heartbeat that keeps a client's timeout
+from firing on a slow `audit`), and a last one with `total` set to it right
+before the response. The start report and the heartbeat go out from a
+goroutine of their own: written from the call's goroutine, a client that
+reads late (an `io.Pipe` in the tests reads nothing until asked) would hold
+up the call. The last report is written by the call itself once its work is
+done, after the heartbeat stopped. Whether a call is answered is decided once,
+when it returns (`ctx.Err() == nil`), and that one decision sends or skips
+both the last report and the response, so no report follows a response. No
+report follows the server's handling of a cancellation either, which the
+spec makes a MUST (progress only for operations in progress) and the TS SDK
+turns into an error for an unknown token: every report checks the call's
+context under the write lock (`writeWhile`), and the read loop cancels a call
+before it reads the next line, so whatever the server writes after a
+cancellation (the answer to a ping right behind it) comes after the call's
+last report. Checking before taking the lock is not enough: a heartbeat whose
+tick and the cancellation are both ready is picked at random by `select`, and
+the start report raced the cancellation of a call that had not started yet.
+
+A server started without a `cappu.json` looks for one before every
+`tools/call` and `tools/list` (`config.Load`'s upward search, a few stats).
+One that appears rebuilds the state like an edited one, the project tools
+become visible and `notifications/tools/list_changed` goes out, once, from
+under the lock, so it precedes the answer that already lists them
+(`capabilities.tools.listChanged` is declared). Once a `cappu.json` is loaded
+the server stays with that file. `cmd/cappu/mcp_test.go` drives the built
+binary over stdio through all of this; its slow call is a `latest_version`
+against a local `httptest` repository that answers nothing until the test
+ends, so it needs no network and proves that a cancelled call no longer
+keeps the process alive at EOF.
 
 ## Source formatter (src/format -> internal/format)
 

@@ -11,11 +11,15 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
+	"os/signal"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/alecthomas/kong"
@@ -385,7 +389,7 @@ func (*cleanCmd) Run(a *appState) error {
 }
 
 type lspCmd struct {
-	Port string `short:"p" placeholder:"<port>" help:"Listen on a TCP port instead of stdio"`
+	Port string `short:"p" placeholder:"<port>" help:"Listen on a TCP port of 127.0.0.1 instead of stdio"`
 }
 
 func (c *lspCmd) Run(a *appState) error {
@@ -407,16 +411,19 @@ func (c *lspCmd) Run(a *appState) error {
 }
 
 // acceptOne validates the port like the TS build (exit 2 on a non-numeric or
-// out-of-range value), listens on all interfaces, announces the bound port on
+// out-of-range value), listens on 127.0.0.1 only, announces the bound port on
 // stderr (so -p 0 is usable), and returns the first accepted connection (one
-// session per process). Mirrors src/cli/lsp.ts / dap.ts.
+// session per process). Mirrors src/cli/lsp.ts / dap.ts. Loopback only: the
+// first connection gets a session without authentication, which reads the
+// project at any rootUri it names (lsp) or launches programs and evaluates
+// expressions in them (dap).
 func acceptOne(name, portArg string) (net.Conn, error) {
 	port, perr := strconv.Atoi(portArg)
 	if perr != nil || port < 0 || port > 65535 {
 		fmt.Fprintf(os.Stderr, "cappu: invalid port '%s'\n", portArg)
 		return nil, cmdErr(2)
 	}
-	ln, lerr := net.Listen("tcp", fmt.Sprintf(":%d", port))
+	ln, lerr := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	if lerr != nil {
 		fmt.Fprintln(os.Stderr, "cappu:", lerr)
 		return nil, cmdErr(1)
@@ -465,9 +472,9 @@ func (*mcpCmd) Run(a *appState) error {
 
 // The debug adapter (cli/dap.ts, services/dap/) compiles the project with debug
 // info, launches its mainClass under JDWP, and bridges the Debug Adapter
-// Protocol to JDWP over stdio (or --port TCP). Mirrors lspCmd.
+// Protocol to JDWP over stdio (or --port TCP, on 127.0.0.1). Mirrors lspCmd.
 type dapCmd struct {
-	Port string `short:"p" placeholder:"<port>" help:"Listen on a TCP port instead of stdio"`
+	Port string `short:"p" placeholder:"<port>" help:"Listen on a TCP port of 127.0.0.1 instead of stdio"`
 }
 
 func (c *dapCmd) Run(a *appState) error {
@@ -475,23 +482,51 @@ func (c *dapCmd) Run(a *appState) error {
 	if err != nil {
 		return err
 	}
+	var in io.Reader = os.Stdin
+	var out io.Writer = os.Stdout
 	if c.Port != "" {
 		conn, cerr := acceptOne("dap", c.Port)
 		if cerr != nil {
 			return cerr
 		}
 		defer func() { _ = conn.Close() }()
-		if serr := dapserver.Run(cfg, conn, conn); serr != nil {
-			fmt.Fprintln(os.Stderr, "cappu:", serr)
-			return exit(1)
-		}
-		return exit(0)
+		in, out = conn, conn
 	}
-	if serr := dapserver.Serve(cfg); serr != nil {
+	in, caught := endOnSignal(in)
+	if serr := dapserver.Run(cfg, in, out); serr != nil {
 		fmt.Fprintln(os.Stderr, "cappu:", serr)
 		return exit(1)
 	}
+	if sig, ok := caught().(syscall.Signal); ok {
+		return exit(128 + int(sig)) // as a shell reports a process the signal ended
+	}
 	return exit(0)
+}
+
+// endOnSignal is r until SIGTERM, SIGINT or SIGHUP (the terminal closed)
+// arrives, then at its end: a client that ends `cappu dap` with a signal (VS
+// Code sends SIGTERM after the disconnect is answered, it never closes stdin)
+// ends the session as a closed input does, so the program it launched ends
+// and its build tree goes. caught is the signal, nil before one. A second
+// signal is not caught.
+func endOnSignal(r io.Reader) (in io.Reader, caught func() os.Signal) {
+	pr, pw := io.Pipe()
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGTERM, os.Interrupt, syscall.SIGHUP)
+	var got atomic.Value
+	go func() {
+		_, err := io.Copy(pw, r)
+		_ = pw.CloseWithError(err)
+	}()
+	go func() {
+		got.Store(<-signals)
+		signal.Stop(signals)
+		_ = pw.Close()
+	}()
+	return pr, func() os.Signal {
+		sig, _ := got.Load().(os.Signal)
+		return sig
+	}
 }
 
 // The build server (nikeee/cappu#48) exposes the project as BSP build targets

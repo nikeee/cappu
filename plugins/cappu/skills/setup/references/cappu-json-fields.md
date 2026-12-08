@@ -76,7 +76,7 @@ Not a field: `quiet`. Use `cappu compile -q`.
 
 | Field | Type | Default | Notes |
 |---|---|---|---|
-| `outputFormat` | `"text"` \| `"junit"` | `"text"` | `junit` additionally writes JUnit XML into `reportsDir`; the text summary always streams to stdout |
+| `outputFormat` | `"text"` \| `"junit"` | `"text"` | `junit` additionally writes JUnit XML into `reportsDir` (not from a debug test launch); the text summary always streams to stdout |
 | `reportsDir` | string | `"./dist/test-results"` | |
 | `coverage` | boolean | `false` | attaches the JaCoCo agent and writes `jacoco.exec` into `reportsDir` |
 | `jvmArgs` | string[] | `[]` | JVM arguments of the test JVM (`-Xmx1g`, `-Dkey=value`, `--add-opens=...`, `-javaagent:...`), one array entry per argument, for `cappu test` and BSP `buildTarget/test`; `cappu test --jvm-arg=<arg>` values and a BSP request's `jvmOptions` come after them. An entry must not be empty |
@@ -121,7 +121,7 @@ The MCP tool `organize_imports` follows the same settings, so it agrees with `ca
 | Field | Type | Default | Notes |
 |---|---|---|---|
 | `enableAssertions` | boolean | `false` | passes `-ea` to every debug launch, before `runOptions.jvmArgs`; a launch request's `vmArgs` (`-da`) still override |
-| `stepFilters` | string[] | `["java.*", "javax.*", "jdk.*", "sun.*"]` | classes a debugger step (`stepIn`, `next`, `stepOut`) does not stop in: a class name, or one with a leading or trailing `*`. A list replaces the default, `[]` filters nothing. An empty entry, a bare `*` and a `*` anywhere else (`a.*.b`, `java.**`, `*.x.*`) are config errors |
+| `stepFilters` | string[] | `["java.*", "javax.*", "jdk.*", "sun.*"]` | classes a debugger step (`stepIn`, `next`, `stepOut`) does not stop in (a breakpoint in them does): a class name, or one with a leading or trailing `*`. A list replaces the default, `[]` filters nothing. An empty entry, a bare `*` and a `*` anywhere else (`a.*.b`, `java.**`, `*.x.*`) are config errors |
 
 ## auditOptions
 

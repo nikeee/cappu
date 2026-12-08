@@ -2,6 +2,8 @@ package dapserver
 
 import (
 	"bytes"
+	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/nikeee/cappu/internal/config"
 	"github.com/nikeee/cappu/internal/dap"
+	"github.com/nikeee/cappu/internal/javacdiag"
 )
 
 func TestDebuggeeVMArgs(t *testing.T) {
@@ -116,27 +119,54 @@ func TestCompileForDebugKeepsDebugInfo(t *testing.T) {
 	}
 }
 
-func TestDebuggeeJavaArgsOrdering(t *testing.T) {
-	got := DebuggeeJavaArgs("/cp", "example.App", LaunchOptions{
+// javac that fails over a warning (-Werror) writes no class: the debug build
+// has an error then, not only the warning javac printed (nikeee/cappu#52).
+func TestCompileForDebugFailsOverWarningsWithWerror(t *testing.T) {
+	if _, err := exec.LookPath("javac"); err != nil {
+		t.Skip("javac not on PATH")
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src", "main", "java", "app", "M.java")
+	if err := os.MkdirAll(filepath.Dir(src), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src, []byte("package app;\nimport java.util.*;\npublic class M { List l; public static void main(String[] a) {} }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "cappu.json"), []byte(`{ "compilerOptions": { "javacOptions": ["-Xlint:rawtypes", "-Werror"] } }`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load("", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	diags := CompileForDebug(cfg, true)
+	if !slices.ContainsFunc(diags, func(d javacdiag.CompileDiagnostic) bool { return d.Severity == "error" }) {
+		t.Fatalf("diagnostics without an error: %+v", diags)
+	}
+}
+
+func TestJavaArgsOrdering(t *testing.T) {
+	got := javaArgs("/cp", "example.App", LaunchOptions{
 		VMArgs:      []string{"-Xmx64m", "-Dk=v"},
 		ProgramArgs: []string{"a", "b"},
 	})
-	want := []string{jdwpAgentArg, "-Xmx64m", "-Dk=v", "-cp", "/cp", "example.App", "a", "b"}
+	want := []string{"-Xmx64m", "-Dk=v", "-cp", "/cp", "example.App", "a", "b"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %v want %v", got, want)
 	}
 }
 
-func TestDebuggeeJavaArgsMinimal(t *testing.T) {
-	got := DebuggeeJavaArgs("/cp", "M", LaunchOptions{})
-	want := []string{jdwpAgentArg, "-cp", "/cp", "M"}
+func TestJavaArgsMinimal(t *testing.T) {
+	got := javaArgs("/cp", "M", LaunchOptions{})
+	want := []string{"-cp", "/cp", "M"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %v want %v", got, want)
 	}
 }
 
-func TestDebuggeeJavaArgsVMArgsBeforeMainClass(t *testing.T) {
-	got := DebuggeeJavaArgs("/cp", "M", LaunchOptions{VMArgs: []string{"-ea"}, ProgramArgs: []string{"-ea"}})
+func TestJavaArgsVMArgsBeforeMainClass(t *testing.T) {
+	got := javaArgs("/cp", "M", LaunchOptions{VMArgs: []string{"-ea"}, ProgramArgs: []string{"-ea"}})
 	// Both literally "-ea": the JVM flag precedes the main class, the program
 	// arg (the last element) follows it.
 	if slices.Index(got, "-ea") >= slices.Index(got, "M") {
@@ -144,5 +174,47 @@ func TestDebuggeeJavaArgsVMArgsBeforeMainClass(t *testing.T) {
 	}
 	if got[len(got)-1] != "-ea" {
 		t.Fatalf("program arg not after main class: %v", got)
+	}
+}
+
+// A session's build tree is a directory it makes, below .cappu/debug-build:
+// one that is there already (another process's, whose pid may be this one's
+// in another PID namespace, or reused) is not taken over, so the end of one
+// session never removes the tree another one runs from.
+func TestSessionTreesAreNew(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &config.Config{BaseDir: dir}
+	for n := 1; n <= 1000; n++ {
+		writeFiles(t, filepath.Join(dir, ".cappu", "debug-build", fmt.Sprintf("session-%d-%d", os.Getpid(), n)), map[string]string{"other": ""})
+	}
+	first, second := sessionConfig(cfg).DebugBuildDir, sessionConfig(cfg).DebugBuildDir
+	for _, tree := range []string{first, second} {
+		entries, err := os.ReadDir(cfg.ResolvePath(tree))
+		if err != nil || len(entries) != 0 {
+			t.Errorf("tree %s: %v %v, want a new empty directory", tree, entries, err)
+		}
+	}
+	if first == second {
+		t.Errorf("two sessions share %s", first)
+	}
+}
+
+// When no tree can be made (here .cappu/debug-build is a file), the session
+// builds where a build then fails on the same problem, and its end removes
+// nothing: not the project, as removing an empty tree path would.
+func TestSessionWithoutATreeRemovesNothing(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{".cappu/debug-build": "", "src/main/java/app/M.java": "package app; class M {}"})
+	cfg := &config.Config{BaseDir: dir}
+	if got := sessionConfig(cfg).DebugBuildDir; got != "" {
+		t.Errorf("tree %s below a file", got)
+	}
+	if err := RunLaunch(cfg, bytes.NewReader(nil), io.Discard, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{".cappu/debug-build", "src/main/java/app/M.java"} {
+		if _, err := os.Stat(filepath.Join(dir, file)); err != nil {
+			t.Errorf("the session's end removed %s: %v", file, err)
+		}
 	}
 }

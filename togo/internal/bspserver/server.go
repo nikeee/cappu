@@ -81,6 +81,8 @@ type Server struct {
 	noSources map[packages.Coordinates]bool
 	// tasks numbers the build/taskStart ids of the session (newTask).
 	tasks atomic.Uint64
+	// debug holds the debug sessions debugSession/start began.
+	debug debugSessions
 }
 
 // Serve runs a session on stdio.
@@ -107,6 +109,7 @@ func (s *Server) run(r io.Reader, w io.Writer) error {
 				"compileProvider":            map[string]any{"languageIds": []string{"java"}},
 				"testProvider":               map[string]any{"languageIds": []string{"java"}},
 				"runProvider":                map[string]any{"languageIds": []string{"java"}},
+				"debugProvider":              map[string]any{"languageIds": []string{"java"}},
 				"jvmRunEnvironmentProvider":  true,
 				"jvmTestEnvironmentProvider": true,
 				"canReload":                  true,
@@ -138,6 +141,7 @@ func (s *Server) run(r io.Reader, w io.Writer) error {
 	c.OnRequestAsync("buildTarget/compile", s.serialized(s.onCompile))
 	c.OnRequestAsync("buildTarget/test", s.serialized(s.onTest))
 	c.OnRequestAsync("buildTarget/run", s.serialized(s.onRun))
+	c.OnRequest("debugSession/start", s.shared(s.onDebugSessionStart))
 	c.OnNotification("run/readStdin", s.onReadStdin)
 	c.OnRequest("build/shutdown", func(json.RawMessage) (any, *lsp.ResponseError) {
 		s.shutdown = true
@@ -151,7 +155,9 @@ func (s *Server) run(r io.Reader, w io.Writer) error {
 		}
 	})
 	s.views = s.targetViews()
-	return c.Run()
+	err := c.Run()
+	s.debug.end()
+	return err
 }
 
 // serialized runs a build request under buildMu.
@@ -193,7 +199,7 @@ func (s *Server) buildTargets() []map[string]any {
 			"tags":          tags,
 			"languageIds":   []string{"java"},
 			"dependencies":  deps,
-			"capabilities":  map[string]bool{"canCompile": true, "canTest": isTest, "canRun": !isTest, "canDebug": false},
+			"capabilities":  map[string]bool{"canCompile": true, "canTest": isTest, "canRun": !isTest, "canDebug": true},
 			"dataKind":      "jvm",
 			"data":          jvm,
 		}

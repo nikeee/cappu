@@ -437,18 +437,20 @@ func SourcesJar(ctx context.Context, srcs []packages.PackageSource, preferred pa
 		if f.data == nil {
 			continue
 		}
-		if writeStoreFile(path, f.data) != nil {
+		if WriteStoreFile(path, f.data) != nil {
 			return "", nil // the store cannot keep it
 		}
-		_ = writeStoreFile(path+".sha256", []byte(lockfile.Sha256Of(f.data)))
+		_ = WriteStoreFile(path+".sha256", []byte(lockfile.Sha256Of(f.data)))
 		return path, nil
 	}
 	return "", nil
 }
 
-// writeStoreFile writes data to path through a temporary file in the same
-// directory and a rename, so path never holds a partial file.
-func writeStoreFile(path string, data []byte) error {
+// WriteStoreFile writes data to path through a temporary file in the same
+// directory and a rename, so path never holds a partial file. A failed rename
+// onto a file that is there succeeds: on Windows it fails while a JVM has the
+// file open, which another write of it renamed into place, whole.
+func WriteStoreFile(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -464,13 +466,18 @@ func writeStoreFile(path string, data []byte) error {
 		err = os.Chmod(tmp.Name(), 0o644)
 	}
 	if err == nil {
-		err = os.Rename(tmp.Name(), path)
+		if err = renameFile(tmp.Name(), path); err != nil {
+			if info, serr := os.Stat(path); serr == nil && info.Mode().IsRegular() {
+				err = nil
+			}
+		}
 	}
-	if err != nil {
-		_ = os.Remove(tmp.Name())
-	}
+	_ = os.Remove(tmp.Name()) // gone after a rename
 	return err
 }
+
+// renameFile is os.Rename; a test stands in a rename that fails.
+var renameFile = os.Rename
 
 func orderPreferred(srcs []packages.PackageSource, preferred packages.SourceName) []packages.PackageSource {
 	ordered := make([]packages.PackageSource, 0, len(srcs))

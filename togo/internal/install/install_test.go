@@ -659,3 +659,39 @@ func TestLockedInstallAcceptsRebuiltSnapshot(t *testing.T) {
 		t.Errorf("verify = %+v; a present snapshot is OK whatever its bytes", v)
 	}
 }
+
+// On Windows a rename onto a store file that a JVM has open fails (access
+// denied): when two downloads of the same jar race, the second one's rename
+// can. The jar is there then, whole (the first one renamed it into place),
+// so the write succeeds; without the file there it fails. Neither leaves
+// its temporary file behind.
+func TestWriteStoreFileWhenTheRenameFails(t *testing.T) {
+	denied := func(from, to string) error {
+		return &os.LinkError{Op: "rename", Old: from, New: to, Err: os.ErrPermission}
+	}
+	t.Cleanup(func() { renameFile = os.Rename })
+	for _, there := range []bool{true, false} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "tool-1.0.jar")
+		if there {
+			if err := os.WriteFile(path, []byte("whole"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		renameFile = denied
+		err := WriteStoreFile(path, []byte("again"))
+		renameFile = os.Rename
+		if there && err != nil {
+			t.Errorf("with the jar there: %v", err)
+		}
+		if !there && err == nil {
+			t.Error("without the jar there: no error")
+		}
+		if entries, _ := os.ReadDir(dir); len(entries) != map[bool]int{true: 1, false: 0}[there] {
+			t.Errorf("jar there %v: %v left in the store", there, entries)
+		}
+		if got, _ := os.ReadFile(path); there && string(got) != "whole" {
+			t.Errorf("the jar holds %q", got)
+		}
+	}
+}

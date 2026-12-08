@@ -53,14 +53,14 @@ rename_symbol give you edits, format give you text. You apply them. Server not w
 Config file = cappu.json. Want schema? Run: cappu config-schema
 All commands: cappu help`
 
-const protocolVersion = "2024-11-05"
-
-// supportedProtocolVersions are echoed back when the client asks for one of
-// them (the TS SDK negotiates the same way).
-var supportedProtocolVersions = []string{"2024-11-05", "2025-03-26", "2025-06-18"}
+// supportedProtocolVersions are the protocol revisions the server speaks,
+// oldest first. A client that asks for one of them gets it back; any other
+// request gets the newest, as the lifecycle spec asks (the TS SDK negotiates
+// the same way), and a client that cannot speak that one disconnects.
+var supportedProtocolVersions = []string{"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"}
 
 // structuredOutputVersion is the protocol version that brought outputSchema
-// and structuredContent; older clients get the text block alone.
+// and structuredContent; clients on an older one get the text block alone.
 const structuredOutputVersion = "2025-06-18"
 
 // progressInterval is how often a running tool call reports progress to a
@@ -689,8 +689,8 @@ func (s *Server) dispatch(req mcpRequest) {
 	switch req.Method {
 	case "initialize":
 		// Echo a supported client protocolVersion (the TS SDK's negotiation);
-		// anything else falls back to our default.
-		version := protocolVersion
+		// anything else gets the newest.
+		version := supportedProtocolVersions[len(supportedProtocolVersions)-1]
 		var init struct {
 			ProtocolVersion string `json:"protocolVersion"`
 		}
@@ -698,7 +698,8 @@ func (s *Server) dispatch(req mcpRequest) {
 		if slices.Contains(supportedProtocolVersions, init.ProtocolVersion) {
 			version = init.ProtocolVersion
 		}
-		s.structured.Store(version == structuredOutputVersion)
+		// Revisions are dates (YYYY-MM-DD), so a later one sorts after.
+		s.structured.Store(version >= structuredOutputVersion)
 		s.reply(req.ID, map[string]any{
 			"protocolVersion": version,
 			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": true}},
@@ -782,8 +783,11 @@ func (s *Server) handleToolsList(req mcpRequest) {
 			"inputSchema": t.inputSchema,
 			// The server never writes or runs anything, so every tool is
 			// read-only; openWorldHint defaults to true and is spelled out.
-			// The title is repeated where a 2025-03-26 client looks for it.
-			"annotations": map[string]any{"title": meta.title, "readOnlyHint": true, "openWorldHint": meta.openWorld},
+			// destructiveHint and idempotentHint mean something only next to
+			// readOnlyHint false and default to true and false, the wrong way
+			// round for a client that reads them anyway. The title is
+			// repeated where a 2025-03-26 client looks for it.
+			"annotations": map[string]any{"title": meta.title, "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": meta.openWorld},
 		}
 		if s.structured.Load() {
 			tool["outputSchema"] = schemaOf(reflect.TypeOf(meta.output), nil)
@@ -796,9 +800,9 @@ func (s *Server) handleToolsList(req mcpRequest) {
 
 // handleToolCall runs one tool call and answers it, unless the client
 // cancelled it meanwhile: then it gets no response. A cancelled call that
-// still waits for the lock does no work; one that is already running finishes
-// (neither the checker nor the package sources can be interrupted) and its
-// result is dropped.
+// still waits for the lock does no work, and a project tool is let go at once
+// (see callTool); a language tool that is already running finishes (the
+// checker cannot be interrupted) and its result is dropped.
 func (s *Server) handleToolCall(ctx context.Context, req mcpRequest) {
 	var params struct {
 		Name      string          `json:"name"`
@@ -810,9 +814,11 @@ func (s *Server) handleToolCall(ctx context.Context, req mcpRequest) {
 	sj(req.Params, &params)
 	stopProgress := s.reportProgress(ctx, params.Meta.ProgressToken, params.Name)
 	result, err := s.callTool(ctx, params.Name, params.Arguments)
-	stopProgress()
+	// Decided once, for the last progress report and the response alike.
+	answered := ctx.Err() == nil
+	stopProgress(answered)
 	switch {
-	case ctx.Err() != nil:
+	case !answered:
 	case err != nil:
 		s.replyError(req.ID, -32602, err.Error())
 	default:
@@ -821,7 +827,7 @@ func (s *Server) handleToolCall(ctx context.Context, req mcpRequest) {
 }
 
 // callTool is the result of a tool call, or the error of a call that is
-// invalid as a request (unknown tool, bad arguments).
+// invalid as a request (unknown tool, arguments that are no object).
 func (s *Server) callTool(ctx context.Context, name string, args json.RawMessage) (map[string]any, error) {
 	s.mu.Lock()
 	locked := true
@@ -840,18 +846,51 @@ func (s *Server) callTool(ctx context.Context, name string, args json.RawMessage
 		if t.name != name || !s.visible(t) {
 			continue
 		}
-		if err := validateArgs(t, args); err != nil {
+		if malformed, err := validateArgs(t, args); malformed {
 			return nil, err
+		} else if err != nil {
+			// An argument the inputSchema rejects is a tool execution error
+			// from 2025-11-25 on, so the model sees it and can correct the
+			// call; clients on an older revision take such a result as well.
+			return toolText(map[string]any{"error": err.Error()}, true), nil
 		}
 		var data any
 		var err error
 		if t.project != nil {
 			project := s.project
 			unlock()
-			data, err = t.project(project, args)
+			// A reload can take long; a call cancelled meanwhile does no work.
+			if ctx.Err() != nil {
+				return nil, nil
+			}
+			// The package sources take no context. Like install.SourcesJar
+			// for BSP, the call waits for the tool or the cancellation,
+			// whichever comes first, and a cancelled tool finishes in the
+			// background, its result dropped: neither the client nor Run at
+			// EOF waits for a request nobody reads the answer of.
+			type outcome struct {
+				data any
+				err  error
+			}
+			done := make(chan outcome, 1)
+			go func() {
+				data, err := t.project(project, args)
+				done <- outcome{data, err}
+			}()
+			select {
+			case o := <-done:
+				data, err = o.data, o.err
+			case <-ctx.Done():
+				return nil, nil
+			}
 		} else {
 			if t.usesProgram {
 				s.refresh()
+			}
+			// So can a reload and a refresh; a call cancelled meanwhile does
+			// no work.
+			if ctx.Err() != nil {
+				return nil, nil
 			}
 			data, err = t.handler(args)
 		}
@@ -868,52 +907,74 @@ func (s *Server) callTool(ctx context.Context, name string, args json.RawMessage
 }
 
 // reportProgress sends notifications/progress for a call whose client passed
-// a progressToken, every progressInterval until the call is cancelled or the
-// returned stop is called (which is before the call is answered: a token is
-// only valid while its request runs). No tool knows how far along it is, so the progress is the
-// count of intervals the call has been running: a sign of life that lets the
-// client keep a slow `audit` from timing out.
-func (s *Server) reportProgress(ctx context.Context, token json.RawMessage, name string) (stop func()) {
+// a progressToken: progress 0 when the call starts, one more every
+// progressInterval until the call is cancelled or the returned stop is
+// called, and for a call that is answered a last one with the total, which
+// stop sends before the response (a token is only valid while its request
+// runs). No tool knows how far along it is, so the progress counts the
+// reports: a sign of life that lets the client keep a slow `audit` from
+// timing out.
+func (s *Server) reportProgress(ctx context.Context, token json.RawMessage, name string) (stop func(answered bool)) {
 	if len(token) == 0 || string(token) == "null" {
-		return func() {}
+		return func(bool) {}
+	}
+	// A report goes out only while the call is not cancelled, checked under
+	// the write lock. The read loop cancels a call before it reads the next
+	// line, so no report follows what the server writes after it handled the
+	// cancellation (a ping's answer, say), and the progress of a call the
+	// client dropped never reaches it.
+	report := func(params map[string]any) {
+		params["progressToken"] = token
+		s.writeWhile(ctx, map[string]any{"jsonrpc": "2.0", "method": "notifications/progress", "params": params})
 	}
 	done := make(chan struct{})
+	progress := 0
 	var reporter sync.WaitGroup
+	// The start report and the heartbeat go out from a goroutine of their
+	// own, so a client that is slow to read holds up none of the call's work;
+	// the last report is written by stop, after the work.
 	reporter.Go(func() {
+		report(map[string]any{"progress": 0, "message": name + " started"})
 		ticker := time.NewTicker(progressInterval)
 		defer ticker.Stop()
-		for progress := 1; ; progress++ {
+		for {
 			select {
 			case <-done:
 				return
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				s.notify("notifications/progress", map[string]any{"progressToken": token, "progress": progress, "message": name + " is running"})
+				progress++
+				report(map[string]any{"progress": progress, "message": name + " is running"})
 			}
 		}
 	})
-	return func() {
+	return func(answered bool) {
 		close(done)
 		reporter.Wait()
+		if answered {
+			progress++
+			report(map[string]any{"progress": progress, "total": progress, "message": name + " finished"})
+		}
 	}
 }
 
 // validateArgs enforces the tool's declared required fields and property
 // types; the TS SDK zod-validates the same schemas, so a missing arg errors
 // instead of silently becoming "", and a `"true"` is not a boolean (nor is
-// null an absent optional).
-func validateArgs(t toolDef, args json.RawMessage) error {
+// null an absent optional). malformed reports arguments that are no JSON
+// object at all, which the CallToolRequest schema already rules out.
+func validateArgs(t toolDef, args json.RawMessage) (malformed bool, err error) {
 	var m map[string]any
 	if len(args) > 0 {
 		if err := json.Unmarshal(args, &m); err != nil {
-			return fmt.Errorf("invalid arguments for %s: %w", t.name, err)
+			return true, fmt.Errorf("invalid arguments for %s: %w", t.name, err)
 		}
 	}
 	required, _ := t.inputSchema["required"].([]string)
 	for _, key := range required {
 		if _, ok := m[key]; !ok {
-			return fmt.Errorf("invalid arguments for %s: missing %s", t.name, key)
+			return false, fmt.Errorf("invalid arguments for %s: missing %s", t.name, key)
 		}
 	}
 	properties, _ := t.inputSchema["properties"].(map[string]any)
@@ -932,10 +993,10 @@ func validateArgs(t toolDef, args json.RawMessage) error {
 			_, ok = value.([]any)
 		}
 		if !ok {
-			return fmt.Errorf("invalid arguments for %s: %s is not a %s", t.name, key, want)
+			return false, fmt.Errorf("invalid arguments for %s: %s is not a %s", t.name, key, want)
 		}
 	}
-	return nil
+	return false, nil
 }
 
 func toolText(data any, isError bool) map[string]any {
@@ -977,11 +1038,19 @@ func (s *Server) notify(method string, params any) {
 }
 
 func (s *Server) write(msg any) {
+	s.writeWhile(context.Background(), msg)
+}
+
+// writeWhile writes msg unless ctx is done, which it checks under the write
+// lock: once ctx is cancelled, msg cannot follow anything written after that.
+func (s *Server) writeWhile(ctx context.Context, msg any) {
 	body, err := json.Marshal(msg)
 	if err != nil {
 		return
 	}
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	_, _ = s.w.Write(append(body, '\n'))
+	if ctx.Err() == nil {
+		_, _ = s.w.Write(append(body, '\n'))
+	}
 }

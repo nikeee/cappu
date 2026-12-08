@@ -7,6 +7,7 @@ package dap
 type Capabilities struct {
 	SupportsConfigurationDoneRequest  bool `json:"supportsConfigurationDoneRequest,omitempty"`
 	SupportsTerminateRequest          bool `json:"supportsTerminateRequest,omitempty"`
+	SupportTerminateDebuggee          bool `json:"supportTerminateDebuggee,omitempty"`
 	SupportsSetVariable               bool `json:"supportsSetVariable,omitempty"`
 	SupportsEvaluateForHovers         bool `json:"supportsEvaluateForHovers,omitempty"`
 	SupportsConditionalBreakpoints    bool `json:"supportsConditionalBreakpoints,omitempty"`
@@ -48,7 +49,8 @@ type ExceptionDetails struct {
 // InitializeArguments is what the adapter reads of the client's capabilities.
 type InitializeArguments struct {
 	SupportsRunInTerminalRequest bool `json:"supportsRunInTerminalRequest,omitempty"`
-	// ColumnsStartAt1 is true when absent.
+	// LinesStartAt1 and ColumnsStartAt1 are true when absent.
+	LinesStartAt1   *bool `json:"linesStartAt1,omitempty"`
 	ColumnsStartAt1 *bool `json:"columnsStartAt1,omitempty"`
 }
 
@@ -66,6 +68,23 @@ type LaunchArguments struct {
 	StopOnEntry bool              `json:"stopOnEntry,omitempty"`
 	NoDebug     bool              `json:"noDebug,omitempty"`
 	Console     string            `json:"console,omitempty"`
+	// Test runs the JUnit tests instead of a main class, the tests of
+	// TestClass (a name or * pattern, as `cappu test --class`) only when it is
+	// set, and only its method TestMethod when that is set too.
+	Test       bool   `json:"test,omitempty"`
+	TestClass  string `json:"testClass,omitempty"`
+	TestMethod string `json:"testMethod,omitempty"`
+}
+
+// AttachArguments is the attach request: the JDWP agent of a JVM started with
+// -agentlib:jdwp=transport=dt_socket,server=y. HostName defaults to localhost.
+type AttachArguments struct {
+	HostName string `json:"hostName,omitempty"`
+	Port     int    `json:"port,omitempty"`
+}
+
+type DisconnectArguments struct {
+	TerminateDebuggee bool `json:"terminateDebuggee,omitempty"`
 }
 
 // RunInTerminalArguments is the reverse request that has the client start the
@@ -78,9 +97,28 @@ type RunInTerminalArguments struct {
 	Env   map[string]string `json:"env,omitempty"`
 }
 
+// Source is a source file. One without a path but with a SourceReference has
+// its text served by the source request. PresentationHint "deemphasize" greys
+// out its frames (code that is not the project's); Origin says where a text
+// comes from ("decompiled").
 type Source struct {
-	Name string `json:"name,omitempty"`
-	Path string `json:"path,omitempty"`
+	Name             string `json:"name,omitempty"`
+	Path             string `json:"path,omitempty"`
+	SourceReference  int    `json:"sourceReference,omitempty"`
+	PresentationHint string `json:"presentationHint,omitempty"`
+	Origin           string `json:"origin,omitempty"`
+}
+
+// SourceArguments is the source request: Source's reference wins over
+// SourceReference when both are set.
+type SourceArguments struct {
+	Source          *Source `json:"source,omitempty"`
+	SourceReference int     `json:"sourceReference"`
+}
+
+type SourceResponseBody struct {
+	Content  string `json:"content"`
+	MimeType string `json:"mimeType,omitempty"`
 }
 
 // SourceBreakpoint is a line breakpoint. Condition is a boolean Java
@@ -103,7 +141,7 @@ type SetBreakpointsArguments struct {
 type Breakpoint struct {
 	ID       int    `json:"id,omitempty"`
 	Verified bool   `json:"verified"`
-	Line     int    `json:"line,omitempty"`
+	Line     int    `json:"line"` // 0 is a line for a client whose lines start at 0
 	Message  string `json:"message,omitempty"`
 }
 

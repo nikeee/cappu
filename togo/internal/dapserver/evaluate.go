@@ -808,7 +808,12 @@ func (e *evaluator) member(left operand, name string) (operand, error) {
 	if start != typeID {
 		var declaring []uint64
 		for id := typeID; id != start && id != 0; id = s.superclass(id) {
-			if slices.ContainsFunc(s.declaredFields(id), func(f jdwp.FieldInfo) bool { return f.Name == name }) {
+			// A private field of a superclass is not inherited: it hides nothing.
+			// Skipped even for code in the superclass's nest, which javac lets
+			// read it: deliberate, the same rule hasMethod has for methods.
+			if slices.ContainsFunc(s.declaredFields(id), func(f jdwp.FieldInfo) bool {
+				return f.Name == name && (id == typeID || f.ModBits&jdwp.ModBitPrivate == 0)
+			}) {
 				declaring = append(declaring, id)
 			}
 		}
@@ -816,7 +821,11 @@ func (e *evaluator) member(left operand, name string) (operand, error) {
 			return operand{}, fmt.Errorf("%s hides field %s of %s, and which one javac reads depends on an erased type argument: cast the value to the type meant",
 				SignatureToType(s.classSignature(declaring[0])), name, SignatureToType(s.classSignature(declaring[1])))
 		}
-		if o, ok := e.field(left.v.ObjectID, typeID, name); ok {
+		from := typeID
+		if len(declaring) == 1 {
+			from = declaring[0] // not a private field of a class below it
+		}
+		if o, ok := e.field(left.v.ObjectID, from, name); ok {
 			return o, nil
 		}
 	}

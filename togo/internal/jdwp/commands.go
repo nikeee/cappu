@@ -170,6 +170,36 @@ func VMExitCmd(c *Client, code int32) error {
 	return err
 }
 
+// VirtualMachineVersion is the Java version of the VM (its java.version, as a
+// JDK's release file has it), from VirtualMachine.Version.
+func VirtualMachineVersion(c *Client) (string, error) {
+	data, err := c.Send(CSVirtualMachine, VMVersion, nil)
+	if err != nil {
+		return "", err
+	}
+	r := NewReader(data)
+	_ = r.String() // description
+	_ = r.I4()     // JDWP major
+	_ = r.I4()     // JDWP minor
+	return r.String(), nil
+}
+
+// ClassPaths is the VM's working directory (user.dir), against which a
+// relative entry resolves, and its class path, from VirtualMachine.ClassPaths.
+func ClassPaths(c *Client) (baseDir string, classPath []string, err error) {
+	data, err := c.Send(CSVirtualMachine, VMClassPaths, nil)
+	if err != nil {
+		return "", nil, err
+	}
+	r := NewReader(data)
+	baseDir = r.String()
+	n := int(r.U4())
+	for range n {
+		classPath = append(classPath, r.String())
+	}
+	return baseDir, classPath, nil
+}
+
 func AllThreads(c *Client) ([]uint64, error) {
 	data, err := c.Send(CSVirtualMachine, VMAllThreads, nil)
 	if err != nil {

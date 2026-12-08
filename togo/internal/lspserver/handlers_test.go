@@ -252,8 +252,9 @@ func TestServerCodeLens(t *testing.T) {
 	}
 }
 
-// Run and Debug above a main method, Run test above a test class and a test
-// method, each with a command the client executes (nikeee/cappu#92); they
+// Run and Debug above a main method, Run test and Debug test above a test
+// class and a test method, each with a command the client executes
+// (nikeee/cappu#92); they
 // come before the reference counts.
 // runCodeLenses opens src at uri and renders its run lenses as "<line>
 // <title>: <command> <arguments>"; references reports whether the reference
@@ -292,9 +293,11 @@ func TestServerRunCodeLenses(t *testing.T) {
 	got, references := runCodeLenses(t, c, "file:///AppTest.java", runLensSource)
 	want := []string{
 		`1 Run test: cappu.runTest ["file:///AppTest.java","app.AppTest"]`,
+		`1 Debug test: cappu.debugTest ["file:///AppTest.java","app.AppTest"]`,
 		`2 Run: cappu.run ["file:///AppTest.java","app.AppTest"]`,
 		`2 Debug: cappu.debug ["file:///AppTest.java","app.AppTest"]`,
 		`3 Run test: cappu.runTest ["file:///AppTest.java","app.AppTest","adds"]`,
+		`3 Debug test: cappu.debugTest ["file:///AppTest.java","app.AppTest","adds"]`,
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("run lenses:\n got %q\nwant %q", got, want)
@@ -349,7 +352,7 @@ func writeConfig(t *testing.T, dir, text string) {
 
 var (
 	mainLenses = []string{"2 Run", "2 Debug"}
-	testLenses = []string{"1 Run test", "3 Run test"}
+	testLenses = []string{"1 Run test", "1 Debug test", "3 Run test", "3 Debug test"}
 )
 
 // Run and Debug where cappu dap compiles the class (its project's source
@@ -433,7 +436,7 @@ func TestServerRunCodeLensesOutsideProjects(t *testing.T) {
 		}
 	}
 	titles := runLensServer(t, t.TempDir())
-	if got, want := titles(filepath.Join(dir, "AppTest.java")), []string{"1 Run test", "2 Run", "2 Debug", "3 Run test"}; !slices.Equal(got, want) {
+	if got, want := titles(filepath.Join(dir, "AppTest.java")), []string{"1 Run test", "1 Debug test", "2 Run", "2 Debug", "3 Run test", "3 Debug test"}; !slices.Equal(got, want) {
 		t.Errorf("%q, want %q", got, want)
 	}
 }

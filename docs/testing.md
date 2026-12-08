@@ -8,8 +8,10 @@ lenses name): `node --test vscode-extension/`.
 
 ## Run everything
 ```bash
-cd togo && go test ./...
+cd togo && go test -timeout 30m ./...
 ```
+`internal/compiler`'s javac round trips take 7 to 9 minutes on a loaded
+machine, close to go test's default limit of 10 minutes per package.
 
 ## Run a single package or a single test
 ```bash

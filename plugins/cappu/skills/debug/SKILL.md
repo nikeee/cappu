@@ -1,6 +1,6 @@
 ---
 name: debug
-description: "Use when you need to debug a running Java program in a cappu project with breakpoints (conditional, hit count, logpoints, exceptions), stepping, variable inspection and expression evaluation by driving cappu dap over the Debug Adapter Protocol, or when configuring debug launches (mainClass, args, vmArgs, env, cwd, stopOnEntry, noDebug, console, assertions, step filters). Not for compile errors or failing tests without a debugger - see build-test."
+description: "Use when you need to debug a running Java program in a cappu project with breakpoints (conditional, hit count, logpoints, exceptions), stepping, variable inspection and expression evaluation by driving cappu dap over the Debug Adapter Protocol, or when configuring debug launches (mainClass, args, vmArgs, env, cwd, stopOnEntry, noDebug, console, test, testClass, testMethod, assertions, step filters) or attaching to a running JVM (hostName, port, terminateDebuggee). Not for compile errors or failing tests without a debugger - see build-test."
 ---
 
 # Debug a cappu project over DAP
@@ -8,8 +8,10 @@ description: "Use when you need to debug a running Java program in a cappu proje
 `cappu dap` is a Debug Adapter Protocol server: it compiles the project with
 debug info (the same javac run as `cappu compile`, annotation processors
 included; a `-g:none` in `javacOptions` does not apply to it), launches the main class under JDWP itself, and bridges breakpoints,
-stepping, stack frames and variables. Launch only, no attach. Advertised
-capabilities are `configurationDone`, `terminate`, `setVariable`,
+stepping, stack frames and variables. A launch can also run the JUnit tests
+under the debugger (see "Debugging tests"), and `attach` connects to a JVM
+that is already running (see "Attach request fields"). Advertised
+capabilities are `configurationDone`, `terminate`, `terminateDebuggee`, `setVariable`,
 `evaluateForHovers`, `conditionalBreakpoints`, `hitConditionalBreakpoints`,
 `logPoints`, `exceptionInfoRequest` and the `exceptionBreakpointFilters`
 `caught` and `uncaught`.
@@ -17,7 +19,17 @@ You read state through `variables` and `evaluate` and change it with
 `setVariable`. VS Code
 gets a `cappu` debugger type from cappu's `vscode-extension/`; from an agent
 you drive the protocol yourself, and a runnable Node client is in
-`references/dap-client.md`.
+`references/dap-client.md`. A build server client that sends
+`debugSession/start` to `cappu bsp` gets the same adapter, and the request
+chooses what the launch runs (see the setup skill); Metals does not send it
+for Java and runs its own adapter.
+
+Each session builds in a tree of its own, a new `.cappu/debug-build/session-*`
+directory (its classes, what the annotation processors generate for it, a
+test launch's `test-build`), so that another session or build does not
+rebuild under its program, and removes it when the session ends, before it
+answers the `disconnect`. The tree of an adapter that was killed stays
+until `cappu clean`.
 
 ## When to use it
 
@@ -31,19 +43,20 @@ the trace are usually enough.
 1. **Know the main class.** `compilerOptions.mainClass`, or exactly one `main`
    in the sources; otherwise pass `mainClass` in the launch request.
 2. **Start the adapter** from the project root: `cappu dap` (stdio,
-   `Content-Length`-framed JSON) or `cappu dap -p 4711` (TCP).
+   `Content-Length`-framed JSON) or `cappu dap -p 4711` (TCP on 127.0.0.1
+   only; one connection, the first, without authentication).
 3. **Drive the session** in this order (the order cappu's own tests use):
 
    | # | Request | Notes |
    |---|---|---|
    | 1 | `initialize` `{ adapterID: "cappu" }` | then wait for the `initialized` event |
-   | 2 | `launch` `{ mainClass?, args?, vmArgs?, classPath?, env?, cwd?, stopOnEntry?, noDebug?, console? }` | compiles and starts the JVM suspended |
+   | 2 | `launch` `{ mainClass?, args?, vmArgs?, classPath?, env?, cwd?, stopOnEntry?, noDebug?, console?, test?, testClass?, testMethod? }` | compiles and starts the JVM suspended. Or `attach` `{ hostName?, port }` to a running JVM, see "Attach request fields" |
    | 3 | `setBreakpoints` `{ source: { path: "/abs/App.java" }, breakpoints: [{ line: 8 }] }` | absolute path; one request per file, it replaces that file's breakpoints. Each answer has `verified` and the `line` it bound to; lines in nested, anonymous and local classes and lambdas work, and one whose class is not loaded yet is `verified: false` with a `message` saying why, until a `breakpoint` event (`reason: "changed"`) reports it. A breakpoint also takes `condition`, `hitCondition` and `logMessage`, see "Conditions, hit counts and logpoints"; `setExceptionBreakpoints { filters }` goes here too, see "Exception breakpoints" |
    | 4 | `configurationDone` | the program runs |
    | 5 | wait for `stopped` | `body.reason` is `breakpoint`, `entry`, `step` or `exception`; `body.threadId` |
-   | 6 | `threads`, `stackTrace { threadId, startFrame?, levels? }`, `scopes { frameId }`, `variables { variablesReference }` | frame `name` is `pkg.Class.method`, `line` is 1-based, `column` is the first column (1, or 0 after `initialize { columnsStartAt1: false }`); `levels` frames from `startFrame` are returned (all without `levels`), `totalFrames` is the depth of the whole stack; variables are `name`/`value`/`type` strings, see "Inspecting values" |
+   | 6 | `threads`, `stackTrace { threadId, startFrame?, levels? }`, `scopes { frameId }`, `variables { variablesReference }` | frame `name` is `pkg.Class.method`, `line` is 1-based (0-based after `initialize { linesStartAt1: false }`, as are breakpoint lines both ways), `column` is the first column (1, or 0 after `initialize { columnsStartAt1: false }`); `levels` frames from `startFrame` are returned (all without `levels`), `totalFrames` is the depth of the whole stack; a frame outside the project's sources has a `source` with `name` and `sourceReference` but no `path`, see "Library sources"; variables are `name`/`value`/`type` strings, see "Inspecting values" |
    | 7 | `next { threadId }`, `stepIn`, `stepOut` or `continue { threadId }` | a step yields another `stopped` with reason `step`, see "Stepping". Either resumes every thread, from a `pause` too. A breakpoint that another thread hit while you looked at a stop waits for it to end and then is a `stopped` of its own, right after the response |
-   | 8 | wait for `terminated`, then `disconnect`, then close stdin | program stdout arrives as `output` events during the run |
+   | 8 | wait for `terminated`, then `disconnect`, then close stdin | program stdout arrives as `output` events during the run, and `exited { exitCode }` before `terminated`. `disconnect` ends a launched program; an attached one goes on running unless `terminateDebuggee: true`. Closing stdin (or the TCP connection) without `disconnect` does the same as a `disconnect`, and so does ending `cappu dap` with SIGTERM, SIGINT or SIGHUP, after which it exits with 128 plus the signal's number (143, 130, 129) |
 
 4. **Stop cleanly.** The JVM exits when the program ends; after `disconnect`
    close the adapter's stdin so the `cappu dap` process exits.
@@ -200,9 +213,11 @@ is source to show:
   into `java.util.ArrayList`. The classes are `dapOptions.stepFilters` in
   `cappu.json`, default `["java.*", "javax.*", "jdk.*", "sun.*"]`; each entry
   is a class name or one with a leading or trailing `*` (anything else, a bare
-  `*` included, is a config error). A list replaces the default: keep the JDK entries when adding your own, `[]` steps into
-  everything. The filter is per class, not per call: project code that a
-  filtered class calls (a lambda passed to `forEach`) is still stopped in.
+  `*` included, is a config error). A list replaces the default: keep the JDK
+  entries when adding your own, `[]` steps into everything. The filter is per
+  class, not per call: project code that a filtered class calls (a lambda
+  passed to `forEach`) is still stopped in. Only steps are filtered: a
+  breakpoint in a filtered class stops.
 - Not in synthetic methods (the bridge method of a generic override): the
   step runs on through them. A lambda's own body is stopped in.
 - Not in code without line numbers (a dependency compiled with `-g:none`, the
@@ -211,9 +226,50 @@ is source to show:
   callback's further calls from that frame are not stepped into, set a
   breakpoint for those.
 
-One step is under way at a time. When another thread stops before a step has
-ended (a breakpoint), the step stays under way until the next step, which
-drops it.
+One step is under way at a time. A stop of the stepping thread before its
+step has ended (a breakpoint in the method it steps over, an exception) ends
+the step, and so does a `pause`: `continue` then runs freely. When another
+thread stops before a step has ended (a breakpoint), the step stays under way
+until the next step, which drops it.
+
+## Library sources
+
+A frame of the project's own code has `source { name, path }`: the file in
+the `sourcePaths`, `src/test/java` or what the annotation processors generated
+(`generated-sources/sources` in the session's tree or in `.cappu`, for the
+tests `generated-sources` in the session's `test-build` or in
+`.cappu/test-build`), also a file outside
+its package's directory; a project class whose file is gone has no `source`.
+A frame whose class is not the project's (a dependency, the JDK) has
+`source { name, sourceReference, presentationHint: "deemphasize" }` and no
+`path`; a decompiled one also has `origin: "decompiled"`.
+`source { sourceReference }` answers `content` (and
+`mimeType: "text/x-java"`):
+
+- a dependency's `-sources.jar` when the package store already holds it (the
+  debugger does not download it);
+- for a JDK class, the JDK's `lib/src.zip` (the JDK cappu starts `java` from);
+- otherwise the class decompiled by cappu (the same text as `cappu decompile`),
+  for a jar of the class path or, for the JDK, its `jmods/`. Its line numbers
+  are not the frame's `line`.
+
+A class found in none of them has no `source`. Breakpoints cannot be set in
+these sources. After an `attach` two things stand in for what the adapter
+cannot know for sure:
+
+- The class path: the entries of the attached VM's own
+  (`VirtualMachine.ClassPaths`) that exist here when `hostName` is this
+  machine (`localhost`, a loopback address), then the project's `cappu test`
+  class path, which stands in for the rest (a VM in a container behind a
+  forwarded port, or behind an ssh tunnel, has paths that are not ours). Of
+  the jars holding the same class as the first (which it loads from; a fat
+  jar copies it unchanged), the first whose package has a `-sources.jar`
+  gives the text, so a fat jar the VM runs does not hide the project's own;
+  another version of the dependency than the project's is decompiled.
+- The JDK: the one cappu would start `java` from, and only when its `release`
+  file's `JAVA_VERSION` is the VM's `java.version`; otherwise JDK frames have
+  no source, since another JDK's lines differ. A JDK 8 VM has none either way:
+  JDK 8 has neither `lib/src.zip` nor `jmods/`.
 
 ## Launch request fields
 
@@ -228,6 +284,59 @@ drops it.
 | `stopOnEntry` | `false` | stop on the first line of `main` before any user code |
 | `noDebug` | `false` | run without debugging: a plain `java`, no JDWP agent, compiled without `-g`. `stopOnEntry` is ignored, `setBreakpoints` answers `verified: false` and binds nothing, `threads` is empty; `output`, `exited`, `terminated`, `disconnect` and `terminate` work as usual |
 | `console` | `"internalConsole"` | `"integratedTerminal"` or `"externalTerminal"` run the program in a terminal of the client, see "Program input" |
+| `test` | `false` | run the JUnit tests instead of a main class, see "Debugging tests" |
+| `testClass` | every test | with `test`: the test class to run, fully qualified, simple or a `*` pattern (like `cappu test --class`) |
+| `testMethod` | every method of `testClass` | with `test`: the one method of `testClass` to run (needs `testClass`) |
+
+## Debugging tests
+
+`launch { test: true, testClass?, testMethod? }` builds like `cappu test`
+does (the main classes, then `src/test/java`, both with their local
+variables; without `noDebug`), in the session's `test-build` so that a
+`cappu test` meanwhile does not rebuild under it, and runs the JUnit console launcher under the
+debugger, over every test, the tests of `testClass` or its method
+`testMethod`. Breakpoints in test code and in the main code it calls stop as
+usual, and the frames of test classes show their `src/test/java` source.
+
+- `exited { exitCode }` is the launcher's: `0` when every test passed, `1`
+  when one failed. Its report arrives as `output` events; it writes no JUnit
+  XML, whatever `testOptions.outputFormat` says (`reportsDir` belongs to
+  `cappu test` and the build server's test runs).
+- `vmArgs` come after `testOptions.jvmArgs` (not `runOptions.jvmArgs`), `env`
+  over `testOptions.env`; `cwd`, `noDebug` and `console` work as for a main
+  class. `mainClass`, `args`, `classPath` and `stopOnEntry` do not apply.
+- The launch fails with `no tests found under ./src/test/java`, `testMethod
+  needs testClass`, `testClass <name> matches no test class under
+  ./src/test/java` or `testMethod <name>: <classes> has no such method`.
+
+## Attach request fields
+
+`attach` connects to the JDWP agent of a JVM that was started outside the
+adapter with `-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=5005`
+(or `suspend=y`, then it waits for the debugger before `main`). Nothing is
+compiled; the adapter must run in the project whose sources the frames map
+to.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `hostName` | `"localhost"` | host of the JDWP agent |
+| `port` | required | port of the JDWP agent |
+
+- Breakpoints, exception breakpoints, steps, `evaluate` and the rest work as
+  after a launch. A `suspend=y` JVM runs at `configurationDone`; a running
+  one keeps running throughout.
+- `disconnect` detaches: the breakpoints are cleared, stopped threads resume
+  and the program goes on. `disconnect { terminateDebuggee: true }` and
+  `terminate` end it.
+- No `exited` event (the exit code is unknown); `terminated` follows the end
+  of the program or of the connection.
+- `attach` fails without `port`, and with `could not attach to <host>:<port>`
+  when nothing listens there or what listens does not answer the JDWP
+  handshake within 10 seconds. A `disconnect` during that wait ends it: the
+  `attach` then fails with `disconnected while the program was starting`. A
+  VM whose connection lands anyway is detached from, or ended when the
+  disconnect said `terminateDebuggee: true` (or was a `terminate`); one whose
+  handshake was cut off was never attached and goes on running.
 
 ## Program input (stdin)
 
@@ -269,7 +378,7 @@ Project-wide assertions: `{ "dapOptions": { "enableAssertions": true } }` in
   the anonymous class's constructor `Outer$1.<init>`), a class header (its
   implicit constructor), a one-line class.
 - **`launch` fails**: compile error (fix with `cappu check` or `cappu compile`)
-  or no unambiguous main class.
+  or no unambiguous main class; for a test launch see "Debugging tests".
 - **The program waits forever or reads nothing**: it reads stdin, which the
   default console does not have. See "Program input".
 - **Values look wrong**: a breakpoint stops before the line executes; `sum` at a
@@ -280,5 +389,6 @@ Project-wide assertions: `{ "dapOptions": { "enableAssertions": true } }` in
 - [ ] Breakpoints after `launch`, before `configurationDone`.
 - [ ] Absolute `source.path`, executable line.
 - [ ] `evaluate` needs a `frameId`; it reads and calls, it does not assign: change state via `setVariable`.
-- [ ] Launch only; attaching to a running JVM is not possible.
+- [ ] `attach` needs the JVM started with `-agentlib:jdwp=transport=dt_socket,server=y,...`; `disconnect` leaves it running.
+- [ ] One `launch` or `attach` per adapter process; a second one is refused unless the first one failed: start another `cappu dap` for another program.
 - [ ] `disconnect`, then close stdin, so the adapter process exits.

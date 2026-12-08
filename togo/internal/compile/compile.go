@@ -43,7 +43,10 @@ type Options struct {
 	Experimental  *bool  // nil = use config
 	FailOnDegrade *bool  // nil = use config
 	TypeCheck     *bool  // nil = true
-	Config        *config.Config
+	// DebugInfo compiles with javac -g:source,lines,vars, cappu's own compiler
+	// never: the local variables are what a debugger shows.
+	DebugInfo bool
+	Config    *config.Config
 }
 
 // Result is the outcome of a compile run.
@@ -425,8 +428,8 @@ func RunCompile(ctx context.Context, files []string, options Options) Result {
 	if options.Experimental != nil {
 		experimental = *options.Experimental
 	}
-	if !experimental {
-		return runJavacCompile(ctx, files, outDir, output, cfg, jarName)
+	if !experimental || options.DebugInfo {
+		return runJavacCompile(ctx, files, outDir, output, cfg, jarName, options.DebugInfo)
 	}
 	failOnDegrade := true // zod .default(true)
 	if v := cfg.CompilerOptions.ExperimentalCompiler.FailOnDegrade; v != nil {
@@ -651,14 +654,20 @@ func JavacArgs(cfg *config.Config, outDir string) []string {
 // discarded. With annotation processors it also writes generated sources (-s)
 // in place, and those can stay partial until the next processing run
 // regenerates them.
-func runJavacCompile(ctx context.Context, files []string, outDir, output string, cfg *config.Config, jarName string) Result {
+func runJavacCompile(ctx context.Context, files []string, outDir, output string, cfg *config.Config, jarName string, debugInfo bool) Result {
 	tmp, err := os.MkdirTemp("", "cappu-javac-")
 	if err != nil {
 		return Result{Diagnostics: []CompileDiagnostic{{Severity: "error", Message: err.Error()}}}
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
 
-	args := append(JavacArgs(cfg, tmp), files...)
+	var args []string
+	if debugInfo {
+		// Spelled out, not -g: this form wins over a -g:none or -g:lines among
+		// javacOptions wherever it stands, which -g loses to.
+		args = append(args, "-g:source,lines,vars")
+	}
+	args = append(append(args, JavacArgs(cfg, tmp)...), files...)
 
 	cmd := exec.CommandContext(ctx, build.Javac(cfg), args...)
 	var stderr bytes.Buffer

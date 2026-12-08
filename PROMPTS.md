@@ -664,3 +664,7 @@ maybe the path should just be a directory and default to ./dist?
 - 2026-12-07 20:58 — fable ist alle, mach mit opus weiter
 - 2026-12-07 21:53 — mach weiter
 - 2026-12-08 04:18 — mach weiter
+- 2026-12-08 21:41 — continue
+- 2026-12-08 21:41 — wenn di aktuellen tasks zu ende sind, starte erstmal keine neuen. wir machen dann mit was anderem weiter
+- 2026-12-08 21:41 — die ci/cd soll aber auch durchlaufen, bevor wir aufhören
+- 2026-12-08 21:42 — die gekillten agents oben kannst du auch noch fortsetzen
