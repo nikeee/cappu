@@ -68,16 +68,16 @@ func (d *bodyDecompiler) statementAt(at, stop int, kind string, write func() (in
 // and a throw, for the reason an earlier pass refused it, and reports where
 // the code after it begins. The rest of the body is written around it, which
 // holds only when it is one statement (cutRegion), entered with nothing on
-// the stack, and no variable read after it is one it stores first
-// (storesStayInside). Otherwise the refusal stands, and the statement around
-// this one takes it.
+// the stack, no variable read after it is one it stores first
+// (storesStayInside), and no `try` around it catches the throw (caughtAround).
+// Otherwise the refusal stands, and the statement around this one takes it.
 func (d *bodyDecompiler) cutAt(at, stop int, kind, reason string) (int, error) {
 	stands := &notDecompilable{reason: reason}
 	if len(d.stack) > 0 {
 		return 0, stands
 	}
 	region, follow, ok := d.cutRegion(at, stop, kind)
-	if !ok || !d.storesStayInside(at, region) {
+	if !ok || !d.storesStayInside(at, region) || d.caughtAround(region) {
 		return 0, stands
 	}
 	var instructions []Instruction
@@ -261,6 +261,35 @@ func (d *bodyDecompiler) cutRegion(at, stop int, kind string) (map[int]bool, int
 		}
 	}
 	return nil, 0, false
+}
+
+// catchesAPart are the types of a `catch` that takes the throw a part is
+// written as.
+var catchesAPart = []string{
+	"java/lang/UnsupportedOperationException", "java/lang/RuntimeException", "java/lang/Exception", "java/lang/Throwable",
+}
+
+// caughtAround reports whether a `try` being written around region has a
+// clause that catches the throw a part is written as - the catch-all of a
+// `finally` that does not let it pass among them, which is written as one
+// that catches Throwable. The program would go on in that clause, where the
+// original never went, with no word of it. A `finally` that rethrows, and a
+// `synchronized`, let it pass.
+func (d *bodyDecompiler) caughtAround(region map[int]bool) bool {
+	self := d.self()
+	for try := range d.activeTries {
+		if !slices.ContainsFunc(slices.Collect(maps.Keys(region)), try.covers) {
+			continue
+		}
+		for _, c := range try.Clauses {
+			for _, caught := range catchesAPart {
+				if slices.Contains(c.Types, typeName(caught, self)) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // storesStayInside reports whether every value the region stores that is read

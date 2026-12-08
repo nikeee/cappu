@@ -167,3 +167,106 @@ public class Priv {
 `)
 	wantRefusedWhole(t, source, 1)
 }
+
+// A part throws where the program went on. A `catch` around it that catches
+// that throw, or a cleanup that does not let it pass, would have the program go
+// on somewhere else with no word of it: the part is then the whole `try`,
+// handlers and all (#76).
+func TestDecompileCutsTheWholeTryThatWouldCatchAPart(t *testing.T) {
+	source := roundTrip(t, "Caught", `import java.util.List;
+public class Caught {
+  static int runtime(int[] a) {
+    if (a == null) return -1;
+    int r = 0;
+    try {
+      if (a.length > 2) {
+        class L { int g() { return 5; } }
+        r = new L().g();
+      }
+      r += 1;
+    } catch (RuntimeException e) {
+      r = -101;
+    }
+    return r;
+  }
+  static String exception(String s) {
+    if (s == null) return "-";
+    String out = "start";
+    try {
+      for (int i = 0; i < s.length(); i++) {
+        class C { String up(char c) { return String.valueOf(Character.toUpperCase(c)); } }
+        out = out + new C().up(s.charAt(i));
+      }
+    } catch (Exception e) {
+      out = "failed";
+    }
+    return out;
+  }
+  static int throwable(int n) {
+    int total = 0;
+    for (int k = 0; k < n; k++) {
+      try {
+        while (total < k * 10) {
+          class Step { int by() { return 3; } }
+          total += new Step().by();
+        }
+      } catch (Throwable t) {
+        total -= 103;
+      }
+    }
+    return total;
+  }
+  static int unsupported(List<Integer> xs) {
+    if (xs == null) return -1;
+    int s = 0;
+    try {
+      if (xs.size() > 0) {
+        class Sum { int of(List<Integer> l) { int t = 0; for (int x : l) t += x; return t; } }
+        s = new Sum().of(xs);
+      }
+    } catch (UnsupportedOperationException e) {
+      s = 104;
+    }
+    return s;
+  }
+  @SuppressWarnings("finally")
+  static int returns(int n) {
+    if (n < 0) return -1;
+    int r = 1;
+    try {
+      for (int i = 0; i < n; i++) {
+        class K { int k() { return 2; } }
+        r *= new K().k();
+      }
+    } finally {
+      return r + 1005;
+    }
+  }
+  @SuppressWarnings("finally")
+  static String continues(String[] xs) {
+    if (xs == null) return "-";
+    String acc = "";
+    for (int j = 0; j < 2; j++) {
+      try {
+        if (xs.length > 0) {
+          class J { String j(String s) { return s + "!"; } }
+          acc = acc + new J().j(xs[0]);
+        }
+      } finally {
+        acc = acc + j + "@";
+        continue;
+      }
+    }
+    return acc;
+  }
+  public static void main(String[] args) {
+    System.out.println(runtime(null) + exception(null) + throwable(0) + unsupported(null) + returns(-1) + continues(null));
+  }
+}
+`)
+	for _, caught := range []string{"-101;", `"failed"`, "103;", "104;", "1005;", `"@"`} {
+		if strings.Contains(source, caught) {
+			t.Errorf("a handler that catches the part is written (%s):\n%s", caught, source)
+		}
+	}
+}

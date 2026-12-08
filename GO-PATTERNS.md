@@ -1130,7 +1130,11 @@ it learns nothing from them and has nothing to undo. At the statement,
 `cutAt` writes the bytecode in a comment and a throw. Whether the rest can be
 written around that is decided on the graph, before anything is written: one
 entry, one way on, nothing on the stack, no variable read after the statement
-that it stores first. When the answer is no, the refusal is raised again for
+that it stores first, and no `try` around it that catches the throw (a clause
+for UnsupportedOperationException or a supertype, or the catch-all of a
+`finally` that cannot complete normally): the program would go on in the
+handler, where the original never went, and compute a wrong value with no word
+of it. When the answer is no, the refusal is raised again for
 the statement around it, and the next pass leaves that one out instead. A
 constructor whose left-out statement holds its `super(...)` is refused whole:
 only the implicit `super()` would stand in for the call.
