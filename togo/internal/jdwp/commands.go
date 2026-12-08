@@ -170,8 +170,8 @@ func VMExitCmd(c *Client, code int32) error {
 	return err
 }
 
-// VirtualMachineVersion is the version of the VM's JVM (java.vm.version),
-// from VirtualMachine.Version.
+// VirtualMachineVersion is the Java version of the VM (its java.version, as a
+// JDK's release file has it), from VirtualMachine.Version.
 func VirtualMachineVersion(c *Client) (string, error) {
 	data, err := c.Send(CSVirtualMachine, VMVersion, nil)
 	if err != nil {

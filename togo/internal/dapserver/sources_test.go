@@ -101,7 +101,7 @@ func TestAttachedJdkSourcesNeedTheVMsVersion(t *testing.T) {
 		t.Skip("no JDK with a release file")
 	}
 	for _, c := range []struct{ vm, want string }{
-		{string(m[1]) + "+7-LTS", home},
+		{string(m[1]), home},
 		{"1.2.3+4", ""},
 	} {
 		s, vm := attachedTo(t)

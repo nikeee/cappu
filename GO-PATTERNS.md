@@ -704,12 +704,14 @@ stay byte-comparable, like the LSP pair.
   `user.dir`) that exist here when the host is a loopback one, which a
   container's forwarded port or an ssh tunnel also is, then the project's test
   class path; every jar holding a class is asked for a sources jar before the
-  first is decompiled, as a fat jar maps to no package; and the
-  adapter's JDK serves JDK sources only when its `release` file's
-  `JAVA_VERSION` is the VM's `java.vm.version` (both cut at the first `+` or
-  `-`): a JDK 8 VM reports its HotSpot version there and gets none. The class's jar comes from an index of every
-  class-path jar's entries, built once (`zip.OpenReader` reads only the central
-  directory), not from opening jars per frame. A jar maps to its locked package
+  first is decompiled, as a fat jar maps to no package; and the adapter's JDK
+  serves JDK sources only when its `release` file's `JAVA_VERSION` is the
+  version `VirtualMachine.Version` reports, which is `java.version`, not
+  `java.vm.version` (both cut at the first `+` or `-`). JDK 8 has neither
+  `lib/src.zip` nor `jmods/`: its frames get no source. The class's jar comes
+  from an index of every class-path jar's entries, built once
+  (`zip.OpenReader` reads only the central directory), not from opening jars
+  per frame. A jar maps to its locked package
   by the path `cappu install` gives it, the package to its sources jar by
   `install.StorePathFor` with the `sources` classifier; nothing is fetched. A
   JDK's `src.zip` keeps each file below its module's directory since JDK 9, so

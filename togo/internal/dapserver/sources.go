@@ -278,9 +278,9 @@ func (s *Session) jdkHome() string {
 
 var javaVersionRe = regexp.MustCompile(`(?m)^JAVA_VERSION="([^"]+)"`)
 
-// javaVersion is a JDK's version without its build and vendor parts:
-// "21.0.5" for java.vm.version "21.0.5+11-LTS" and for a release file's
-// "21.0.5", "25" for "25-ea+3" and "25-ea".
+// javaVersion is a Java version without its pre-release and build parts:
+// "25" for "25-ea" and "25-ea+3", "21.0.5" for "21.0.5" (java.version and a
+// release file's JAVA_VERSION have no build part, java.vm.version would).
 func javaVersion(version string) string {
 	if i := strings.IndexAny(version, "+-"); i >= 0 {
 		return version[:i]

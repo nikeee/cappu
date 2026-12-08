@@ -247,8 +247,9 @@ cannot know for sure:
   the jars holding a class, the first whose package has a `-sources.jar` gives
   the text, so a fat jar the VM runs does not hide the project's own.
 - The JDK: the one cappu would start `java` from, and only when its `release`
-  file's `JAVA_VERSION` is the VM's version (`java.vm.version` without the
-  build); otherwise JDK frames have no source, since another JDK's lines differ.
+  file's `JAVA_VERSION` is the VM's `java.version`; otherwise JDK frames have
+  no source, since another JDK's lines differ. A JDK 8 VM has none either way:
+  JDK 8 has neither `lib/src.zip` nor `jmods/`.
 
 ## Launch request fields
 
