@@ -669,3 +669,5 @@ maybe the path should just be a directory and default to ./dist?
 - 2026-12-08 21:41 — die ci/cd soll aber auch durchlaufen, bevor wir aufhören
 - 2026-12-08 21:42 — die gekillten agents oben kannst du auch noch fortsetzen
 - 2026-12-08 23:35 — denk dran, dass wir langsam zum ende kommen wollen
+- 2026-12-09 00:17 — räum die alten worktrees auf
+- 2026-12-09 00:33 — commit and push PROMPTS.md. whats up with the reversing agent? is it about to finish?
