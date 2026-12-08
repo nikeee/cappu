@@ -665,10 +665,13 @@ stay byte-comparable, like the LSP pair.
   and before the disconnect is answered: VS Code never closes the adapter's
   stdin, it ends the adapter right after that answer (SIGTERM, `taskkill /F`
   on Windows), so a cleanup after `conn.Run` never ran there. `cappu dap`
-  also turns the first SIGTERM or SIGINT into the end of its input
+  also turns the first SIGTERM, SIGINT or SIGHUP into the end of its input
   (`endOnSignal`, an `io.Pipe` in front of stdin or the TCP connection), so
   a signal without a disconnect ends the session as a closed input does:
-  the launched program ends and its tree goes. The session
+  the launched program ends and its tree goes. It then exits with 128 plus
+  the signal's number, as a shell reports a process the signal ended; VS
+  Code treats that like the null exit code a SIGTERM kill gave before (any
+  code but 0 is an adapter that did not exit by itself). The session
   keeps the path it made and removes nothing without one (an empty path
   would resolve to the project). A per-session tree, not the build server's
   build lock: `buildTarget/run` and `buildTarget/test` hold that lock while

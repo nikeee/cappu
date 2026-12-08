@@ -37,14 +37,15 @@ func TestDapSignalLeavesNoBuildTree(t *testing.T) {
 	dapSignal(t, true)
 }
 
-// SIGTERM or SIGINT without a disconnect ends the session like the end of
-// its input: the program it launched ends, its build tree goes, and `cappu
-// dap` exits.
+// SIGTERM, SIGINT or SIGHUP (the terminal closed) without a disconnect ends
+// the session like the end of its input: the program it launched ends, its
+// build tree goes, and `cappu dap` exits with 128 plus the signal's number,
+// as a shell reports a process the signal ended.
 func TestDapSignalEndsTheSession(t *testing.T) {
 	if !hasJavac() {
 		t.Skip("javac not on PATH")
 	}
-	for _, signal := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
+	for _, signal := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP} {
 		dapSignal(t, false, signal)
 	}
 }
@@ -165,5 +166,8 @@ func dapSignal(t *testing.T, disconnect bool, signal ...syscall.Signal) {
 	}
 	if pid != 0 && syscall.Kill(pid, 0) == nil {
 		t.Errorf("%v: the program %d still runs", sig, pid)
+	}
+	if code := cmd.ProcessState.ExitCode(); code != 128+int(sig) {
+		t.Errorf("%v: exit code %d, want %d", sig, code, 128+int(sig))
 	}
 }
