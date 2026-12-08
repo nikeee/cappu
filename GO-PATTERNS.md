@@ -849,8 +849,10 @@ console output is meant for people. So test-start / test-finish arrive
 together once the run ends, and the XML decides what BSP can tell apart: a
 `<skipped>` with a stack trace is an aborted test (TestStatus skipped),
 without one a disabled test (ignored), and a test's display name is the
-`display-name:` line the launcher writes into each testcase's
-`<system-out>` (the `name` attribute is the legacy `param(int)[2]`). A
+`display-name:` line the launcher writes into each testcase's first
+`<system-out>` (the `name` attribute is the legacy `param(int)[2]`; with
+output capture on, later `<system-out>` elements hold what the test
+printed). A
 cancelled task finishes with
 StatusCode 3 and no report (the killed launcher writes none), and a test
 run takes its status once, before reading the reports, for both the

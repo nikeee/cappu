@@ -237,13 +237,15 @@ type testFinish struct {
 // disabled and an aborted test end with their own status, the passing one
 // with passed. A class fails with a failing test, is ignored when all its
 // tests are and skipped when none of them ran, else passes. A test shows its
-// display name, after the method for an invocation.
+// display name, after the method for an invocation, also with output capture
+// on and a test that prints a line like the launcher's own.
 func TestTestTasks(t *testing.T) {
 	dir := junitProject(t)
+	write(t, filepath.Join(dir, "cappu.json"), `{"testOptions": {"jvmArgs": ["-Djunit.platform.output.capture.stdout=true"]}}`)
 	write(t, filepath.Join(dir, "src/test/java/p/ReportTest.java"), `package p;
 import org.junit.jupiter.api.*;
 class ReportTest {
-  @Test void passes() {}
+  @Test void passes() { System.out.println("display-name: impostor"); }
 
   @Test void fails() { Assertions.assertEquals(1, 2, "nope"); }
   @Disabled("not today") @Test void disabled() {}

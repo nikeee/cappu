@@ -10,9 +10,11 @@ import (
 // What the Console Launcher's legacy junit-XML report (1.12) writes for a
 // passing, a failing, an erroring, a disabled and an aborted test, a
 // parameterized invocation and a test with a @DisplayName, abridged. The
-// display name is a line of each testcase's <system-out>.
+// display name is a line of each testcase's first <system-out>; with output
+// capture on (junit.platform.output.capture.stdout) more of them follow with
+// what the test printed, which may look like one.
 const jupiterReport = `<?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="JUnit Jupiter" tests="6" skipped="2" failures="1" errors="1" time="0.051">
+<testsuite name="JUnit Jupiter" tests="8" skipped="2" failures="1" errors="1" time="0.051">
 <properties>
 <property name="file.encoding" value="UTF-8"/>
 </properties>
@@ -39,6 +41,19 @@ display-name: [2] 2
 <system-out><![CDATA[
 unique-id: [engine:junit-jupiter]/[class:p.ProbeTest]/[method:named()]
 display-name: pretty name ✓ <x>
+]]></system-out>
+</testcase>
+<testcase name="printsHello()" classname="p.ProbeTest" time="0.011">
+<system-out><![CDATA[
+unique-id: [engine:junit-jupiter]/[class:p.ProbeTest]/[method:printsHello()]
+display-name: nice name
+]]></system-out>
+<system-out><![CDATA[
+
+]]></system-out>
+<system-out><![CDATA[
+display-name: impostor
+
 ]]></system-out>
 </testcase>
 <testcase name="deep()" classname="p.ProbeTest$Inner" time="0"/>
@@ -79,6 +94,7 @@ func TestReadReports(t *testing.T) {
 		{Class: "p.ProbeTest", Name: "aborted()", DisplayName: "aborted()", Status: CaseSkipped, Message: "org.opentest4j.TestAbortedException: Assumption failed: assume fail"},
 		{Class: "p.ProbeTest", Name: "param(int)[2]", DisplayName: "[2] 2", Status: CaseFailed, Message: "expected: <true> but was: <false>"},
 		{Class: "p.ProbeTest", Name: "named()", DisplayName: "pretty name ✓ <x>", Status: CasePassed},
+		{Class: "p.ProbeTest", Name: "printsHello()", DisplayName: "nice name", Status: CasePassed},
 		{Class: "p.ProbeTest$Inner", Name: "deep()", Status: CasePassed},
 		{Class: "p.ProbeTest", Name: "disabled()", Status: CaseIgnored, Message: "not today"},
 		{Class: "p.ProbeTest", Name: "errors()", Status: CaseFailed, Message: "boom"},
