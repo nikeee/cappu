@@ -3,8 +3,10 @@ package dapserver
 import (
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -164,4 +166,49 @@ func TestResumeWaitsForTheVMStartEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	vm.waitFor(t, jdwp.CSVirtualMachine, resume, 1)
+}
+
+// fakeVMListener serves a fakeVM on a loopback port, for attach requests.
+func fakeVMListener(t *testing.T) int {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { _ = conn.Close() })
+			go (&fakeVM{}).serve(conn)
+		}
+	}()
+	return listener.Addr().(*net.TCPAddr).Port
+}
+
+// A session debugs one program: a second launch or attach would leave the
+// first one's connection behind.
+func TestSecondLaunchOrAttachIsRefused(t *testing.T) {
+	cfg, err := config.Load("", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewSession(dap.NewConn(&io.PipeReader{}, io.Discard), cfg)
+	attach := json.RawMessage(fmt.Sprintf(`{"hostName":"127.0.0.1","port":%d}`, fakeVMListener(t)))
+	if _, err := s.onAttach(attach); err != nil {
+		t.Fatal(err)
+	}
+	first := s.client
+	if _, err := s.onAttach(attach); err == nil || !strings.Contains(err.Error(), "already") {
+		t.Errorf("second attach: %v, want it refused", err)
+	}
+	if _, err := s.onLaunch(json.RawMessage(`{}`)); err == nil || !strings.Contains(err.Error(), "already") {
+		t.Errorf("launch after an attach: %v, want it refused", err)
+	}
+	if s.client != first {
+		t.Error("the first attach's connection was replaced")
+	}
 }

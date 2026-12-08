@@ -346,4 +346,5 @@ Project-wide assertions: `{ "dapOptions": { "enableAssertions": true } }` in
 - [ ] Absolute `source.path`, executable line.
 - [ ] `evaluate` needs a `frameId`; it reads and calls, it does not assign: change state via `setVariable`.
 - [ ] `attach` needs the JVM started with `-agentlib:jdwp=transport=dt_socket,server=y,...`; `disconnect` leaves it running.
+- [ ] One `launch` or `attach` per adapter process; a second one is refused (also after a failed one): start another `cappu dap` for another program.
 - [ ] `disconnect`, then close stdin, so the adapter process exits.

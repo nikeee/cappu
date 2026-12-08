@@ -106,6 +106,9 @@ type Session struct {
 	// attached is set for a VM the session attached to instead of starting
 	// it: a disconnect leaves it running unless asked to end it.
 	attached bool
+	// started is set by the session's launch or attach request: there is one
+	// per session, another would leave the first one's connection behind.
+	started bool
 
 	threadDap  map[uint64]int
 	threadJdwp map[int]uint64
@@ -306,6 +309,9 @@ func (s *Session) onLaunch(raw json.RawMessage) (any, error) {
 	_ = json.Unmarshal(raw, &args)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.claimProgram(); err != nil {
+		return nil, err
+	}
 
 	opts := LaunchOptions{
 		VMArgs:      DebuggeeVMArgs(s.cfg, args),
@@ -498,6 +504,12 @@ func (s *Session) onAttach(raw json.RawMessage) (any, error) {
 	if args.Port == 0 {
 		return nil, errors.New("attach needs the port of the JVM's JDWP agent")
 	}
+	s.mu.Lock()
+	err := s.claimProgram()
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
 	host := args.HostName
 	if host == "" {
 		host = "localhost"
@@ -522,6 +534,15 @@ func (s *Session) onAttach(raw json.RawMessage) (any, error) {
 
 // dialJdwp connects to a JDWP agent. Whatever listens on the port has to
 // speak JDWP in time too.
+// claimProgram takes the session's one launch or attach. Caller holds s.mu.
+func (s *Session) claimProgram() error {
+	if s.started {
+		return errors.New("this session already has a launch or attach: start another session for another program")
+	}
+	s.started = true
+	return nil
+}
+
 func dialJdwp(address string) (*jdwp.Client, error) {
 	conn, err := net.DialTimeout("tcp", address, attachTimeout)
 	if err != nil {
