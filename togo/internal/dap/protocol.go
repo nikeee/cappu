@@ -96,9 +96,24 @@ type RunInTerminalArguments struct {
 	Env   map[string]string `json:"env,omitempty"`
 }
 
+// Source is a source file. One without a path but with a SourceReference has
+// its text served by the source request.
 type Source struct {
-	Name string `json:"name,omitempty"`
-	Path string `json:"path,omitempty"`
+	Name            string `json:"name,omitempty"`
+	Path            string `json:"path,omitempty"`
+	SourceReference int    `json:"sourceReference,omitempty"`
+}
+
+// SourceArguments is the source request: Source's reference wins over
+// SourceReference when both are set.
+type SourceArguments struct {
+	Source          *Source `json:"source,omitempty"`
+	SourceReference int     `json:"sourceReference"`
+}
+
+type SourceResponseBody struct {
+	Content  string `json:"content"`
+	MimeType string `json:"mimeType,omitempty"`
 }
 
 // SourceBreakpoint is a line breakpoint. Condition is a boolean Java

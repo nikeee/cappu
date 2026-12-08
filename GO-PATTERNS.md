@@ -671,6 +671,18 @@ stay byte-comparable, like the LSP pair.
   `-g` and `-g:<kinds>` as two options, and `-g:none` or `-g:lines` among
   `javacOptions` beats a plain `-g` in either order. The debug build passes
   the spelled-out form, which wins in either order.
+- **A frame outside the project gets a `sourceReference`.** `sourcePathForClass`
+  only finds files under the source paths; for anything else `librarySourceOf`
+  hands out one reference per top-level class and session, and the `source`
+  request reads the text lazily. The class's jar comes from an index of every
+  class-path jar's entries, built once (`zip.OpenReader` reads only the central
+  directory), not from opening jars per frame. A jar maps to its locked package
+  by the path `cappu install` gives it, the package to its sources jar by
+  `install.StorePathFor` with the `sources` classifier; nothing is fetched. A
+  JDK's `src.zip` keeps each file below its module's directory since JDK 9, so
+  its entries are indexed by the path after a dot-named first segment. The
+  decompiler runs on whatever a jar holds: a panic in it is the request's error
+  (`recover`), as in the MCP `decompile` tool.
 - **`ThreadReference.Frames` rejects a range past the stack** (INVALID_INDEX, INVALID_LENGTH),
   so `stackTrace` paging asks `FrameCount` first and clamps `startFrame` /
   `levels` to it; the count is also `totalFrames`.

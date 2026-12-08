@@ -43,7 +43,7 @@ the trace are usually enough.
    | 3 | `setBreakpoints` `{ source: { path: "/abs/App.java" }, breakpoints: [{ line: 8 }] }` | absolute path; one request per file, it replaces that file's breakpoints. Each answer has `verified` and the `line` it bound to; lines in nested, anonymous and local classes and lambdas work, and one whose class is not loaded yet is `verified: false` with a `message` saying why, until a `breakpoint` event (`reason: "changed"`) reports it. A breakpoint also takes `condition`, `hitCondition` and `logMessage`, see "Conditions, hit counts and logpoints"; `setExceptionBreakpoints { filters }` goes here too, see "Exception breakpoints" |
    | 4 | `configurationDone` | the program runs |
    | 5 | wait for `stopped` | `body.reason` is `breakpoint`, `entry`, `step` or `exception`; `body.threadId` |
-   | 6 | `threads`, `stackTrace { threadId, startFrame?, levels? }`, `scopes { frameId }`, `variables { variablesReference }` | frame `name` is `pkg.Class.method`, `line` is 1-based, `column` is the first column (1, or 0 after `initialize { columnsStartAt1: false }`); `levels` frames from `startFrame` are returned (all without `levels`), `totalFrames` is the depth of the whole stack; variables are `name`/`value`/`type` strings, see "Inspecting values" |
+   | 6 | `threads`, `stackTrace { threadId, startFrame?, levels? }`, `scopes { frameId }`, `variables { variablesReference }` | frame `name` is `pkg.Class.method`, `line` is 1-based, `column` is the first column (1, or 0 after `initialize { columnsStartAt1: false }`); `levels` frames from `startFrame` are returned (all without `levels`), `totalFrames` is the depth of the whole stack; a frame outside the project's sources has a `source` with `name` and `sourceReference` but no `path`, see "Library sources"; variables are `name`/`value`/`type` strings, see "Inspecting values" |
    | 7 | `next { threadId }`, `stepIn`, `stepOut` or `continue { threadId }` | a step yields another `stopped` with reason `step`, see "Stepping". Either resumes every thread, from a `pause` too. A breakpoint that another thread hit while you looked at a stop waits for it to end and then is a `stopped` of its own, right after the response |
    | 8 | wait for `terminated`, then `disconnect`, then close stdin | program stdout arrives as `output` events during the run, and `exited { exitCode }` before `terminated`. `disconnect` ends a launched program; an attached one goes on running unless `terminateDebuggee: true` |
 
@@ -216,6 +216,23 @@ is source to show:
 One step is under way at a time. When another thread stops before a step has
 ended (a breakpoint), the step stays under way until the next step, which
 drops it.
+
+## Library sources
+
+A frame whose class is not in the project's `sourcePaths` or `src/test/java`
+(a dependency, the JDK) has `source { name, sourceReference }` and no `path`.
+`source { sourceReference }` answers `content` (and `mimeType: "text/x-java"`):
+
+- a dependency's `-sources.jar` when the package store already holds it (the
+  debugger does not download it);
+- for a JDK class, the JDK's `lib/src.zip` (the JDK cappu starts `java` from,
+  also after an `attach`);
+- otherwise the class decompiled by cappu (the same text as `cappu decompile`),
+  for a jar of the class path or, for the JDK, its `jmods/`. Its line numbers
+  are not the frame's `line`.
+
+A class found in none of them has no `source`. Breakpoints cannot be set in
+these sources.
 
 ## Launch request fields
 

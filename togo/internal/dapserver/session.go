@@ -28,6 +28,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nikeee/cappu/internal/compiler"
 	"github.com/nikeee/cappu/internal/config"
 	"github.com/nikeee/cappu/internal/dap"
 	"github.com/nikeee/cappu/internal/jdwp"
@@ -178,6 +179,17 @@ type Session struct {
 	hasExceptionRequest bool
 	exceptions          map[uint64]exceptionStop
 
+	// The sources of frames outside the project (sources.go): the class path
+	// the program runs with and the jar of each class in it, the reference
+	// of each top-level class (0 for one without a source) and the source of
+	// each reference, the JDK's src.zip entries and its jmods.
+	classPath        []string
+	classJars        map[string]string
+	sourceRefByClass map[string]int
+	sourceRefs       []librarySource
+	jdkSources       map[string]string
+	jdkImage         *compiler.JdkImage
+
 	sigCache     map[uint64]string
 	methodsCache map[uint64][]jdwp.MethodInfo
 	sourceFiles  map[uint64]string
@@ -204,34 +216,35 @@ type Session struct {
 
 func NewSession(conn *dap.Conn, cfg *config.Config) *Session {
 	s := &Session{
-		conn:          conn,
-		cfg:           cfg,
-		threadDap:     map[uint64]int{},
-		threadJdwp:    map[int]uint64{},
-		nextThread:    1,
-		frames:        map[int]frameHandle{},
-		nextFrameID:   1,
-		varNodes:      map[int]varNode{},
-		nextVarRef:    1,
-		breakpoints:   map[string]*sourceBreakpoints{},
-		classPrepared: map[string]bool{},
-		bpByRequest:   map[int32]*requestedBp{},
-		bpLocations:   map[int32]jdwp.Location{},
-		exceptions:    map[uint64]exceptionStop{},
-		nextBpID:      1,
-		firstColumn:   1,
-		eventThreads:  map[uint64]bool{},
-		invoking:      map[uint64]int{},
-		timedOut:      map[uint64]bool{},
-		frameGen:      map[uint64]int{},
-		chains:        map[chainType][]chainType{},
-		evNotify:      make(chan struct{}, 1),
-		sigCache:      map[uint64]string{},
-		methodsCache:  map[uint64][]jdwp.MethodInfo{},
-		sourceFiles:   map[uint64]string{},
-		fieldsCache:   map[uint64][]jdwp.FieldInfo{},
-		lineTables:    map[[2]uint64][]jdwp.LineTableEntry{},
-		superCache:    map[uint64]uint64{},
+		conn:             conn,
+		cfg:              cfg,
+		threadDap:        map[uint64]int{},
+		threadJdwp:       map[int]uint64{},
+		nextThread:       1,
+		frames:           map[int]frameHandle{},
+		nextFrameID:      1,
+		varNodes:         map[int]varNode{},
+		nextVarRef:       1,
+		breakpoints:      map[string]*sourceBreakpoints{},
+		classPrepared:    map[string]bool{},
+		bpByRequest:      map[int32]*requestedBp{},
+		bpLocations:      map[int32]jdwp.Location{},
+		exceptions:       map[uint64]exceptionStop{},
+		sourceRefByClass: map[string]int{},
+		nextBpID:         1,
+		firstColumn:      1,
+		eventThreads:     map[uint64]bool{},
+		invoking:         map[uint64]int{},
+		timedOut:         map[uint64]bool{},
+		frameGen:         map[uint64]int{},
+		chains:           map[chainType][]chainType{},
+		evNotify:         make(chan struct{}, 1),
+		sigCache:         map[uint64]string{},
+		methodsCache:     map[uint64][]jdwp.MethodInfo{},
+		sourceFiles:      map[uint64]string{},
+		fieldsCache:      map[uint64][]jdwp.FieldInfo{},
+		lineTables:       map[[2]uint64][]jdwp.LineTableEntry{},
+		superCache:       map[uint64]uint64{},
 	}
 	s.evCond = sync.NewCond(&s.evMu)
 	conn.OnRequest("initialize", s.onInitialize)
@@ -243,6 +256,7 @@ func NewSession(conn *dap.Conn, cfg *config.Config) *Session {
 	conn.OnRequest("configurationDone", s.onConfigurationDone)
 	conn.OnRequest("threads", s.onThreads)
 	conn.OnRequest("stackTrace", s.onStackTrace)
+	conn.OnRequest("source", s.onSource)
 	conn.OnRequest("scopes", s.onScopes)
 	conn.OnRequest("variables", s.onVariables)
 	conn.OnRequest("setVariable", s.onSetVariable)
@@ -310,6 +324,7 @@ func (s *Session) onLaunch(raw json.RawMessage) (any, error) {
 		if program, err = DebuggeeTestArgs(s.cfg, args); err != nil {
 			return nil, err
 		}
+		s.classPath = jtest.TestRuntimeClassPath(s.cfg)
 	} else {
 		for _, d := range CompileForDebug(s.cfg, !args.NoDebug) {
 			if d.Severity == "error" {
@@ -319,7 +334,9 @@ func (s *Session) onLaunch(raw json.RawMessage) (any, error) {
 		if mainClass, err = ResolveMainClass(s.cfg, args); err != nil {
 			return nil, err
 		}
-		program = javaArgs("", DebuggeeClassPath(s.cfg, args.ClassPath), mainClass, opts)
+		classPath := DebuggeeClassPath(s.cfg, args.ClassPath)
+		s.classPath = filepath.SplitList(classPath)
+		program = javaArgs("", classPath, mainClass, opts)
 		title = mainClass
 		// A run without debugging stops nowhere, on entry neither.
 		s.stopOnEntry = args.StopOnEntry && !args.NoDebug
@@ -493,6 +510,8 @@ func (s *Session) onAttach(raw json.RawMessage) (any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.attached = true
+	// What the program runs with is not known: the project's jars stand in.
+	s.classPath = jtest.TestRuntimeClassPath(s.cfg)
 	go func() {
 		<-client.Done()
 		s.conn.SendEvent("terminated", nil)
@@ -896,6 +915,8 @@ func (s *Session) onStackTrace(raw json.RawMessage) (any, error) {
 		var src *dap.Source
 		if path := s.sourcePathForClass(f.Location.ClassID, fqcn); path != "" {
 			src = &dap.Source{Name: filepath.Base(path), Path: path}
+		} else {
+			src = s.librarySourceOf(f.Location.ClassID, fqcn)
 		}
 		out = append(out, dap.StackFrame{
 			ID:     id,
