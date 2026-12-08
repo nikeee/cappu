@@ -230,14 +230,21 @@ class is not the project's (a dependency, the JDK) has `source { name, sourceRef
 
 - a dependency's `-sources.jar` when the package store already holds it (the
   debugger does not download it);
-- for a JDK class, the JDK's `lib/src.zip` (the JDK cappu starts `java` from,
-  also after an `attach`);
+- for a JDK class, the JDK's `lib/src.zip` (the JDK cappu starts `java` from);
 - otherwise the class decompiled by cappu (the same text as `cappu decompile`),
   for a jar of the class path or, for the JDK, its `jmods/`. Its line numbers
   are not the frame's `line`.
 
 A class found in none of them has no `source`. Breakpoints cannot be set in
-these sources.
+these sources. After an `attach` two things stand in for what the adapter
+cannot know for sure:
+
+- The class path: the attached VM's own (`VirtualMachine.ClassPaths`) when
+  `hostName` is this machine (`localhost`, a loopback address), else the
+  project's `cappu test` class path.
+- The JDK: the one cappu would start `java` from, and only when its `release`
+  file's `JAVA_VERSION` is the VM's version (`java.vm.version` without the
+  build); otherwise JDK frames have no source, since another JDK's lines differ.
 
 ## Launch request fields
 

@@ -699,7 +699,12 @@ stay byte-comparable, like the LSP pair.
   reference per top-level class and session, and the `source` request reads
   the text lazily. A class in one of the project's own class directories is
   never decompiled: when its file is not found it has no source, not a
-  stand-in with other lines. The class's jar comes from an index of every
+  stand-in with other lines. After an attach the class path is the VM's
+  (`VirtualMachine.ClassPaths`, relative entries below its `user.dir`) when the
+  host is a loopback one, else the project's test class path; and the
+  adapter's JDK serves JDK sources only when its `release` file's
+  `JAVA_VERSION` is the VM's `java.vm.version` (both cut at the first `+` or
+  `-`): a JDK 8 VM reports its HotSpot version there and gets none. The class's jar comes from an index of every
   class-path jar's entries, built once (`zip.OpenReader` reads only the central
   directory), not from opening jars per frame. A jar maps to its locked package
   by the path `cappu install` gives it, the package to its sources jar by

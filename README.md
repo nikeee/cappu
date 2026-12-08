@@ -180,6 +180,7 @@ An attach configuration debugs a JVM that is already running with the JDWP agent
   "cwd": "${workspaceFolder}" // cappu dap runs in the project containing it: the sources the frames show
 }
 ```
+For the sources of library and JDK frames an attach looks in the VM's own class path when it runs on this machine (else in the project's test class path), and in the JDK cappu would start `java` from only when that is the VM's Java version; otherwise JDK frames have no source.
 
 The language server puts code lenses above a `main` method ("Run", "Debug": the extension launches that class this way, "Run" without debugging) and above a test class and a test method ("Run test": `cappu test --class` / `--method` for it, run as a task; "Debug test": a test launch of the same tests). The `main` lenses appear in the `sourcePaths` (what a launch compiles), the test lenses in `src/test/java`. The client has to run their commands (`cappu.run` and `cappu.debug` with the document URI and the main class, `cappu.runTest` and `cappu.debugTest` with the document URI, the class and, for one method, its name), so the server sends these lenses only to a client that asks for them with `"runLenses": true` in its `initializationOptions`; the extension does.
 

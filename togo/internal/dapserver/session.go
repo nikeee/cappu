@@ -106,8 +106,10 @@ type Session struct {
 	control       *jdwp.Client
 	disconnected  bool
 	// attached is set for a VM the session attached to instead of starting
-	// it: a disconnect leaves it running unless asked to end it.
-	attached bool
+	// it: a disconnect leaves it running unless asked to end it. attachLocal
+	// is set when that VM runs on this machine, so its paths are ours.
+	attached    bool
+	attachLocal bool
 	// started is set by the session's launch or attach request: there is one
 	// per session, another would leave the first one's connection behind. A
 	// failed one leaves nothing and clears it.
@@ -559,8 +561,7 @@ func (s *Session) onAttach(raw json.RawMessage) (any, error) {
 			return
 		}
 		s.attached = true
-		// What the program runs with is not known: the project's jars stand in.
-		s.classPath = jtest.TestRuntimeClassPath(s.cfg)
+		s.attachLocal = host == "localhost" || net.ParseIP(host).IsLoopback()
 		go func() {
 			<-client.Done()
 			s.conn.SendEvent("terminated", nil)

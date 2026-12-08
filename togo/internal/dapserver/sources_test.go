@@ -1,13 +1,19 @@
 package dapserver
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/nikeee/cappu/internal/compiler"
+	"github.com/nikeee/cappu/internal/config"
+	"github.com/nikeee/cappu/internal/jdwp"
+	jtest "github.com/nikeee/cappu/internal/testing"
 )
 
 // A JDK's src.zip keeps each source below its module's directory (JDK 9 and
@@ -58,5 +64,72 @@ func TestSourceReadPanicIsAnError(t *testing.T) {
 	s.sourceRefs = []librarySource{{name: "Bad.java", class: func() ([]byte, compiler.Siblings) { panic("truncated") }}}
 	if _, err := s.onSource(json.RawMessage(`{"sourceReference": 1}`)); err == nil || !strings.Contains(err.Error(), "Bad.java") {
 		t.Errorf("error %v, want one naming Bad.java", err)
+	}
+}
+
+// jdwpStrings encodes JDWP strings.
+func jdwpStrings(strs ...string) []byte {
+	var b []byte
+	for _, s := range strs {
+		b = binary.BigEndian.AppendUint32(b, uint32(len(s)))
+		b = append(b, s...)
+	}
+	return b
+}
+
+// attachedTo is an attached session on a project with defaults, to a fake VM.
+func attachedTo(t *testing.T) (*Session, *fakeVM) {
+	t.Helper()
+	s, vm := attachedSession(t)
+	cfg, err := config.Load("", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.cfg, s.attached = cfg, true
+	return s, vm
+}
+
+// After an attach the JDK the adapter starts java from has the JDK's sources
+// only when it is the version the VM runs: another one's have other lines.
+func TestAttachedJdkSourcesNeedTheVMsVersion(t *testing.T) {
+	s, _ := attachedTo(t)
+	s.attached = false
+	home := s.jdkHome()
+	release, _ := os.ReadFile(filepath.Join(home, "release"))
+	m := regexp.MustCompile(`(?m)^JAVA_VERSION="([^"]+)"`).FindSubmatch(release)
+	if home == "" || m == nil {
+		t.Skip("no JDK with a release file")
+	}
+	for _, c := range []struct{ vm, want string }{
+		{string(m[1]) + "+7-LTS", home},
+		{"1.2.3+4", ""},
+	} {
+		s, vm := attachedTo(t)
+		vm.reply(jdwp.CSVirtualMachine, jdwp.VMVersion, slices.Concat(jdwpStrings("Java Debug Wire Protocol"), []byte{0, 0, 0, 21, 0, 0, 0, 0}, jdwpStrings(c.vm, "OpenJDK 64-Bit Server VM")))
+		if got := s.jdkHome(); got != c.want {
+			t.Errorf("VM %s: JDK %q, want %q", c.vm, got, c.want)
+		}
+	}
+}
+
+// An attached VM on this machine has its own class path looked in, relative
+// entries below its working directory; a remote one has the project's test
+// run's stand in.
+func TestAttachedClassPath(t *testing.T) {
+	s, vm := attachedTo(t)
+	vm.reply(jdwp.CSVirtualMachine, jdwp.VMClassPaths, slices.Concat(jdwpStrings("/work"), []byte{0, 0, 0, 2}, jdwpStrings("app.jar", "/libs/classes"), []byte{0, 0, 0, 0}))
+	s.attachLocal = true
+	if got, want := s.attachedClassPath(), []string{filepath.Join("/work", "app.jar"), "/libs/classes"}; !slices.Equal(got, want) {
+		t.Errorf("local: %v, want %v", got, want)
+	}
+	s.attachLocal = false
+	if got, want := s.attachedClassPath(), jtest.TestRuntimeClassPath(s.cfg); !slices.Equal(got, want) {
+		t.Errorf("remote: %v, want %v", got, want)
+	}
+	// A VM's answer the codec cannot read means no source, not a dead adapter.
+	s, _ = attachedTo(t)
+	s.attachLocal = true
+	if _, ok := s.findLibrarySource("lib/Lib", "lib/Lib.java"); ok {
+		t.Error("a source without a class path")
 	}
 }

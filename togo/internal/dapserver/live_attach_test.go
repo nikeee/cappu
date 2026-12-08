@@ -7,6 +7,7 @@ package dapserver
 import (
 	"bufio"
 	"net"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nikeee/cappu/internal/compiler"
 	"github.com/nikeee/cappu/internal/config"
 	jtest "github.com/nikeee/cappu/internal/testing"
 )
@@ -50,21 +52,22 @@ func (e *external) waitExit(t *testing.T) int {
 
 // startExternal compiles the project's sources with javac -g and runs
 // mainClass under an agent that listens (server=y) with the given suspend.
-func startExternal(t *testing.T, dir, mainClass, suspend string) *external {
+func startExternal(t *testing.T, dir, mainClass, suspend string, classPath ...string) *external {
 	t.Helper()
 	cfg, err := config.Load("", dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	out := filepath.Join(t.TempDir(), "classes")
-	javac := exec.Command("javac", "-g", "-d", out, "-sourcepath", filepath.Join(dir, "src", "main", "java"),
+	cp := strings.Join(append([]string{out}, classPath...), string(os.PathListSeparator))
+	javac := exec.Command("javac", "-g", "-d", out, "-cp", cp, "-sourcepath", filepath.Join(dir, "src", "main", "java"),
 		filepath.Join(dir, "src", "main", "java", filepath.FromSlash(strings.ReplaceAll(mainClass, ".", "/"))+".java"))
 	if b, err := javac.CombinedOutput(); err != nil {
 		t.Fatalf("javac: %v\n%s", err, b)
 	}
 	cmd := exec.Command(jtest.ResolveJava(cfg),
 		"-agentlib:jdwp=transport=dt_socket,server=y,suspend="+suspend+",address=127.0.0.1:0",
-		"-cp", out, mainClass)
+		"-cp", cp, mainClass)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -282,4 +285,79 @@ func TestDisconnectCancelsAPendingAttach(t *testing.T) {
 	if message, _ := response["message"].(string); response["success"] != false || !strings.Contains(message, "disconnected") {
 		t.Errorf("attach: success %v message %q, want it ended by the disconnect", response["success"], message)
 	}
+}
+
+const attachEachSource = `package app;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public class Each {
+  public static void main(String[] a) throws Exception {
+    System.out.println("ready");
+    while (true) {
+      int n = lib.Lib.twice(2); // LIB
+      new ArrayList<>(List.of(1)).forEach(x -> {
+        System.out.println("each " + (x + n)); // EACH
+      });
+      Thread.sleep(20);
+    }
+  }
+}
+`
+
+// An attached VM on this machine has its own class path looked in for the
+// source of a library frame (a jar the project does not have), and the JDK the
+// adapter starts java from, the VM's own here, serves the JDK's.
+func TestDebugAttachSourcesLive(t *testing.T) {
+	d, dir := startFiles(t, map[string]string{
+		"cappu.json":                  `{}`,
+		"src/main/java/app/Each.java": attachEachSource,
+	}, nil)
+	lib := filepath.Join(t.TempDir(), "lib.jar")
+	if err := os.WriteFile(lib, libraryJar(t, "lib/Lib", libSource), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	vm := startExternal(t, dir, "app.Each", "n", lib)
+	select {
+	case <-vm.ready:
+	case <-time.After(30 * time.Second):
+		t.Fatalf("the VM did not start: %q", vm.output())
+	}
+	if attach := d.request(t, "attach", map[string]any{"port": vm.port}); attach["success"] != true {
+		t.Fatalf("attach failed: %v", attach["message"])
+	}
+	path := filepath.Join(dir, "src", "main", "java", "app", "Each.java")
+	d.setBreakpoints(t, path, markerLine(t, attachEachSource, "LIB"))
+	d.request(t, "configurationDone", nil)
+
+	threadID, _ := d.stoppedTop(t)
+	d.setBreakpoints(t, path, markerLine(t, attachEachSource, "EACH"))
+	source, text := d.stepIntoSource(t, threadID, "lib.Lib.twice")
+	if source["origin"] != "decompiled" || !strings.Contains(text, "twice(") {
+		t.Errorf("Lib source %v with text %q, want the class from the VM's class path decompiled", source, text)
+	}
+	d.request(t, "continue", map[string]any{"threadId": threadID})
+	threadID, _ = d.stoppedTop(t)
+	stack := d.request(t, "stackTrace", map[string]any{"threadId": threadID})
+	var jdkFrame map[string]any
+	for _, f := range stack["body"].(map[string]any)["stackFrames"].([]any) {
+		if frame := f.(map[string]any); strings.HasPrefix(frame["name"].(string), "java.util.ArrayList.forEach") {
+			jdkFrame = frame
+		}
+	}
+	if jdkFrame == nil {
+		t.Fatal("no ArrayList.forEach frame below the lambda")
+	}
+	cfg, err := config.Load("", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if home := (&Session{cfg: cfg}).jdkHome(); fileExists(filepath.Join(home, "lib", "src.zip")) || compiler.NewJdkImage(home) != nil {
+		source, _ := jdkFrame["source"].(map[string]any)
+		if text := d.sourceText(t, source); !strings.Contains(text, "package java.util;") {
+			t.Errorf("JDK frame %v: source text %q", jdkFrame["name"], text)
+		}
+	}
+	d.request(t, "disconnect", map[string]any{"terminateDebuggee": true})
 }

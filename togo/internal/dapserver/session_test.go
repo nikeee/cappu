@@ -16,10 +16,22 @@ import (
 )
 
 // fakeVM is a JDWP peer that answers every command with an empty reply (ID
-// sizes: all 8) and records the commands it got as {command set, command}.
+// sizes: all 8, the commands in replies with theirs) and records the commands
+// it got as {command set, command}.
 type fakeVM struct {
 	mu       sync.Mutex
 	commands [][2]byte
+	replies  map[[2]byte][]byte
+}
+
+// reply sets the reply to a command.
+func (vm *fakeVM) reply(set, cmd byte, data []byte) {
+	vm.mu.Lock()
+	defer vm.mu.Unlock()
+	if vm.replies == nil {
+		vm.replies = map[[2]byte][]byte{}
+	}
+	vm.replies[[2]byte{set, cmd}] = data
 }
 
 func (vm *fakeVM) count(set, cmd byte) int {
@@ -71,6 +83,7 @@ func (vm *fakeVM) serve(conn net.Conn) {
 		} else {
 			vm.mu.Lock()
 			vm.commands = append(vm.commands, [2]byte{set, cmd})
+			data = vm.replies[[2]byte{set, cmd}]
 			vm.mu.Unlock()
 		}
 		reply := make([]byte, jdwp.HeaderLen+len(data))

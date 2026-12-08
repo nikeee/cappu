@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/nikeee/cappu/internal/cli"
@@ -23,6 +24,7 @@ import (
 	"github.com/nikeee/cappu/internal/config"
 	"github.com/nikeee/cappu/internal/dap"
 	"github.com/nikeee/cappu/internal/install"
+	"github.com/nikeee/cappu/internal/jdwp"
 	"github.com/nikeee/cappu/internal/lockfile"
 	jtest "github.com/nikeee/cappu/internal/testing"
 )
@@ -77,6 +79,9 @@ func (s *Session) findLibrarySource(binary, rel string) (src librarySource, ok b
 		}
 	}()
 	src = librarySource{name: path.Base(rel)}
+	if s.attached && s.classPath == nil {
+		s.classPath = s.attachedClassPath()
+	}
 	if jar := s.jarOf(binary); jar != "" {
 		if sources := sourcesJar(s.cfg, jar); sources != "" && zipHas(sources, rel) {
 			src.archive, src.entry = sources, rel
@@ -150,6 +155,23 @@ func (s *Session) findLibrarySource(binary, rel string) (src librarySource, ok b
 	return src, true
 }
 
+// attachedClassPath is the class path of the VM the session attached to: its
+// own (VirtualMachine.ClassPaths) when it runs on this machine, else the
+// project's test run's, which stands in.
+func (s *Session) attachedClassPath() []string {
+	if s.attachLocal {
+		if base, classPath, err := jdwp.ClassPaths(s.client); err == nil && len(classPath) > 0 {
+			for i, entry := range classPath {
+				if !filepath.IsAbs(entry) {
+					classPath[i] = filepath.Join(base, entry)
+				}
+			}
+			return classPath
+		}
+	}
+	return jtest.TestRuntimeClassPath(s.cfg)
+}
+
 // isProjectOutput reports whether dir is a class directory the project's
 // sources compile to: the debug build's, the test launch's or `cappu test`'s
 // (an attach stands in the latter's class path).
@@ -220,7 +242,9 @@ func sourcesJar(cfg *config.Config, jar string) string {
 }
 
 // jdkHome is the JDK the program runs on as far as the adapter can tell: the
-// one it starts java from. "" when there is none.
+// one it starts java from. After an attach only when its version (the release
+// file's JAVA_VERSION) is the VM's: the sources of another one have other
+// lines. "" when there is none.
 func (s *Session) jdkHome() string {
 	java, err := exec.LookPath(jtest.ResolveJava(s.cfg))
 	if err != nil {
@@ -229,7 +253,28 @@ func (s *Session) jdkHome() string {
 	if real, err := filepath.EvalSymlinks(java); err == nil {
 		java = real
 	}
-	return filepath.Dir(filepath.Dir(java))
+	home := filepath.Dir(filepath.Dir(java))
+	if s.attached {
+		release, _ := os.ReadFile(filepath.Join(home, "release"))
+		m := javaVersionRe.FindSubmatch(release)
+		vm, err := jdwp.VirtualMachineVersion(s.client)
+		if m == nil || err != nil || javaVersion(vm) != javaVersion(string(m[1])) {
+			return ""
+		}
+	}
+	return home
+}
+
+var javaVersionRe = regexp.MustCompile(`(?m)^JAVA_VERSION="([^"]+)"`)
+
+// javaVersion is a JDK's version without its build and vendor parts:
+// "21.0.5" for java.vm.version "21.0.5+11-LTS" and for a release file's
+// "21.0.5", "25" for "25-ea+3" and "25-ea".
+func javaVersion(version string) string {
+	if i := strings.IndexAny(version, "+-"); i >= 0 {
+		return version[:i]
+	}
+	return version
 }
 
 // jdkSourceEntries maps the path of each source in a JDK's src.zip within its
