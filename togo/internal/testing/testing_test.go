@@ -254,6 +254,29 @@ func TestCompileTestsRunsTestProcessors(t *testing.T) {
 	}
 }
 
+// A test compile that succeeds returns javac's warnings, and no error.
+func TestCompileTestsReturnsWarnings(t *testing.T) {
+	if exec.Command("javac", "-version").Run() != nil {
+		t.Skip("javac not on PATH")
+	}
+	cfg := project(t)
+	cfg.CompilerOptions.JavacOptions = []string{"-Xlint:rawtypes"}
+	test := filepath.Join(cfg.ResolvePath(config.DefaultTestSourcePath), "app", "RawTest.java")
+	if err := os.MkdirAll(filepath.Dir(test), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(test, []byte("package app;\nimport java.util.*;\nclass RawTest { List l; }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	diags := CompileTests(context.Background(), cfg, FindTestSources(cfg))
+	if len(diags) != 1 || diags[0].Severity != "warning" || diags[0].File != test || diags[0].Line != 3 {
+		t.Errorf("diagnostics %+v, want the raw type warning on line 3", diags)
+	}
+	if _, err := os.Stat(filepath.Join(TestClassesDir(cfg), "app", "RawTest.class")); err != nil {
+		t.Errorf("the test class: %v", err)
+	}
+}
+
 func TestRunArgsStructure(t *testing.T) {
 	cfg := project(t)
 	args := TestRunArgs(cfg, "/path/launcher.jar", "", nil, Selection{})

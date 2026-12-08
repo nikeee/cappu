@@ -27,7 +27,10 @@ two can disagree in both directions. `cappu test` runs the whole suite unless
 to stderr on every command, so piping stdout is safe. Compile errors go to
 stderr as `file:line:col: error: message`; the column is 1-based, counted in
 UTF-16 units like javac counts, and left out (`file:line: ...`) when javac
-prints no caret for the diagnostic.
+prints no caret for the diagnostic. javac's warnings (`-Xlint` ones and those
+javac shows by default) come out the same way as `file:line:col: warning:
+message` when the build passes too (exit 0), from `compile`, `run`, `test` and
+`publish`; javac's `Note:` lines are not shown.
 
 `cappu clean` checks every target before deleting any: an existing one that is
 or is reached through a symlink or junction (a `dist` on a ramdisk, a linked

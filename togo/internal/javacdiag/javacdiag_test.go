@@ -50,3 +50,24 @@ func TestParseJavacDiagnosticsColumn(t *testing.T) {
 		t.Errorf("got  %+v\nwant %+v", got, want)
 	}
 }
+
+// A javac run that succeeded keeps its located warnings; the notes it prints
+// unlocated are no error then.
+func TestParseJavacWarnings(t *testing.T) {
+	stderr := "" +
+		"/p/M.java:3: warning: [rawtypes] found raw type: List\n" +
+		"  List l;\n" +
+		"  ^\n" +
+		"  missing type arguments for generic class List<E>\n" +
+		"1 warning\n" +
+		"Note: /p/M.java uses or overrides a deprecated API.\n" +
+		"Note: Recompile with -Xlint:deprecation for details.\n"
+	got := ParseJavacWarnings(stderr)
+	want := []CompileDiagnostic{{Severity: "warning", File: "/p/M.java", Line: 3, Column: 3, Message: "[rawtypes] found raw type: List"}}
+	if !slices.Equal(got, want) {
+		t.Errorf("ParseJavacWarnings = %+v, want %+v", got, want)
+	}
+	if got := ParseJavacWarnings("Note: Some input files use unchecked or unsafe operations.\n"); len(got) != 0 {
+		t.Errorf("notes only: %+v", got)
+	}
+}

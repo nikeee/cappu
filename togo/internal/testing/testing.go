@@ -105,10 +105,10 @@ func CompileTestsArgs(cfg *config.Config, sources []string) []string {
 	return append(args, sources...)
 }
 
-// CompileTests compiles src/test/java; the returned diagnostics are non-empty on
-// failure (empty on success). The test-classes dir is wiped first so a
-// since-deleted test cannot still be discovered by --scan-class-path, and so
-// is the generated test sources dir. The end of ctx kills javac, and whatever
+// CompileTests compiles src/test/java; the returned diagnostics hold an error
+// on failure, and javac's warnings on success. The test-classes dir is wiped
+// first so a since-deleted test cannot still be discovered by
+// --scan-class-path, and so is the generated test sources dir. The end of ctx kills javac, and whatever
 // it wrote is removed with the dirs. Port of compileTests.
 func CompileTests(ctx context.Context, cfg *config.Config, testSources []string) []javacdiag.CompileDiagnostic {
 	dir, generated := TestClassesDir(cfg), GeneratedTestSourcesDir(cfg)
@@ -133,7 +133,7 @@ func CompileTests(ctx context.Context, cfg *config.Config, testSources []string)
 		return []javacdiag.CompileDiagnostic{{Severity: "error", Message: "test compile cancelled"}}
 	}
 	if err == nil {
-		return nil
+		return javacdiag.ParseJavacWarnings(stderr.String())
 	}
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) {

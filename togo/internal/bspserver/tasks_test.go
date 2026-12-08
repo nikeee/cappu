@@ -139,6 +139,61 @@ func TestCompileTasks(t *testing.T) {
 	}
 }
 
+// A compile that succeeds with javac warnings reports how many in its
+// compile-report and publishes them, for main and for test.
+func TestCompileReportsWarnings(t *testing.T) {
+	if _, err := exec.LookPath("javac"); err != nil {
+		t.Skip("javac not available")
+	}
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "cappu.json"), `{"compilerOptions": {"javacOptions": ["-Xlint:rawtypes"]}}`)
+	main := filepath.Join(dir, "src/main/java/app/M.java")
+	write(t, main, "package app;\nimport java.util.*;\npublic class M {\n  List a;\n  List b;\n}\n")
+	test := filepath.Join(dir, "src/test/java/app/MTest.java")
+	write(t, test, "package app;\nimport java.util.*;\nclass MTest { List c; }\n")
+	c := start(t, dir)
+	c.call("build/initialize", map[string]any{})
+	_, notes := c.call("buildTarget/compile", map[string]any{"targets": []targetID{{URI: pathToURI(dir) + "?id=test"}}, "originId": "o"})
+	if got := compileTasks(t, dir, notes); !slices.Equal(got, []string{"main 1 0", "test 1 0"}) {
+		t.Errorf("compile tasks %q", got)
+	}
+	var warnings []int
+	for _, task := range taskNotes(t, notes) {
+		if task.DataKind == "compile-report" {
+			var report compileReport
+			_ = json.Unmarshal(task.Data, &report)
+			warnings = append(warnings, report.Warnings)
+		}
+	}
+	if !slices.Equal(warnings, []int{2, 1}) {
+		t.Errorf("compile-report warnings %v, want [2 1]", warnings)
+	}
+	published := map[string][]int{}
+	for _, n := range notes {
+		if n.Method != "build/publishDiagnostics" {
+			continue
+		}
+		var d struct {
+			TextDocument struct {
+				URI string `json:"uri"`
+			} `json:"textDocument"`
+			Diagnostics []struct {
+				Severity int `json:"severity"`
+			} `json:"diagnostics"`
+		}
+		_ = json.Unmarshal(n.Params, &d)
+		for _, diag := range d.Diagnostics {
+			published[d.TextDocument.URI] = append(published[d.TextDocument.URI], diag.Severity)
+		}
+	}
+	if got := published[pathToURI(main)]; !slices.Equal(got, []int{2, 2}) {
+		t.Errorf("published for M.java: severities %v, want two warnings", got)
+	}
+	if got := published[pathToURI(test)]; !slices.Equal(got, []int{2}) {
+		t.Errorf("published for MTest.java: severities %v, want one warning", got)
+	}
+}
+
 type testFinish struct {
 	DisplayName string `json:"displayName"`
 	Message     string `json:"message"`
