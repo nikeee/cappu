@@ -3209,6 +3209,7 @@ func isArmBlock(b *block) bool {
 }
 
 func isValueBlock(b *block, assignments bool) bool {
+	literal := arrayLiteralStores(b.Instructions)
 	heldUnder := map[int]bool{}
 	for i, one := range b.Instructions {
 		if !strings.HasPrefix(one.Mnemonic, "dup") || !strings.Contains(one.Mnemonic, "_x") {
@@ -3225,7 +3226,7 @@ func isValueBlock(b *block, assignments bool) bool {
 	}
 	for i, instruction := range b.Instructions {
 		if pureMnemonics.MatchString(instruction.Mnemonic) || invokes[instruction.Mnemonic] ||
-			instruction.Mnemonic == "invokedynamic" || allocations[instruction.Mnemonic] {
+			instruction.Mnemonic == "invokedynamic" || allocations[instruction.Mnemonic] || literal[i] {
 			continue
 		}
 		base := opBase(instruction.Mnemonic)
@@ -3251,6 +3252,31 @@ func isValueBlock(b *block, assignments bool) bool {
 	}
 	return true
 }
+
+// arrayLiteralStores marks the element stores of the array literals among
+// instructions: `new T[n]`, then per element a `dup` of the array, the index,
+// the value and the store into the copy, which is no assignment source wrote.
+// A literal in an element is closed before the element is stored, so each
+// store takes the latest `dup` still open.
+func arrayLiteralStores(instructions []Instruction) map[int]bool {
+	stores := map[int]bool{}
+	var open []int
+	for i, one := range instructions {
+		switch {
+		case one.Mnemonic == "dup" && i > 0 && i+1 < len(instructions) && indexConstant.MatchString(instructions[i+1].Mnemonic) &&
+			(instructions[i-1].Mnemonic == "newarray" || instructions[i-1].Mnemonic == "anewarray" || stores[i-1]):
+			open = append(open, i)
+		case isOneOf(opBase(one.Mnemonic), "ilfdabcs", "astore") && len(open) > 0:
+			stores[i] = true
+			open = open[:len(open)-1]
+		}
+	}
+	return stores
+}
+
+// indexConstant matches an instruction that pushes an array index javac
+// writes as a constant.
+var indexConstant = regexp.MustCompile(`^(?:iconst_[0-5]|bipush|sipush|ldc|ldc_w)$`)
 
 func isPureBlock(b *block) bool {
 	for i, instruction := range b.Instructions {
@@ -9694,13 +9720,11 @@ func (d *bodyDecompiler) valueOfRegion(start, follow int, consumed *[]int) (expr
 }
 
 // withoutSkipped is the block as the shape checks should see it: without the
-// instructions a construct has accounted for elsewhere.
+// instructions a construct has accounted for elsewhere, nor the null checks
+// running it drops (withoutNullChecks).
 func (d *bodyDecompiler) withoutSkipped(b *block) *block {
-	if len(d.skipped) == 0 {
-		return b
-	}
 	kept := make([]Instruction, 0, len(b.Instructions))
-	for _, one := range b.Instructions {
+	for _, one := range withoutNullChecks(b.Instructions, d.classFile.Pool) {
 		if !d.skipped[one.Pc] {
 			kept = append(kept, one)
 		}

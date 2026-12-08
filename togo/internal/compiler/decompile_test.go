@@ -1518,6 +1518,37 @@ func TestDecompileAllocatesInATernaryArm(t *testing.T) {
 	}
 }
 
+// An arm may build an array literal - a `dup` and a store into the copy per
+// element - or create an inner class against an instance, which javac checks
+// with `dup; requireNonNull; pop`. Neither is a statement: the arm is still a
+// value (#75).
+func TestDecompileWritesAnArrayLiteralInATernaryArm(t *testing.T) {
+	source := roundTrip(t, "Literal", `import java.util.Arrays;
+public class Literal {
+  int[] f;
+  static Object[] keys(String c) { return c != null ? new Object[] {c.length()} : null; }
+  void set(int[] a) { this.f = a == null ? new int[] {1} : (int[]) a.clone(); }
+  static String join(String a, String b) { return String.join(",", a == null ? new String[] {b} : new String[] {a, b}); }
+  static int[][] nested(boolean c) { return c ? new int[][] {{1, 2}, {3}} : new int[0][]; }
+  class In { int v = 3; }
+  static int inner(Literal t, boolean b) { return (b ? t.new In() : null) == null ? 0 : 1; }
+  public static void main(String[] args) {
+    Literal t = new Literal();
+    t.set(null);
+    System.out.println(Arrays.toString(keys("ab")) + keys(null) + Arrays.toString(t.f) + join(null, "x") + join("y", "z")
+        + Arrays.deepToString(nested(true)) + nested(false).length + inner(t, true) + inner(t, false));
+  }
+}
+`)
+	wantText(t, source,
+		"return arg0 != null ? new Object[]{Integer.valueOf(arg0.length())} : null;",
+		"this.f = arg0 == null ? new int[]{1} : (int[]) arg0.clone();",
+		"arg0 == null ? new String[]{arg1} : new String[]{arg0, arg1}",
+		"return arg0 ? new int[][]{new int[]{1, 2}, new int[]{3}} : new int[0][];",
+		"return (arg1 ? arg0.new In() : null) == null ? 0 : 1;")
+	wantNoText(t, source, "cappu:")
+}
+
 // `null` is of every reference type: `T x = null; ... x = get();` is one
 // variable, typed by the first real value, and `x = null` later does not begin
 // another one. Without a debug table the store's type was all a slot had to go
