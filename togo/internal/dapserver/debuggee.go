@@ -8,6 +8,7 @@ package dapserver
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -24,6 +25,7 @@ import (
 	"github.com/nikeee/cappu/internal/dap"
 	"github.com/nikeee/cappu/internal/javacdiag"
 	"github.com/nikeee/cappu/internal/jdks"
+	jtest "github.com/nikeee/cappu/internal/testing"
 )
 
 const debugBuildClasses = ".cappu/debug-build/classes"
@@ -79,20 +81,27 @@ func DebuggeeClassPath(cfg *config.Config, extra []string) string {
 // DebuggeeVMArgs is the debuggee's JVM args: the project-wide defaults (-ea
 // from dapOptions.enableAssertions, then runOptions.jvmArgs) first, then the
 // launch request's own vmArgs, so a launch request can still override (a
-// trailing -da disables assertions).
+// trailing -da disables assertions). A test launch has testOptions.jvmArgs in
+// place of runOptions.jvmArgs, from TestRunArgs, before all of them.
 func DebuggeeVMArgs(cfg *config.Config, args dap.LaunchArguments) []string {
 	var out []string
 	if cfg.DapOptions.EnableAssertions {
 		out = append(out, "-ea")
 	}
-	out = append(out, cfg.RunOptions.JvmArgs...)
+	if !args.Test {
+		out = append(out, cfg.RunOptions.JvmArgs...)
+	}
 	return append(out, args.VMArgs...)
 }
 
-// DebuggeeEnv is the debuggee's extra environment: runOptions.env, the launch
-// request's env over it.
+// DebuggeeEnv is the debuggee's extra environment: runOptions.env (for a test
+// launch testOptions.env), the launch request's env over it.
 func DebuggeeEnv(cfg *config.Config, args dap.LaunchArguments) map[string]string {
-	env := maps.Clone(cfg.RunOptions.Env)
+	base := cfg.RunOptions.Env
+	if args.Test {
+		base = cfg.TestOptions.Env
+	}
+	env := maps.Clone(base)
 	if env == nil {
 		env = map[string]string{}
 	}
@@ -125,4 +134,83 @@ func ResolveMainClass(cfg *config.Config, args dap.LaunchArguments) (string, err
 		return "", errors.New(reason + " or pass mainClass in the launch request")
 	}
 	return mainClass, nil
+}
+
+// DebuggeeTestArgs builds what a test launch runs like `cappu test` does: the
+// main classes (annotation processors and resources included), then the test
+// classes, both with their local variables unless the launch runs without
+// debugging. It returns the java arguments, without the JDWP agent, that run
+// the JUnit console launcher over the selected tests.
+func DebuggeeTestArgs(cfg *config.Config, args dap.LaunchArguments) ([]string, error) {
+	testSources := jtest.FindTestSources(cfg)
+	if len(testSources) == 0 {
+		return nil, errors.New("no tests found under ./src/test/java")
+	}
+	var debugInfo []string
+	if !args.NoDebug {
+		debugInfo = []string{"-g:source,lines,vars"}
+	}
+	if mainSources := build.SourceJavaFiles(cfg); len(mainSources) > 0 {
+		main := compile.RunCompile(context.Background(), mainSources, compile.Options{
+			OutDir:    jtest.MainClassesDir(cfg),
+			Output:    "classes",
+			DebugInfo: !args.NoDebug,
+			Config:    cfg,
+		})
+		if !main.Success {
+			return nil, buildFailure(main.Diagnostics)
+		}
+	}
+	if diagnostics := jtest.CompileTests(context.Background(), cfg, testSources, debugInfo...); len(diagnostics) > 0 {
+		return nil, buildFailure(diagnostics)
+	}
+	selection, err := testSelection(cfg, args)
+	if err != nil {
+		return nil, err
+	}
+	launcher, err := jtest.ConsoleLauncherJar(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return jtest.TestRunArgs(cfg, launcher, "", DebuggeeVMArgs(cfg, args), selection), nil
+}
+
+// buildFailure is the error of a failed debug build: its first error.
+func buildFailure(diagnostics []javacdiag.CompileDiagnostic) error {
+	for _, d := range diagnostics {
+		if d.Severity == "error" {
+			return fmt.Errorf("debug build failed: %s", d.Message)
+		}
+	}
+	return errors.New("debug build failed")
+}
+
+// testSelection is what a test launch runs: every test, the tests of
+// testClass (a name or * pattern, as `cappu test --class` takes), or the
+// method testMethod of those classes.
+func testSelection(cfg *config.Config, args dap.LaunchArguments) (jtest.Selection, error) {
+	var selection jtest.Selection
+	if args.TestClass == "" {
+		if args.TestMethod != "" {
+			return selection, errors.New("testMethod needs testClass")
+		}
+		return selection, nil
+	}
+	classes := jtest.ResolveClasses(cfg, args.TestClass)
+	if len(classes) == 0 {
+		return selection, fmt.Errorf("testClass %s matches no test class under ./src/test/java", args.TestClass)
+	}
+	if args.TestMethod == "" {
+		selection.Classes = classes
+		return selection, nil
+	}
+	for _, class := range classes {
+		if _, ok := jtest.MethodSelectors(cfg, class+"#"+args.TestMethod); ok {
+			selection.Methods = append(selection.Methods, class+"#"+args.TestMethod)
+		}
+	}
+	if len(selection.Methods) == 0 {
+		return selection, fmt.Errorf("testMethod %s: %s has no such method", args.TestMethod, strings.Join(classes, ", "))
+	}
+	return selection, nil
 }

@@ -131,6 +131,40 @@
                 ],
                 "description": "Where the program runs. internalConsole shows its output in the Debug Console and gives it no stdin; integratedTerminal and externalTerminal start it in a terminal, where it can read input. Its exit code is then not reported.",
                 "default": "internalConsole"
+              },
+              "test": {
+                "type": "boolean",
+                "description": "Debug the JUnit tests instead of a main class: build them like cappu test does and run them under the debugger. vmArgs and env then come after testOptions.jvmArgs and testOptions.env; mainClass, args, classPath and stopOnEntry do not apply.",
+                "default": false
+              },
+              "testClass": {
+                "type": "string",
+                "description": "With test: the test class to run, fully qualified, simple or a * pattern (like cappu test --class). Defaults to every test."
+              },
+              "testMethod": {
+                "type": "string",
+                "description": "With test and testClass: the one method of the class to run."
+              }
+            }
+          },
+          "attach": {
+            "required": [
+              "port"
+            ],
+            "properties": {
+              "hostName": {
+                "type": "string",
+                "description": "Host of the JDWP agent of a JVM started with -agentlib:jdwp=transport=dt_socket,server=y,address=<port>.",
+                "default": "localhost"
+              },
+              "port": {
+                "type": "number",
+                "description": "Port of the JDWP agent."
+              },
+              "cwd": {
+                "type": "string",
+                "description": "Picks the project whose sources the stack frames show: cappu dap runs in the nearest directory at or above it that holds a cappu.json, else in the workspace folder. A relative path is resolved against the workspace folder.",
+                "default": "${workspaceFolder}"
               }
             }
           }
@@ -153,6 +187,30 @@
               "name": "${1:Debug (cappu)}",
               "mainClass": "${2:com.example.Main}",
               "args": [],
+              "cwd": "^\"\\${workspaceFolder}\""
+            }
+          },
+          {
+            "label": "cappu: Debug tests",
+            "description": "Debug the JUnit tests of a cappu project",
+            "body": {
+              "type": "cappu",
+              "request": "launch",
+              "name": "${1:Debug tests (cappu)}",
+              "test": true,
+              "testClass": "${2:com.example.MainTest}",
+              "cwd": "^\"\\${workspaceFolder}\""
+            }
+          },
+          {
+            "label": "cappu: Attach",
+            "description": "Debug a running JVM whose JDWP agent listens on a port",
+            "body": {
+              "type": "cappu",
+              "request": "attach",
+              "name": "${1:Attach (cappu)}",
+              "hostName": "${2:localhost}",
+              "port": "^${3:5005}",
               "cwd": "^\"\\${workspaceFolder}\""
             }
           }

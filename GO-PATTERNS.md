@@ -607,6 +607,25 @@ stay byte-comparable, like the LSP pair.
   events that arrive before `OnEvent` is registered. The same goes for a
   `configurationDone` that arrives before `launch`. `terminated` is sent only
   by the wait on the process, after the output is drained, never on `VMDeath`.
+- **Attach: a running VM sends no start event and needs no resume.** A JVM
+  started with `suspend=y` sends `VMStart` after the handshake, like a
+  launched one; one started with `suspend=n` and attached to later sends
+  none. The session does not tell them apart: `configurationDone` waits for
+  the start event as after a launch, which for a running VM never comes. A
+  resume there would be wrong anyway: it is VM-wide and would take away the
+  suspension of a breakpoint hit between the attach and `configurationDone`.
+  `disconnect` sends `VirtualMachine.Dispose` in place of `Exit`: the agent
+  clears the event requests and resumes the threads the debugger suspended,
+  as often as needed. The dial and the handshake get a deadline, since a port
+  that accepts but does not speak JDWP leaves the handshake read waiting
+  forever. `terminated` follows `Client.Done`, as for a program in a terminal.
+- **A test launch builds into `cappu test`'s tree.** The main classes go to
+  `.cappu/test-build/classes` through `compile.RunCompile` (resources and
+  annotation processors as for `cappu test`), with `Options.DebugInfo`, which
+  also forces javac like every debug build; the test classes through
+  `testing.CompileTests` with `-g:source,lines,vars` in front. Frames of test
+  classes find their source because `sourcePathForClass` looks in
+  `src/test/java` after the `sourcePaths`.
 - **`StdoutPipe`/`Wait` ordering:** the debuggee's stdout/stderr are pumped to DAP
   `output` events by two goroutines; a `sync.WaitGroup` waits for both to hit EOF
   **before** `cmd.Wait()` (Go forbids `Wait` before pipe reads complete).

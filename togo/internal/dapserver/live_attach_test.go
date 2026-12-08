@@ -1,0 +1,248 @@
+package dapserver
+
+// Live tests of the attach request of issue #62: the session connects to a
+// JVM it did not start, and a disconnect leaves that JVM running unless it is
+// asked to end it.
+
+import (
+	"bufio"
+	"net"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/nikeee/cappu/internal/config"
+	jtest "github.com/nikeee/cappu/internal/testing"
+)
+
+// external is a JVM started outside the adapter with the JDWP agent listening.
+type external struct {
+	cmd  *exec.Cmd
+	port int
+
+	mu     sync.Mutex
+	stdout string
+	ready  chan struct{} // closed when the program printed "ready"
+	exited chan struct{} // closed when the process ended
+}
+
+func (e *external) output() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.stdout
+}
+
+// waitExit waits for the process to end and returns its exit code.
+func (e *external) waitExit(t *testing.T) int {
+	t.Helper()
+	select {
+	case <-e.exited:
+		return e.cmd.ProcessState.ExitCode()
+	case <-time.After(30 * time.Second):
+		t.Fatalf("the program did not end; output %q", e.output())
+		return 0
+	}
+}
+
+// startExternal compiles the project's sources with javac -g and runs
+// mainClass under an agent that listens (server=y) with the given suspend.
+func startExternal(t *testing.T, dir, mainClass, suspend string) *external {
+	t.Helper()
+	cfg, err := config.Load("", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "classes")
+	javac := exec.Command("javac", "-g", "-d", out, "-sourcepath", filepath.Join(dir, "src", "main", "java"),
+		filepath.Join(dir, "src", "main", "java", filepath.FromSlash(strings.ReplaceAll(mainClass, ".", "/"))+".java"))
+	if b, err := javac.CombinedOutput(); err != nil {
+		t.Fatalf("javac: %v\n%s", err, b)
+	}
+	cmd := exec.Command(jtest.ResolveJava(cfg),
+		"-agentlib:jdwp=transport=dt_socket,server=y,suspend="+suspend+",address=127.0.0.1:0",
+		"-cp", out, mainClass)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	e := &external{cmd: cmd, ready: make(chan struct{}), exited: make(chan struct{})}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		<-e.exited
+	})
+	r := bufio.NewReader(stdout)
+	line, err := r.ReadString('\n')
+	m := listeningRe.FindStringSubmatch(line)
+	if m == nil {
+		t.Fatalf("no listening line from the agent: %q %v", line, err)
+	}
+	e.port, _ = strconv.Atoi(m[1])
+	go func() {
+		defer close(e.exited)
+		readyClosed := false
+		for {
+			line, err := r.ReadString('\n')
+			e.mu.Lock()
+			e.stdout += line
+			e.mu.Unlock()
+			if strings.TrimSpace(line) == "ready" && !readyClosed {
+				close(e.ready)
+				readyClosed = true
+			}
+			if err != nil {
+				break
+			}
+		}
+		_ = cmd.Wait()
+	}()
+	return e
+}
+
+const attachSource = `package app;
+
+public class M {
+  public static void main(String[] a) {
+    int n = 41;
+    n++; // BREAK
+    System.out.println("done " + n);
+  }
+}
+`
+
+// Attaching to a JVM that waits for a debugger (suspend=y) stops at a
+// breakpoint set before the attach; a disconnect detaches, and the program
+// runs to its end on its own.
+func TestDebugAttachSuspendedLive(t *testing.T) {
+	d, dir := startFiles(t, map[string]string{
+		"cappu.json":               `{}`,
+		"src/main/java/app/M.java": attachSource,
+	}, nil)
+	vm := startExternal(t, dir, "app.M", "y")
+	path := filepath.Join(dir, "src", "main", "java", "app", "M.java")
+	d.setBreakpoints(t, path, markerLine(t, attachSource, "BREAK"))
+	if attach := d.request(t, "attach", map[string]any{"port": vm.port}); attach["success"] != true {
+		t.Fatalf("attach failed: %v", attach["message"])
+	}
+	d.request(t, "configurationDone", nil)
+
+	_, top := d.stoppedTop(t)
+	source, _ := top["source"].(map[string]any)
+	if top["reason"] != "breakpoint" || source["path"] != path || int(top["line"].(float64)) != markerLine(t, attachSource, "BREAK") {
+		t.Fatalf("stop %v at %v line %v", top["reason"], source, top["line"])
+	}
+	d.evalResults(t, top, [][2]string{{"n", "41"}})
+
+	if resp := d.request(t, "disconnect", nil); resp["success"] != true {
+		t.Fatalf("disconnect failed: %v", resp["message"])
+	}
+	if code := vm.waitExit(t); code != 0 {
+		t.Errorf("exit code %d, want 0", code)
+	}
+	if !strings.Contains(vm.output(), "done 42") {
+		t.Errorf("program output = %q", vm.output())
+	}
+}
+
+const loopSource = `package app;
+
+public class Loop {
+  static volatile int ticks;
+
+  public static void main(String[] a) throws Exception {
+    System.out.println("ready");
+    while (true) {
+      ticks++; // TICK
+      Thread.sleep(20);
+    }
+  }
+}
+`
+
+// Attaching to a JVM that is already running (suspend=n, so no start event
+// comes) works with a configurationDone sent first, stops at a breakpoint in
+// code that runs, and terminateDebuggee ends the program.
+func TestDebugAttachRunningLive(t *testing.T) {
+	d, dir := startFiles(t, map[string]string{
+		"cappu.json":                  `{}`,
+		"src/main/java/app/Loop.java": loopSource,
+	}, nil)
+	vm := startExternal(t, dir, "app.Loop", "n")
+	select {
+	case <-vm.ready:
+	case <-time.After(30 * time.Second):
+		t.Fatalf("the program did not start; output %q", vm.output())
+	}
+	path := filepath.Join(dir, "src", "main", "java", "app", "Loop.java")
+	d.setBreakpoints(t, path, markerLine(t, loopSource, "TICK"))
+	d.request(t, "configurationDone", nil)
+	if attach := d.request(t, "attach", map[string]any{"hostName": "127.0.0.1", "port": vm.port}); attach["success"] != true {
+		t.Fatalf("attach failed: %v", attach["message"])
+	}
+
+	_, top := d.stoppedTop(t)
+	if top["reason"] != "breakpoint" || int(top["line"].(float64)) != markerLine(t, loopSource, "TICK") {
+		t.Fatalf("stop %v at line %v", top["reason"], top["line"])
+	}
+	if ticks := d.evalOK(t, top, "ticks")["result"].(string); ticks == "" || ticks == "-1" {
+		t.Errorf("ticks = %q", ticks)
+	}
+
+	if resp := d.request(t, "disconnect", map[string]any{"terminateDebuggee": true}); resp["success"] != true {
+		t.Fatalf("disconnect failed: %v", resp["message"])
+	}
+	vm.waitExit(t)
+	d.event(t, "terminated")
+}
+
+// An attach without a port, to a port nothing listens on, or to one that does
+// not speak JDWP fails with what went wrong.
+func TestAttachFailures(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"cappu.json": `{}`})
+	defer func(timeout time.Duration) { attachTimeout = timeout }(attachTimeout)
+	attachTimeout = 500 * time.Millisecond
+
+	closed, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closedPort := closed.Addr().(*net.TCPAddr).Port
+	_ = closed.Close()
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = silent.Close() }()
+	go func() {
+		for {
+			conn, err := silent.Accept()
+			if err != nil {
+				return
+			}
+			defer func() { _ = conn.Close() }()
+		}
+	}()
+	silentPort := silent.Addr().(*net.TCPAddr).Port
+
+	for _, c := range []struct {
+		args map[string]any
+		want string
+	}{
+		{map[string]any{}, "attach needs the port"},
+		{map[string]any{"hostName": "127.0.0.1", "port": closedPort}, "could not attach to 127.0.0.1:" + strconv.Itoa(closedPort)},
+		{map[string]any{"hostName": "127.0.0.1", "port": silentPort}, "could not attach to 127.0.0.1:" + strconv.Itoa(silentPort)},
+	} {
+		d := startSession(t, dir, nil)
+		attach := d.request(t, "attach", c.args)
+		if message, _ := attach["message"].(string); attach["success"] != false || !strings.Contains(message, c.want) {
+			t.Errorf("attach %v: success %v message %q, want an error with %q", c.args, attach["success"], message, c.want)
+		}
+	}
+}

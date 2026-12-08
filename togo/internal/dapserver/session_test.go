@@ -2,6 +2,7 @@ package dapserver
 
 import (
 	"encoding/binary"
+	"encoding/json"
 	"io"
 	"net"
 	"sync"
@@ -94,6 +95,41 @@ func attachedSession(t *testing.T) (*Session, *fakeVM) {
 	s := NewSession(dap.NewConn(&io.PipeReader{}, io.Discard), &config.Config{})
 	s.client = client
 	return s, vm
+}
+
+// A disconnect ends a launched program, and leaves one the session attached
+// to running (VirtualMachine.Dispose) unless terminateDebuggee is set. The
+// terminate request ends the program either way.
+func TestDisconnectDetachesFromAnAttachedVM(t *testing.T) {
+	const dispose, exit = 6, 10 // VirtualMachine.Dispose, VirtualMachine.Exit
+	for _, c := range []struct {
+		name     string
+		attached bool
+		command  string
+		args     string
+		want     byte
+	}{
+		{"launched", false, "disconnect", `{}`, exit},
+		{"attached", true, "disconnect", `{}`, dispose},
+		{"attached, terminateDebuggee false", true, "disconnect", `{"terminateDebuggee":false}`, dispose},
+		{"attached, terminateDebuggee", true, "disconnect", `{"terminateDebuggee":true}`, exit},
+		{"attached, terminate", true, "terminate", `{}`, exit},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, vm := attachedSession(t)
+			s.attached = c.attached
+			handler := s.onDisconnect
+			if c.command == "terminate" {
+				handler = s.onTerminate
+			}
+			if _, err := handler(json.RawMessage(c.args)); err != nil {
+				t.Fatal(err)
+			}
+			if vm.count(jdwp.CSVirtualMachine, c.want) != 1 || vm.count(jdwp.CSVirtualMachine, dispose)+vm.count(jdwp.CSVirtualMachine, exit) != 1 {
+				t.Errorf("Dispose sent %d times, Exit %d times", vm.count(jdwp.CSVirtualMachine, dispose), vm.count(jdwp.CSVirtualMachine, exit))
+			}
+		})
+	}
 }
 
 // The VM suspends itself with its start event, some time after the handshake,

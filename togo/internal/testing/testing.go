@@ -88,14 +88,15 @@ func CompileTestsArgs(cfg *config.Config, sources []string) []string {
 // CompileTests compiles src/test/java; the returned diagnostics are non-empty on
 // failure (empty on success). The test-classes dir is wiped first so a
 // since-deleted test cannot still be discovered by --scan-class-path. The end
-// of ctx kills javac, and whatever it wrote is removed with the dir. Port of
+// of ctx kills javac, and whatever it wrote is removed with the dir. javacArgs
+// go before the build's own (the debugger's -g:source,lines,vars). Port of
 // compileTests.
-func CompileTests(ctx context.Context, cfg *config.Config, testSources []string) []javacdiag.CompileDiagnostic {
+func CompileTests(ctx context.Context, cfg *config.Config, testSources []string, javacArgs ...string) []javacdiag.CompileDiagnostic {
 	dir := TestClassesDir(cfg)
 	_ = os.RemoveAll(dir)
 	_ = os.MkdirAll(dir, 0o755)
 	javac := build.Javac(cfg)
-	cmd := exec.CommandContext(ctx, javac, CompileTestsArgs(cfg, testSources)...)
+	cmd := exec.CommandContext(ctx, javac, slices.Concat(javacArgs, CompileTestsArgs(cfg, testSources))...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	cmd.WaitDelay = time.Second // a wrapper's child may hold stderr past the kill

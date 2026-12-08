@@ -7,6 +7,7 @@ package dap
 type Capabilities struct {
 	SupportsConfigurationDoneRequest  bool `json:"supportsConfigurationDoneRequest,omitempty"`
 	SupportsTerminateRequest          bool `json:"supportsTerminateRequest,omitempty"`
+	SupportTerminateDebuggee          bool `json:"supportTerminateDebuggee,omitempty"`
 	SupportsSetVariable               bool `json:"supportsSetVariable,omitempty"`
 	SupportsEvaluateForHovers         bool `json:"supportsEvaluateForHovers,omitempty"`
 	SupportsConditionalBreakpoints    bool `json:"supportsConditionalBreakpoints,omitempty"`
@@ -66,6 +67,23 @@ type LaunchArguments struct {
 	StopOnEntry bool              `json:"stopOnEntry,omitempty"`
 	NoDebug     bool              `json:"noDebug,omitempty"`
 	Console     string            `json:"console,omitempty"`
+	// Test runs the JUnit tests instead of a main class, the tests of
+	// TestClass (a name or * pattern, as `cappu test --class`) only when it is
+	// set, and only its method TestMethod when that is set too.
+	Test       bool   `json:"test,omitempty"`
+	TestClass  string `json:"testClass,omitempty"`
+	TestMethod string `json:"testMethod,omitempty"`
+}
+
+// AttachArguments is the attach request: the JDWP agent of a JVM started with
+// -agentlib:jdwp=transport=dt_socket,server=y. HostName defaults to localhost.
+type AttachArguments struct {
+	HostName string `json:"hostName,omitempty"`
+	Port     int    `json:"port,omitempty"`
+}
+
+type DisconnectArguments struct {
+	TerminateDebuggee bool `json:"terminateDebuggee,omitempty"`
 }
 
 // RunInTerminalArguments is the reverse request that has the client start the

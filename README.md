@@ -161,6 +161,20 @@ In VS Code, the development extension in `vscode-extension/` (open that folder i
 ```
 A launch builds the program like `cappu compile` does (annotation processors included) and starts it like `cappu run`. "Run Without Debugging" (`noDebug`) starts a plain `java` without the debugger. In a terminal the program's exit code is not reported.
 
+With `"test": true` a launch debugs the JUnit tests instead: it builds them like `cappu test` does and runs them under the debugger, all of them, those of `"testClass"` (a name or `*` pattern, like `--class`) or its one method `"testMethod"`. The exit code is the test run's (1 when a test fails); `vmArgs` and `env` come after `testOptions.jvmArgs` and `testOptions.env`, and `mainClass`, `args`, `classPath` and `stopOnEntry` do not apply.
+
+An attach configuration debugs a JVM that is already running with the JDWP agent listening (`java -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=5005 ...`, or `suspend=y` to have it wait for the debugger). Nothing is built; disconnecting leaves the program running, unless the client asks to end it (`terminateDebuggee`):
+```jsonc
+{
+  "type": "cappu",
+  "request": "attach",
+  "name": "Attach (cappu)",
+  "hostName": "localhost", // the default
+  "port": 5005,
+  "cwd": "${workspaceFolder}" // cappu dap runs in the project containing it: the sources the frames show
+}
+```
+
 The language server puts code lenses above a `main` method ("Run", "Debug": the extension launches that class this way, "Run" without debugging) and above a test class and a test method ("Run test": `cappu test --class` / `--method` for it, run as a task). The `main` lenses appear in the `sourcePaths` (what a launch compiles), the test lenses in `src/test/java`. The client has to run their commands (`cappu.run` and `cappu.debug` with the document URI and the main class, `cappu.runTest` with the document URI, the class and, for one method, its name), so the server sends these lenses only to a client that asks for them with `"runLenses": true` in its `initializationOptions`; the extension does.
 
 Breakpoints take a condition (a Java expression), a hit count (`5`, `> 5`, `% 5`) and a log message (`i={i}`: a logpoint, it prints and goes on; `\{` is a literal brace, `\\` a backslash). The "Uncaught Exceptions" and "Caught Exceptions" breakpoints stop where an exception is thrown; an unverified breakpoint says why on hover.

@@ -18,6 +18,7 @@ const manifest = JSON.parse(
 );
 const [debuggerContribution] = manifest.contributes.debuggers;
 const launchProperties = debuggerContribution.configurationAttributes.launch.properties;
+const attachProperties = debuggerContribution.configurationAttributes.attach.properties;
 
 const appText =
   "package example;\n\npublic class App {\n  public static void main(String[] args) {}\n}\n";
@@ -47,15 +48,18 @@ function tempProject(t) {
   return { root, pkgDir };
 }
 
-test("the launch attributes mirror dap.LaunchArguments", () => {
+// Asserts that the attributes are the fields of the Go struct in dap's
+// protocol.go, with the JSON schema of each field's Go type.
+function assertMirrors(properties, structName) {
   const protocol = fs.readFileSync(
     path.join(import.meta.dirname, "..", "togo", "internal", "dap", "protocol.go"),
     "utf8",
   );
-  const struct = /type LaunchArguments struct \{([^}]*)\}/.exec(protocol)[1];
+  const struct = new RegExp(`type ${structName} struct \\{([^}]*)\\}`).exec(protocol)[1];
   const jsonTypes = {
     string: { type: "string" },
     bool: { type: "boolean" },
+    int: { type: "number" },
     "[]string": { type: "array", items: { type: "string" } },
     "map[string]string": { type: "object", additionalProperties: { type: "string" } },
   };
@@ -65,28 +69,45 @@ test("the launch attributes mirror dap.LaunchArguments", () => {
       jsonTypes[goType],
     ]),
   );
-  assert.deepEqual(Object.keys(launchProperties).sort(), Object.keys(fields).sort());
+  assert.deepEqual(Object.keys(properties).sort(), Object.keys(fields).sort());
   for (const [name, schema] of Object.entries(fields)) {
-    const { type, items, additionalProperties } = launchProperties[name];
+    const { type, items, additionalProperties } = properties[name];
     assert.deepEqual(
       JSON.parse(JSON.stringify({ type, items, additionalProperties })),
       schema,
       name,
     );
   }
+}
+
+test("the launch attributes mirror dap.LaunchArguments", () => {
+  assertMirrors(launchProperties, "LaunchArguments");
 });
 
-test("initial configurations and snippets use only launch attributes", () => {
-  const known = new Set(["type", "request", "name", ...Object.keys(launchProperties)]);
+test("the attach attributes mirror dap.AttachArguments, and cwd picks the project", () => {
+  const { cwd, ...properties } = attachProperties;
+  assertMirrors(properties, "AttachArguments");
+  // the extension's own: adapterCwd starts cappu dap in the project around it
+  assert.equal(cwd.type, "string");
+  assert.deepEqual(debuggerContribution.configurationAttributes.attach.required, ["port"]);
+});
+
+test("initial configurations and snippets use only the attributes of their request", () => {
   const configs = [
     ...debuggerContribution.initialConfigurations,
     ...debuggerContribution.configurationSnippets.map(s => s.body),
   ];
   for (const config of configs) {
     assert.equal(config.type, debuggerContribution.type);
-    assert.equal(config.request, "launch");
+    const attributes = debuggerContribution.configurationAttributes[config.request];
+    assert.ok(attributes, config.request);
+    const known = new Set(["type", "request", "name", ...Object.keys(attributes.properties)]);
     for (const key of Object.keys(config)) assert.ok(known.has(key), key);
   }
+  assert.deepEqual(
+    [...new Set(configs.map(c => c.request))].sort(),
+    Object.keys(debuggerContribution.configurationAttributes).sort(),
+  );
 });
 
 test("a Java file with a main method is the main class, run in its project", t => {

@@ -70,8 +70,10 @@ func terminalAgentArg(port int, suspend bool) string {
 	return fmt.Sprintf("-agentlib:jdwp=transport=dt_socket,server=n,suspend=%s,address=127.0.0.1:%d", s, port)
 }
 
-func LaunchUnderJdwp(java, classPath, mainClass string, opts LaunchOptions) (*Launched, error) {
-	launched, err := startJava(java, DebuggeeJavaArgs(classPath, mainClass, opts), opts)
+// LaunchUnderJdwp starts java with the JDWP agent in front of args, the java
+// arguments of the program (javaArgs without an agent).
+func LaunchUnderJdwp(java string, args []string, opts LaunchOptions) (*Launched, error) {
+	launched, err := startJava(java, append([]string{jdwpAgentArg}, args...), opts)
 	if err != nil {
 		return nil, err
 	}
@@ -90,8 +92,8 @@ func LaunchUnderJdwp(java, classPath, mainClass string, opts LaunchOptions) (*La
 
 // LaunchPlain starts the program without the JDWP agent, for a run without
 // debugging. Port stays 0.
-func LaunchPlain(java, classPath, mainClass string, opts LaunchOptions) (*Launched, error) {
-	return startJava(java, javaArgs("", classPath, mainClass, opts), opts)
+func LaunchPlain(java string, args []string, opts LaunchOptions) (*Launched, error) {
+	return startJava(java, args, opts)
 }
 
 // startJava starts java with its stdout and stderr piped.
