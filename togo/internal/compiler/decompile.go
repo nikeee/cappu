@@ -6846,6 +6846,33 @@ func (d *bodyDecompiler) tryStatement(region *tryRegion) (int, error) {
 	return follow, nil
 }
 
+// endsTheMethod reports whether the block at start returns or throws and goes
+// nowhere else, outside every `try`, `finally` and `synchronized`: no handler
+// takes over from it, and no copy of a `finally` is in it.
+func (d *bodyDecompiler) endsTheMethod(start int) bool {
+	b := d.blocks[start]
+	if b == nil || len(b.Successors) > 0 || len(b.Instructions) == 0 ||
+		!isBlockEndMnemonic(b.Instructions[len(b.Instructions)-1].Mnemonic) {
+		return false
+	}
+	for _, region := range d.regions {
+		if region.covers(start) {
+			return false
+		}
+	}
+	for i := range d.finallys {
+		if d.finallys[i].protects(start) || containsInt(d.finallys[i].Copies, start) {
+			return false
+		}
+	}
+	for _, monitor := range d.monitors {
+		if start >= monitor.StartPc && start < monitor.EndPc {
+			return false
+		}
+	}
+	return true
+}
+
 // returnsOnly reports whether start is the `return` javac wrote outside the
 // protected range for a value computed inside it: the block returns and
 // nothing else, and only the range reaches it.
@@ -8822,17 +8849,15 @@ func (d *bodyDecompiler) conditional(b *block, stop int) (int, error) {
 		merge = exitBlock
 	}
 
-	// Inside a loop the arms of a `?:` returned from it - `return c ? a : b;` -
-	// meet at the `return`, past the loop's body, where its merge points end:
-	// the method's say where. Only a `return` of the value and nothing else:
-	// what goes on from there is not the loop's to write.
+	// Inside a loop the arms of a `?:` that leaves it - `return c ? a : b;`, or
+	// one assigned on the way out - meet past the loop's body, where its merge
+	// points end: the method's say where. Only in a block that ends the method
+	// (endsTheMethod): what goes on from anywhere else is not the loop's to
+	// write.
 	valueMerge := merge
 	if merge == exitBlock {
-		if outer, ok := d.methodFollowOf[b.Start]; ok {
-			if r := d.blocks[outer]; r != nil && len(r.Instructions) == 1 &&
-				isBlockEndMnemonic(r.Instructions[0].Mnemonic) && len(r.Instructions[0].Mnemonic) == len("ireturn") {
-				valueMerge = outer
-			}
+		if outer, ok := d.methodFollowOf[b.Start]; ok && d.endsTheMethod(outer) {
+			valueMerge = outer
 		}
 	}
 	if valueMerge != exitBlock {

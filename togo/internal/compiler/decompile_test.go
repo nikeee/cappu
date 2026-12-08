@@ -1570,9 +1570,10 @@ func TestDecompileWritesConditionalOperandsInARowInATernaryArm(t *testing.T) {
 
 // A `?:` returned from inside a loop has its arms meet at the `return`, past
 // the loop's body: where the loop's own merge points end, the method's say
-// where the value goes (#75). Only for a `return`: a `?:` assigned before a
-// `break` still meets past the loop, where the code that follows is not the
-// loop's to write.
+// where the value goes (#75). So do the arms of one assigned on the way out,
+// where the block they meet in ends the method. Not where that block goes on:
+// a `?:` assigned before a `break` meets past the loop, where the code that
+// follows is not the loop's to write.
 func TestDecompileWritesATernaryReturnedInsideALoop(t *testing.T) {
 	source := roundTrip(t, "Returned", `public class Returned {
   static boolean bit(char[] g, int pt) {
@@ -1593,7 +1594,20 @@ func TestDecompileWritesATernaryReturnedInsideALoop(t *testing.T) {
     }
     return pt > 3;
   }
+  static int mismatch(long[] a, long[] b, boolean big) {
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) {
+        long x = a[i] ^ b[i];
+        int o = big ? Long.numberOfLeadingZeros(x) >> 3 : Long.numberOfTrailingZeros(x) >> 3;
+        return (i << 3) + o;
+      }
+    }
+    return -1;
+  }
   public static void main(String[] args) {
+    long[] l = {1, 2, 3};
+    System.out.println(mismatch(l, new long[] {1, 2, 3}, true) + " " + mismatch(l, new long[] {1, 6, 3}, true) + " " +
+        mismatch(l, new long[] {1, 2, 3 << 20}, false));
     char[] g = {5, 2, 9, 0};
     System.out.println(bit(g, 3) + " " + bit(g, 7) + " " + bit(g, 12) + " " + pick(new int[] {1, 5, 2}, 4) + " " +
         pick(new int[] {1, 2}, 2) + " " + pick(new int[0], 1) + " " + pairs(g, 3) + " " + pairs(g, 7) + " " +
@@ -1601,7 +1615,8 @@ func TestDecompileWritesATernaryReturnedInsideALoop(t *testing.T) {
   }
 }
 `)
-	wantText(t, source, "return (arg0[var2] & 2) != 0;", "return arg0[var2] > 2 ? 7 : 8;")
+	wantText(t, source, "return (arg0[var2] & 2) != 0;", "return arg0[var2] > 2 ? 7 : 8;",
+		" = arg2 ? Long.numberOfLeadingZeros(")
 	wantNoText(t, source, "cappu:")
 }
 
