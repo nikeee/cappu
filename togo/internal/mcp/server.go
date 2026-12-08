@@ -854,6 +854,10 @@ func (s *Server) callTool(ctx context.Context, name string, args json.RawMessage
 		if t.project != nil {
 			project := s.project
 			unlock()
+			// A reload can take long; a call cancelled meanwhile does no work.
+			if ctx.Err() != nil {
+				return nil, nil
+			}
 			// The package sources take no context. Like install.SourcesJar
 			// for BSP, the call waits for the tool or the cancellation,
 			// whichever comes first, and a cancelled tool finishes in the
@@ -877,6 +881,11 @@ func (s *Server) callTool(ctx context.Context, name string, args json.RawMessage
 		} else {
 			if t.usesProgram {
 				s.refresh()
+			}
+			// So can a reload and a refresh; a call cancelled meanwhile does
+			// no work.
+			if ctx.Err() != nil {
+				return nil, nil
 			}
 			data, err = t.handler(args)
 		}
@@ -904,15 +913,21 @@ func (s *Server) reportProgress(ctx context.Context, token json.RawMessage, name
 	if len(token) == 0 || string(token) == "null" {
 		return func(bool) {}
 	}
+	// A report goes out only while the call is not cancelled, checked under
+	// the write lock. The read loop cancels a call before it reads the next
+	// line, so no report follows what the server writes after it handled the
+	// cancellation (a ping's answer, say), and the progress of a call the
+	// client dropped never reaches it.
 	report := func(params map[string]any) {
 		params["progressToken"] = token
-		s.notify("notifications/progress", params)
+		s.writeWhile(ctx, map[string]any{"jsonrpc": "2.0", "method": "notifications/progress", "params": params})
 	}
 	done := make(chan struct{})
 	progress := 0
 	var reporter sync.WaitGroup
-	// The reports go out from a goroutine of their own, the first one too,
-	// so a client that is slow to read holds up none of the call's work.
+	// The start report and the heartbeat go out from a goroutine of their
+	// own, so a client that is slow to read holds up none of the call's work;
+	// the last report is written by stop, after the work.
 	reporter.Go(func() {
 		report(map[string]any{"progress": 0, "message": name + " started"})
 		ticker := time.NewTicker(progressInterval)
@@ -1017,11 +1032,19 @@ func (s *Server) notify(method string, params any) {
 }
 
 func (s *Server) write(msg any) {
+	s.writeWhile(context.Background(), msg)
+}
+
+// writeWhile writes msg unless ctx is done, which it checks under the write
+// lock: once ctx is cancelled, msg cannot follow anything written after that.
+func (s *Server) writeWhile(ctx context.Context, msg any) {
 	body, err := json.Marshal(msg)
 	if err != nil {
 		return
 	}
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
-	_, _ = s.w.Write(append(body, '\n'))
+	if ctx.Err() == nil {
+		_, _ = s.w.Write(append(body, '\n'))
+	}
 }

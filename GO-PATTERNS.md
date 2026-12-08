@@ -923,12 +923,15 @@ unknown version with the oldest instead set every client on a later revision
 the structured output. A feature tied to a revision compares the
 negotiated string (`version >= structuredOutputVersion`): revisions are
 `YYYY-MM-DD`, so they sort as text. The 2026-07-28 revision drops the
-handshake for per-request `_meta` and `server/discover`; such a client probes
-with `server/discover`, takes our `method not found` for a legacy server and
-falls back to `initialize`.
+handshake for per-request `_meta` and `server/discover`. A dual-era client
+(one that also speaks the handshake revisions) probes with `server/discover`,
+takes our `method not found` for a legacy server and falls back to
+`initialize`; a client that speaks only 2026-07-28 cannot use this server.
 
-A tool's title, annotations and output type live in `toolmeta.go`, keyed by
-name, apart from the registrations in `server.go`. The `outputSchema` is
+A tool's title, its open-world flag and its output type live in
+`toolmeta.go`, keyed by name, apart from the registrations in `server.go`; the
+annotations that are the same for every tool (read-only, not destructive,
+idempotent) are written in `handleToolsList`. The `outputSchema` is
 derived by reflection from a zero value of the result type (`schemaOf`),
 following what `encoding/json` writes: tag names, `omitempty` / `omitzero`
 fields optional, embedded structs flattened, a nil slice, map or pointer
@@ -954,8 +957,11 @@ reads the next line, so a `notifications/cancelled` right behind it finds the
 call; a second call under an id that is still running is refused (-32600),
 since neither the client nor a cancellation could tell the two apart. A
 cancelled call is never answered. One that still waits for the lock does no
-work; a language tool already running finishes (the checker cannot be
-interrupted) and its result is dropped. A project tool waits on the network,
+work, and neither does one cancelled while it reloads `cappu.json` or
+refreshes the sources, both of which can take long: the context is checked
+again after them (the tests hold a call in that window with a named pipe in
+place of the file it reads). A language tool already running finishes (the
+checker cannot be interrupted) and its result is dropped. A project tool waits on the network,
 which takes no context: as `install.SourcesJar` does for BSP, it runs on a
 goroutine of its own and the call selects on it and `ctx.Done()`, so a
 cancelled one is let go at once and its fetch finishes in the background.
@@ -965,14 +971,22 @@ the `httpx` transport timeouts allow. With a `progressToken` the call reports
 progress 0 when it starts, one more every `progressInterval` (no tool knows how
 far along it is, so the count is a heartbeat that keeps a client's timeout
 from firing on a slow `audit`), and a last one with `total` set to it right
-before the response. The reports go out from a goroutine of their own, the
-first too: written from the call's goroutine, a client that reads late (an
-`io.Pipe` in the tests reads nothing until asked) would hold up the call.
-Whether a call is answered is decided once, when it returns
-(`ctx.Err() == nil`), and that one decision sends or skips both the last
-report and the response: a cancelled call gets no last report, and no report
-follows a response (a heartbeat that races the cancellation itself can still
-slip out).
+before the response. The start report and the heartbeat go out from a
+goroutine of their own: written from the call's goroutine, a client that
+reads late (an `io.Pipe` in the tests reads nothing until asked) would hold
+up the call. The last report is written by the call itself once its work is
+done, after the heartbeat stopped. Whether a call is answered is decided once,
+when it returns (`ctx.Err() == nil`), and that one decision sends or skips
+both the last report and the response, so no report follows a response. No
+report follows the server's handling of a cancellation either, which the
+spec makes a MUST (progress only for operations in progress) and the TS SDK
+turns into an error for an unknown token: every report checks the call's
+context under the write lock (`writeWhile`), and the read loop cancels a call
+before it reads the next line, so whatever the server writes after a
+cancellation (the answer to a ping right behind it) comes after the call's
+last report. Checking before taking the lock is not enough: a heartbeat whose
+tick and the cancellation are both ready is picked at random by `select`, and
+the start report raced the cancellation of a call that had not started yet.
 
 A server started without a `cappu.json` looks for one before every
 `tools/call` and `tools/list` (`config.Load`'s upward search, a few stats).

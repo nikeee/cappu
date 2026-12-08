@@ -29,7 +29,8 @@ and comments.
   second while it runs, and when it finishes.
   All tools are annotated read-only, and a client on protocol 2025-06-18 or
   later also gets each result as `structuredContent` with a declared
-  `outputSchema` (the server answers a later revision with 2025-06-18).
+  `outputSchema` (asked for a revision it does not speak, older or newer, the
+  server answers with its newest).
 - The server re-reads changed `.java` files (and drops deleted ones) and
   `cappu.json` on every call; no restart after editing or after `cappu install`.
 - `src/test/java` is indexed too (against the test dependencies), so

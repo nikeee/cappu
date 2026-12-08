@@ -3,6 +3,7 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -445,6 +446,92 @@ func TestMcpCancelledProjectCallLetsGo(t *testing.T) {
 	case <-c.done:
 	case <-time.After(10 * time.Second):
 		t.Fatal("Run still waits at EOF for the cancelled call")
+	}
+}
+
+// No progress report follows the server's handling of a cancellation: the
+// read loop cancels before it reads the next line, so a ping sent right behind
+// the cancellation is answered after the last report of the cancelled call,
+// its start report included. Many calls at once, as one would rarely lose the
+// race.
+func TestMcpNoProgressAfterCancellation(t *testing.T) {
+	previous := progressInterval
+	progressInterval = time.Millisecond
+	t.Cleanup(func() { progressInterval = previous })
+
+	_, cfg := writeProject(t, map[string]string{"src/main/java/app/Foo.java": fooSource})
+	const calls = 100
+	source := blockingSource{
+		PackageSource: packages.NewInMemoryPackageSource("test", nil),
+		entered:       make(chan struct{}, calls),
+		release:       make(chan struct{}),
+	}
+	t.Cleanup(func() { close(source.release) })
+	server := NewServer(cfg)
+	server.projectDeps = ProjectToolDeps{Sources: []packages.PackageSource{source}}
+	server.rebuild(cfg)
+
+	// The call with id n is cancelled and followed by the ping with id
+	// calls+n; every second call waits a little first, so some are cancelled
+	// while running and some before they start.
+	in, input := io.Pipe()
+	var output strings.Builder
+	done := make(chan struct{})
+	go func() { _ = server.Run(in, &output); close(done) }()
+	line := func(msg string, args ...any) {
+		if _, err := fmt.Fprintf(input, msg+"\n", args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id := 1; id <= calls; id++ {
+		line(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"search_packages","arguments":{"query":"x"},"_meta":{"progressToken":%d}}}`, id, id)
+		if id%2 == 0 {
+			time.Sleep(time.Duration(id%5) * progressInterval)
+		}
+		line(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":%d}}`, id)
+		line(`{"jsonrpc":"2.0","id":%d,"method":"ping"}`, calls+id)
+	}
+	_ = input.Close()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return")
+	}
+
+	// Run has returned, so nothing writes to output any more.
+	answeredAt := map[int]int{}
+	var progress []struct{ at, token int }
+	for at, text := range strings.Split(strings.TrimSpace(output.String()), "\n") {
+		var msg struct {
+			ID     *int   `json:"id"`
+			Method string `json:"method"`
+			Params struct {
+				ProgressToken int `json:"progressToken"`
+			} `json:"params"`
+		}
+		if err := json.Unmarshal([]byte(text), &msg); err != nil {
+			t.Fatalf("line %d: %v: %s", at, err, text)
+		}
+		switch {
+		case msg.ID != nil:
+			answeredAt[*msg.ID] = at
+		case msg.Method == "notifications/progress":
+			progress = append(progress, struct{ at, token int }{at, msg.Params.ProgressToken})
+		}
+	}
+	for id := 1; id <= calls; id++ {
+		if _, answered := answeredAt[id]; answered {
+			t.Errorf("the cancelled call %d was answered", id)
+		}
+	}
+	late := 0
+	for _, report := range progress {
+		if ping, ok := answeredAt[calls+report.token]; !ok || report.at > ping {
+			late++
+		}
+	}
+	if late > 0 {
+		t.Errorf("%d of %d progress reports came after the ping that followed their call's cancellation", late, len(progress))
 	}
 }
 

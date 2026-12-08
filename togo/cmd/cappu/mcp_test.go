@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,14 +24,38 @@ import (
 // Nothing here reaches the network: the one package source is a local HTTP
 // server that answers no request until the test ends, which makes a slow call.
 
+// lockedBuffer is a bytes.Buffer that exec may write while a test reads it.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 // mcpSession is one `cappu mcp` process and what it has sent so far.
 type mcpSession struct {
-	stdin    io.WriteCloser
-	messages chan map[string]any // closed at EOF on stdout
-	exited   chan struct{}       // closed once the process is gone
-	exitErr  error
-	stderr   *bytes.Buffer
-	id       int
+	stdin io.WriteCloser
+	// queue holds what the reader took off stdout and read has not yet, eof
+	// that stdout is done; arrived wakes read after either. The reader never
+	// waits for the test, so it always gets to cmd.Wait.
+	mu      sync.Mutex
+	queue   []map[string]any
+	eof     bool
+	arrived chan struct{}
+	exited  chan struct{} // closed once the process is gone
+	exitErr error
+	stderr  *lockedBuffer
+	id      int
 	// responses read while waiting for another one, by id, and every
 	// notification, in order.
 	responses     map[int]map[string]any
@@ -52,14 +77,20 @@ func startMcpSession(t *testing.T, dir string, env []string) *mcpSession {
 	}
 	s := &mcpSession{
 		stdin:     stdin,
-		messages:  make(chan map[string]any, 64),
+		arrived:   make(chan struct{}, 1),
 		exited:    make(chan struct{}),
-		stderr:    &bytes.Buffer{},
+		stderr:    &lockedBuffer{},
 		responses: map[int]map[string]any{},
 	}
 	cmd.Stderr = s.stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
+	}
+	wake := func() {
+		select {
+		case s.arrived <- struct{}{}:
+		default: // already pending
+		}
 	}
 	go func() {
 		scanner := bufio.NewScanner(stdout)
@@ -67,10 +98,16 @@ func startMcpSession(t *testing.T, dir string, env []string) *mcpSession {
 		for scanner.Scan() {
 			var msg map[string]any
 			if json.Unmarshal(scanner.Bytes(), &msg) == nil {
-				s.messages <- msg
+				s.mu.Lock()
+				s.queue = append(s.queue, msg)
+				s.mu.Unlock()
+				wake()
 			}
 		}
-		close(s.messages)
+		s.mu.Lock()
+		s.eof = true
+		s.mu.Unlock()
+		wake()
 		s.exitErr = cmd.Wait()
 		close(s.exited)
 	}()
@@ -111,20 +148,30 @@ func (s *mcpSession) send(t *testing.T, method string, params any) int {
 // to notifications. It reports false at EOF.
 func (s *mcpSession) read(t *testing.T) bool {
 	t.Helper()
-	select {
-	case msg, ok := <-s.messages:
-		if !ok {
+	timeout := time.After(30 * time.Second)
+	for {
+		s.mu.Lock()
+		if len(s.queue) > 0 {
+			msg := s.queue[0]
+			s.queue = s.queue[1:]
+			s.mu.Unlock()
+			if id, isResponse := msg["id"].(float64); isResponse {
+				s.responses[int(id)] = msg
+			} else {
+				s.notifications = append(s.notifications, msg)
+			}
+			return true
+		}
+		eof := s.eof
+		s.mu.Unlock()
+		if eof {
 			return false
 		}
-		if id, isResponse := msg["id"].(float64); isResponse {
-			s.responses[int(id)] = msg
-		} else {
-			s.notifications = append(s.notifications, msg)
+		select {
+		case <-s.arrived:
+		case <-timeout:
+			t.Fatalf("the server sent nothing for 30s; stderr:\n%s", s.stderr)
 		}
-		return true
-	case <-time.After(30 * time.Second):
-		t.Fatalf("the server sent nothing for 30s; stderr:\n%s", s.stderr)
-		return false
 	}
 }
 
