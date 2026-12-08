@@ -1116,6 +1116,25 @@ mutates is still undone or guarded; this is the one exception.
 A TS `T | undefined` return that is not an error becomes `(T, bool, error)` in
 Go, since `error` is already spoken for by the bail path.
 
+## Refusing part of a body: a second pass, not a rollback
+
+A refusal used to refuse the whole body. Taking back only the statement that
+refused would mean undoing everything structuring changed while writing it,
+and most of that is never undone (see above): types, declarations,
+hoisting. So the refusal is not taken back. It names the innermost statement
+it came out of: `statementAt` wraps every statement `structureFrom` writes
+and sets `notDecompilable.cut`, unless a speculation is under way. Then
+`writtenAround` runs the whole body again, with new locals, and the statement
+in `bodyDecompiler.cuts`. That pass never runs the statement's instructions, so
+it learns nothing from them and has nothing to undo. At the statement,
+`cutAt` writes the bytecode in a comment and a throw. Whether the rest can be
+written around that is decided on the graph, before anything is written: one
+entry, one way on, nothing on the stack, no variable read after the statement
+that it stores first. When the answer is no, the refusal is raised again for
+the statement around it, and the next pass leaves that one out instead. A
+constructor whose left-out statement holds its `super(...)` is refused whole:
+only the implicit `super()` would stand in for the call.
+
 ## Line mapping: markers in comments, carried over the formatter
 
 A debugger speaks the lines of the LineNumberTable; the decompiled text has

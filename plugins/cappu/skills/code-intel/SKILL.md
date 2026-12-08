@@ -101,7 +101,10 @@ For a dependency class without sources, `decompile(className: "com.acme.Foo")`
 finds the class on the project's classPath (jars and directories) and returns
 reconstructed Java source; `disasm: true` returns bytecode in `javap -c -p`
 layout instead. A method the decompiler cannot reconstruct is left as a
-commented disassembly plus a `throw`. The classes javac wrote beside the one
+commented disassembly plus a `throw`. When only some statements of it (a loop,
+a `switch`, a `try`, an `if`) cannot be reconstructed, only those are left that
+way, each with `cappu: part not decompiled` in its `throw`, and the rest of the
+method is written around them. The classes javac wrote beside the one
 you ask for are read too, so keep them together: a `switch` over an enum comes
 back as `case CONSTANT:` only when the synthetic `Foo$1` map class is there.
 

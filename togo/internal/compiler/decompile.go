@@ -38,12 +38,16 @@ import (
 )
 
 // notDecompilable is reported per method when the body is beyond this phase; it
-// never escapes DecompileClass.
-type notDecompilable struct{ reason string }
+// never escapes DecompileClass. cut is the innermost statement it came out of,
+// which the body can be written again without (statementAt).
+type notDecompilable struct {
+	reason string
+	cut    *regionCut
+}
 
 func (e *notDecompilable) Error() string { return e.reason }
 
-func bail(format string, a ...any) error { return &notDecompilable{fmt.Sprintf(format, a...)} }
+func bail(format string, a ...any) error { return &notDecompilable{reason: fmt.Sprintf(format, a...)} }
 
 // --- expressions ---------------------------------------------------------------------
 
@@ -3443,6 +3447,11 @@ type bodyDecompiler struct {
 	// creates each: their code is not this method's, and the line its
 	// creation is written on is the one they map to.
 	writtenLines map[int][]int
+	// lineTable is the method's LineNumberTable, when its lines are marked.
+	lineTable []lineEntry
+	// cuts are the statements an earlier pass over the body refused, with the
+	// reason: each is written as its bytecode instead (cutAt).
+	cuts map[regionCut]string
 }
 
 // self is the class being decompiled, as its references have to spell it.
@@ -4669,6 +4678,12 @@ func (d *bodyDecompiler) inlineLambda(body Member, captures, passed []string, yi
 	err = nested.run(instructions, code.Exceptions)
 	delete(d.inlining, key)
 	if err != nil {
+		// A statement the lambda's body refused is one of its own method, which
+		// this body cannot be written again without.
+		var refused *notDecompilable
+		if errors.As(err, &refused) {
+			refused.cut = nil
+		}
 		return "", err
 	}
 	// A body that assigns to one of its parameters would be assigning to what
@@ -6209,14 +6224,16 @@ func (d *bodyDecompiler) structureFrom(entry, stop int, opening bool) error {
 			d.emit(jump)
 			return nil
 		}
-		if next, handled, err := d.finallyAt(at); err != nil {
-			return err
-		} else if handled {
+		if guarded := d.finallyAt(at); guarded != nil {
+			next, err := d.statementAt(at, stop, "finally", func() (int, error) { return d.finallyStatement(guarded) })
+			if err != nil {
+				return err
+			}
 			at = next
 			continue
 		}
 		if region := d.regionAt(at); region != nil {
-			next, err := d.tryStatement(region)
+			next, err := d.statementAt(at, stop, "try", func() (int, error) { return d.tryStatement(region) })
 			if err != nil {
 				return err
 			}
@@ -6224,7 +6241,7 @@ func (d *bodyDecompiler) structureFrom(entry, stop int, opening bool) error {
 			continue
 		}
 		if l := d.loops[at]; l != nil && !d.inActive(l) {
-			next, err := d.loop(l)
+			next, err := d.statementAt(at, stop, "loop", func() (int, error) { return d.loop(l) })
 			if err != nil {
 				return err
 			}
@@ -6251,54 +6268,54 @@ func (d *bodyDecompiler) structureFrom(entry, stop int, opening bool) error {
 			}
 			return bail("a block entered a second time")
 		}
-		d.visited[at] = true
 		body := b.Instructions[d.skip[at]:]
-		if len(body) > 0 && body[len(body)-1].Mnemonic == "monitorenter" {
-			next, err := d.synchronizedStatement(b, body)
-			if err != nil {
-				return err
-			}
-			at = next
-			continue
+		kind := ""
+		switch {
+		case len(body) > 0 && body[len(body)-1].Mnemonic == "monitorenter":
+			kind = "synchronized"
+		case b.Kind == blockSwitch:
+			kind = "switch"
+		case b.Kind == blockConditional:
+			kind = "if"
 		}
-		if b.Kind == blockSwitch {
-			next, folded, err := d.stringSwitch(b, body, stop)
-			if err != nil {
-				return err
-			}
-			if folded {
-				at = next
-				continue
-			}
-		}
-		if b.Kind == blockConditional || b.Kind == blockGoto || b.Kind == blockSwitch {
-			body = body[:len(body)-1]
-		}
-		if err := d.runInstructions(body, endOf(b), b.Start); err != nil {
-			return err
-		}
-		if b.Kind == blockEnd {
-			return nil
-		}
-		if b.Kind == blockSwitch {
-			next, err := d.switchStatement(b, stop)
-			if err != nil {
-				return err
-			}
-			at = next
-			continue
-		}
-		if b.Kind != blockConditional {
-			at = b.Successors[0]
-			continue
-		}
-		next, err := d.conditional(b, stop)
+		next, err := d.statementAt(at, stop, kind, func() (int, error) { return d.blockStatement(b, body, stop) })
 		if err != nil {
 			return err
 		}
 		at = next
 	}
 	return nil
+}
+
+// blockStatement writes what b holds - the statement it opens, or its
+// instructions alone - and reports where the code after it begins.
+func (d *bodyDecompiler) blockStatement(b *block, body []Instruction, stop int) (int, error) {
+	d.visited[b.Start] = true
+	if len(body) > 0 && body[len(body)-1].Mnemonic == "monitorenter" {
+		return d.synchronizedStatement(b, body)
+	}
+	if b.Kind == blockSwitch {
+		next, folded, err := d.stringSwitch(b, body, stop)
+		if err != nil || folded {
+			return next, err
+		}
+	}
+	if b.Kind == blockConditional || b.Kind == blockGoto || b.Kind == blockSwitch {
+		body = body[:len(body)-1]
+	}
+	if err := d.runInstructions(body, endOf(b), b.Start); err != nil {
+		return 0, err
+	}
+	if b.Kind == blockEnd {
+		return exitBlock, nil
+	}
+	if b.Kind == blockSwitch {
+		return d.switchStatement(b, stop)
+	}
+	if b.Kind != blockConditional {
+		return b.Successors[0], nil
+	}
+	return d.conditional(b, stop)
 }
 
 // synchronizedStatement writes one `synchronized`, from the `monitorenter` that
@@ -6416,8 +6433,8 @@ func (d *bodyDecompiler) endsAFinally(start int) bool {
 	return false
 }
 
-// finallyAt writes the `try`/`finally` that begins at at, if one does.
-func (d *bodyDecompiler) finallyAt(at int) (int, bool, error) {
+// finallyAt is the `try`/`finally` that begins at at, if one does.
+func (d *bodyDecompiler) finallyAt(at int) *finallyRegion {
 	// The outermost first: a `finally` inside another begins at the same
 	// block, and is written when the outer body reaches it again.
 	var candidates []*finallyRegion
@@ -6451,11 +6468,7 @@ func (d *bodyDecompiler) finallyAt(at int) (int, bool, error) {
 			break
 		}
 	}
-	if outermost == nil {
-		return 0, false, nil
-	}
-	next, err := d.finallyStatement(outermost)
-	return next, true, err
+	return outermost
 }
 
 // finallyStatement writes one `try`/`finally`. javac writes the body of the
@@ -11187,9 +11200,10 @@ func parameterList(method Member, locals map[int]*local, isStatic bool, dropLead
 	return strings.Join(parameters, ", ")
 }
 
-// bailComment renders the disassembly of a body this phase cannot reconstruct.
-func bailComment(instructions []Instruction, reason string) []string {
-	lines := []string{"/* cappu: " + reason + "; the bytecode is:"}
+// bailComment renders the disassembly of a body this phase cannot reconstruct,
+// or of the part of one (what names which).
+func bailComment(instructions []Instruction, reason, what string) []string {
+	lines := []string{"/* cappu: " + reason + "; " + what + ":"}
 	for _, instruction := range instructions {
 		operand := ""
 		if instruction.Operand != "" {
@@ -11436,19 +11450,24 @@ func methodParts(method Member, classFile *ClassFile, reserved map[string]bool) 
 	if code != nil {
 		localTable = readLocalVariables(code, classFile.Pool)
 	}
-	locals := buildLocals(method, classFile, localTable, isStatic, self)
-	renameReserved(locals, reserved)
-	// A record's canonical constructor has to name its parameters after the
-	// components - Java checks that, and a class file without a debug table does
-	// not carry the names.
-	if components := recordComponents(classFile); components != nil && method.Name == "<init>" &&
-		method.Descriptor == canonicalDescriptor(components) {
-		for index, slot := range parameterSlots(method.Descriptor, isStatic) {
-			if entry, ok := locals[slot.Slot]; ok && index < len(components) {
-				entry.Name = components[index].Name
+	// A pass over the body changes its locals, so every pass starts from new ones.
+	methodLocals := func() map[int]*local {
+		locals := buildLocals(method, classFile, localTable, isStatic, self)
+		renameReserved(locals, reserved)
+		// A record's canonical constructor has to name its parameters after the
+		// components - Java checks that, and a class file without a debug table
+		// does not carry the names.
+		if components := recordComponents(classFile); components != nil && method.Name == "<init>" &&
+			method.Descriptor == canonicalDescriptor(components) {
+			for index, slot := range parameterSlots(method.Descriptor, isStatic) {
+				if entry, ok := locals[slot.Slot]; ok && index < len(components) {
+					entry.Name = components[index].Name
+				}
 			}
 		}
+		return locals
 	}
+	locals := methodLocals()
 
 	head := "static"
 	if method.Name != "<clinit>" {
@@ -11508,7 +11527,7 @@ func methodParts(method Member, classFile *ClassFile, reserved map[string]bool) 
 	if classFile.markLines {
 		marks = &bodyLines{}
 	}
-	body, reached, chainCall, err := decompileBody(classFile, code, instructions, locals, localTable, method, isStatic, marks)
+	body, reached, chainCall, err := decompileBody(classFile, code, instructions, locals, localTable, method, isStatic, marks, nil)
 	reconstructed = true
 	if err != nil {
 		var reason *notDecompilable
@@ -11516,6 +11535,18 @@ func methodParts(method Member, classFile *ClassFile, reserved map[string]bool) 
 			return nil, nil, false, err
 		}
 		reconstructed = false
+		partial, ok := writtenAround(reason, func(cuts map[regionCut]string) ([]string, error) {
+			body, _, chained, err := decompileBody(classFile, code, instructions, methodLocals(), localTable, method, isStatic, marks, cuts)
+			// A constructor whose part holds its chain call is left without one,
+			// which only the implicit super() can stand in for.
+			if err == nil && method.Name == "<init>" && chained == "" && chainCallStub(instructions, classFile) != "" {
+				return nil, &notDecompilable{reason: reason.reason}
+			}
+			return body, err
+		})
+		if ok {
+			return front, closeBody(head, partial, code, marks), false, nil
+		}
 		// A constructor that gave up keeps its chain call: without it the class
 		// does not compile when the superclass has no no-arg constructor.
 		chained := ""
@@ -11528,7 +11559,7 @@ func methodParts(method Member, classFile *ClassFile, reserved map[string]bool) 
 		if chained != "" {
 			body = append(body, chained)
 		}
-		body = append(body, bailComment(instructions, reason.reason)...)
+		body = append(body, bailComment(instructions, reason.reason, "the bytecode is")...)
 		// A static initializer has to be able to complete normally, so the bare
 		// throw that marks every other unreconstructed body would not compile
 		// here - but a class whose static state was never set has to fail where
@@ -11549,6 +11580,13 @@ func methodParts(method Member, classFile *ClassFile, reserved map[string]bool) 
 		body = append(body, thrown)
 		marks = nil
 	}
+	return front, closeBody(head, body, code, marks), reconstructed, nil
+}
+
+// closeBody puts a written body between the head of its method and the brace
+// that closes it, each line led by the source lines it holds when they are
+// marked.
+func closeBody(head string, body []string, code *Code, marks *bodyLines) []string {
 	closing := "}"
 	if marks != nil {
 		perLine, after := attributeLines(readLineNumbers(code), *marks)
@@ -11557,7 +11595,7 @@ func methodParts(method Member, classFile *ClassFile, reserved map[string]bool) 
 		}
 		closing = lineMarker(after) + closing
 	}
-	return front, append(append([]string{head + " {"}, body...), closing), reconstructed, nil
+	return append(append([]string{head + " {"}, body...), closing)
 }
 
 func decompileBody(
@@ -11569,6 +11607,7 @@ func decompileBody(
 	method Member,
 	isStatic bool,
 	lines *bodyLines,
+	cuts map[regionCut]string,
 ) (body []string, reached []string, chained string, err error) {
 	d := &bodyDecompiler{
 		classFile:   classFile,
@@ -11586,6 +11625,10 @@ func decompileBody(
 		inlining:    map[string]bool{},
 		typeErasures: typeErasures(
 			SignatureOf(classFile.Attributes, classFile.Pool), SignatureOf(method.Attributes, classFile.Pool)),
+		cuts: cuts,
+	}
+	if lines != nil {
+		d.lineTable = readLineNumbers(code)
 	}
 	d.current = &d.statements
 	// Written nested, an inner class's constructor has no parameter for the
