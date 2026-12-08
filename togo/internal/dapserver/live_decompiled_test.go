@@ -221,3 +221,103 @@ func TestDebugDecompiledLinesLive(t *testing.T) {
 	}
 	d.request(t, "disconnect", nil)
 }
+
+const flowSource = `package lib;
+
+public class Flow {
+  public static int run(int n) {
+    int acc = n * 2;
+    acc += 3;
+    return acc;
+  }
+}
+`
+
+// Another version of Flow: line 6 has code too, other code.
+const otherFlowSource = `package lib;
+
+public class Flow {
+  public static int run(int n) {
+    int acc = n * 2000 + n;
+    try { throw new IllegalStateException(); } catch (IllegalStateException e) { acc += 3; }
+    return acc;
+  }
+}
+`
+
+const loadersMain = `package app;
+
+import java.net.URL;
+import java.net.URLClassLoader;
+
+public class M {
+  public static void main(String[] a) throws Exception {
+    int r = lib.Flow.run(7); // LIB
+    for (String jar : a) {
+      URLClassLoader other = new URLClassLoader(new URL[] {new java.io.File(jar).toURI().toURL()}, null);
+      r += (int) other.loadClass("lib.Flow").getMethod("run", int.class).invoke(null, 7);
+    }
+    System.out.println("done " + r);
+  }
+}
+`
+
+// A class of the same name from another class loader is the decompiled one
+// only when it has its code: a breakpoint in the text binds in a copy of the
+// class, not in another version of it, whose frames show no text.
+func TestDebugDecompiledOtherLoadersLive(t *testing.T) {
+	t.Setenv("CAPPU_PACKAGE_STORE", t.TempDir())
+	d, dir := startFiles(t, map[string]string{
+		"cappu.json":               `{}`,
+		"src/main/java/app/M.java": loadersMain,
+		"cappu-lock.json": `{ "version": 2, "roots": {}, "packages": [
+  { "coordinates": { "groupId": "com.example", "artifactId": "flow", "version": "1.0" }, "source": "maven-central", "sha256": "" }
+] }`,
+	}, nil)
+	flow := string(libraryJar(t, "lib/Flow", flowSource))
+	writeFiles(t, dir, map[string]string{
+		".cappu/lib/classes/flow-1.0.jar": flow,
+		"other/same.jar":                  flow,
+		"other/v2.jar":                    string(libraryJar(t, "lib/Flow", otherFlowSource)),
+	})
+	d.setBreakpoints(t, filepath.Join(dir, "src", "main", "java", "app", "M.java"), markerLine(t, loadersMain, "LIB"))
+	launch := d.request(t, "launch", map[string]any{"args": []string{filepath.Join(dir, "other", "same.jar"), filepath.Join(dir, "other", "v2.jar")}})
+	if launch["success"] != true {
+		t.Fatalf("launch failed: %v", launch["message"])
+	}
+	d.request(t, "configurationDone", nil)
+
+	threadID, _ := d.stoppedTop(t)
+	d.request(t, "stepIn", map[string]any{"threadId": threadID})
+	_, top := d.stoppedTop(t)
+	source, _ := top["source"].(map[string]any)
+	if top["name"] != "lib.Flow.run" || source["origin"] != "decompiled" {
+		t.Fatalf("stepped into %v with source %v, want lib.Flow.run decompiled", top["name"], source)
+	}
+	text := d.sourceText(t, source)
+	line := textLine(t, text, "acc += 3;")
+	resp := d.request(t, "setBreakpoints", map[string]any{"source": source, "breakpoints": []map[string]any{{"line": line}}})
+	if b := resp["body"].(map[string]any)["breakpoints"].([]any)[0].(map[string]any); b["verified"] != true {
+		t.Fatalf("breakpoint at line %d: %v", line, b)
+	}
+	for _, loader := range []string{"the class path's", "same.jar's"} {
+		d.request(t, "continue", map[string]any{"threadId": threadID})
+		_, top = d.stoppedTop(t)
+		if top["name"] != "lib.Flow.run" || int(top["line"].(float64)) != line || top["source"].(map[string]any)["sourceReference"] != source["sourceReference"] {
+			t.Errorf("in %s Flow: at %v line %v of %v, want lib.Flow.run line %d of %v", loader, top["name"], top["line"], top["source"], line, source)
+		}
+	}
+	// v2.jar's Flow does not stop at the breakpoint: it throws first.
+	d.request(t, "setExceptionBreakpoints", map[string]any{"filters": []string{"caught"}})
+	d.request(t, "continue", map[string]any{"threadId": threadID})
+	_, top = d.stoppedTop(t)
+	if top["reason"] != "exception" || top["name"] != "lib.Flow.run" || top["source"] != nil {
+		t.Errorf("in v2.jar's Flow: %v at %v with source %v, want an exception in lib.Flow.run without a source", top["reason"], top["name"], top["source"])
+	}
+	d.request(t, "setExceptionBreakpoints", map[string]any{"filters": []string{}})
+	d.runToEnd(t, threadID)
+	if out := d.output(); !strings.Contains(out, "done 14044") {
+		t.Errorf("output = %q", out)
+	}
+	d.request(t, "disconnect", nil)
+}

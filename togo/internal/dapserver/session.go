@@ -214,15 +214,18 @@ type Session struct {
 	exceptions          map[uint64]exceptionStop
 
 	// The sources of frames outside the project (sources.go): the class path
-	// the program runs with and the jar of each class in it, the reference
-	// of each class (0 for one without a source) and the source of each
-	// reference, the JDK's src.zip entries and its jmods.
+	// the program runs with and the jar of each class in it, the classes of
+	// the jars read so far, the reference of each class (0 for one without a
+	// source) and the source of each reference, the JDK's src.zip entries and
+	// its jmods.
 	classPath        []string
 	classJars        map[string][]classJar
-	sourceRefByClass map[string]int
+	jarClasses       map[string]compiler.Siblings
+	sourceRefByClass map[uint64]int
 	sourceRefs       []*librarySource
+	textClasses      map[uint64]bool // isTextClass
 	jdkSources       map[string]string
-	jdkImage         *compiler.JdkImage
+	jdkClassFiles    compiler.Siblings
 
 	// sourcesByName indexes the files of the source roots by file name, for
 	// a class whose file is not in its package's directory.
@@ -268,7 +271,8 @@ func NewSession(conn *dap.Conn, cfg *config.Config) *Session {
 		bpByRequest:      map[int32]*requestedBp{},
 		bpLocations:      map[int32]jdwp.Location{},
 		exceptions:       map[uint64]exceptionStop{},
-		sourceRefByClass: map[string]int{},
+		sourceRefByClass: map[uint64]int{},
+		textClasses:      map[uint64]bool{},
 		nextBpID:         1,
 		firstLine:        1,
 		firstColumn:      1,
@@ -645,7 +649,7 @@ func (s *Session) claimProgram() error {
 // stops on entry in its own). Caller holds s.mu.
 func (s *Session) unclaim() {
 	s.started = false
-	s.classPath, s.classJars = nil, nil
+	s.classPath, s.classJars, s.jarClasses = nil, nil, nil
 	s.stopOnEntry, s.mainSignature = false, ""
 	s.cmd, s.terminal = nil, nil
 }
@@ -730,23 +734,37 @@ func (s *Session) onSetBreakpoints(raw json.RawMessage) (any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	key := args.Source.Path
-	entry := &sourceBreakpoints{path: key, boundTo: map[uint64]bool{}}
-	switch ref := args.Source.SourceReference; {
-	case key != "":
-		entry.pkg = packageOfSource(key)
-	case ref > 0 && ref <= len(s.sourceRefs) && s.sourceRefs[ref-1].class != nil:
-		// A decompiled text, which the client has from a frame's source.
-		key, entry.library = fmt.Sprintf("sourceReference %d", ref), s.sourceRefs[ref-1]
-		_ = entry.library.load()
-	default:
-		return dap.SetBreakpointsResponseBody{Breakpoints: []dap.Breakpoint{}}, nil
-	}
 	requested := args.Breakpoints
 	if len(requested) == 0 {
 		for _, l := range args.Lines {
 			requested = append(requested, dap.SourceBreakpoint{Line: l})
 		}
+	}
+	// A source without breakpoints answers one unverified for each requested.
+	none := func(format string, a ...any) (any, error) {
+		out := make([]dap.Breakpoint, len(requested))
+		for i, b := range requested {
+			out[i] = dap.Breakpoint{Line: b.Line, Message: fmt.Sprintf(format, a...)}
+		}
+		return dap.SetBreakpointsResponseBody{Breakpoints: out}, nil
+	}
+	key := args.Source.Path
+	entry := &sourceBreakpoints{path: key, boundTo: map[uint64]bool{}}
+	switch ref := args.Source.SourceReference; {
+	case key != "":
+		entry.pkg = packageOfSource(key)
+	case ref <= 0:
+		return none("the source has neither a path nor a reference")
+	case ref > len(s.sourceRefs):
+		return none("no source has the reference %d", ref)
+	case s.sourceRefs[ref-1].class == nil:
+		return none("cappu sets no breakpoints in a library's sources, only in a class it decompiled")
+	case args.Source.Name != "" && args.Source.Name != s.sourceRefs[ref-1].name:
+		return none("the reference %d is %s, not %s", ref, s.sourceRefs[ref-1].name, args.Source.Name)
+	default:
+		// A decompiled text, which the client has from a frame's source.
+		key, entry.library = fmt.Sprintf("sourceReference %d", ref), s.sourceRefs[ref-1]
+		_ = entry.library.load()
 	}
 
 	if prev, ok := s.breakpoints[key]; ok && s.client != nil {
@@ -929,8 +947,8 @@ func (s *Session) movedTarget(entry *sourceBreakpoints, line int32, classes []cl
 func (s *Session) bindClasses(entry *sourceBreakpoints, classes []classRef) {
 	var fresh []classLines
 	for _, c := range classes {
-		if entry.boundTo[c.typeID] {
-			continue
+		if entry.boundTo[c.typeID] || entry.library != nil && !s.isTextClass(entry.library, c.typeID) {
+			continue // bound, or another class of the name than the text's
 		}
 		entry.boundTo[c.typeID] = true
 		cl := classLines{classRef: c}
@@ -1051,16 +1069,43 @@ func (s *Session) onStackTrace(raw json.RawMessage) (any, error) {
 	var args dap.StackTraceArguments
 	_ = json.Unmarshal(raw, &args)
 	s.mu.Lock()
+	body, frames, libraries, err := s.stackFrames(args)
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	// A frame in a decompiled text shows the text's line. The texts are read
+	// at once and without the lock: one takes up to a second to decompile.
+	var texts []*librarySource
+	for _, library := range libraries {
+		if library != nil && !slices.Contains(texts, library) {
+			texts = append(texts, library)
+		}
+	}
+	loadTexts(texts)
+	s.mu.Lock()
 	defer s.mu.Unlock()
+	for i, library := range libraries {
+		if library != nil && s.client != nil {
+			body.StackFrames[i].Line = s.clientLine(s.textLine(library, frames[i].Location))
+		}
+	}
+	return body, nil
+}
+
+// stackFrames are the frames a stackTrace request asks for, with the
+// decompiled text each is in (nil for none), whose line its Line is not yet.
+// Caller holds s.mu.
+func (s *Session) stackFrames(args dap.StackTraceArguments) (dap.StackTraceResponseBody, []jdwp.Frame, []*librarySource, error) {
 	jid, ok := s.threadJdwp[args.ThreadID]
 	if !ok || s.client == nil {
-		return nil, fmt.Errorf("unknown thread %d", args.ThreadID)
+		return dap.StackTraceResponseBody{}, nil, nil, fmt.Errorf("unknown thread %d", args.ThreadID)
 	}
 	// Only the frames asked for are fetched, so a deep stack costs what the
 	// client shows of it. JDWP rejects a range that reaches past the stack.
 	total, err := jdwp.ThreadFrameCount(s.client, jid)
 	if err != nil {
-		return nil, err
+		return dap.StackTraceResponseBody{}, nil, nil, err
 	}
 	start := int32(min(max(args.StartFrame, 0), int(total)))
 	length := total - start
@@ -1070,30 +1115,28 @@ func (s *Session) onStackTrace(raw json.RawMessage) (any, error) {
 	var frames []jdwp.Frame
 	if length > 0 {
 		if frames, err = jdwp.ThreadFrames(s.client, jid, start, length); err != nil {
-			return nil, err
+			return dap.StackTraceResponseBody{}, nil, nil, err
 		}
 	}
 	out := make([]dap.StackFrame, 0, len(frames))
+	libraries := make([]*librarySource, len(frames))
 	for i, f := range frames {
 		id := s.nextFrameID
 		s.nextFrameID++
 		s.frames[id] = frameHandle{threadID: jid, frameID: f.FrameID, location: f.Location, depth: int(start) + i, gen: s.frameGen[jid]}
 		fqcn := SignatureToType(s.classSignature(f.Location.ClassID))
 		methodName := s.methodName(f.Location.ClassID, f.Location.MethodID)
-		src, library := s.frameSource(f.Location.ClassID, fqcn)
-		line := s.lineForLocation(f.Location)
-		if library != nil {
-			line = s.textLine(library, f.Location)
-		}
+		var src *dap.Source
+		src, libraries[i] = s.frameSource(f.Location.ClassID, fqcn)
 		out = append(out, dap.StackFrame{
 			ID:     id,
 			Name:   fqcn + "." + methodName,
 			Source: src,
-			Line:   s.clientLine(line),
+			Line:   s.clientLine(s.lineForLocation(f.Location)),
 			Column: s.firstColumn,
 		})
 	}
-	return dap.StackTraceResponseBody{StackFrames: out, TotalFrames: int(total)}, nil
+	return dap.StackTraceResponseBody{StackFrames: out, TotalFrames: int(total)}, frames, libraries, nil
 }
 
 func (s *Session) onScopes(raw json.RawMessage) (any, error) {
@@ -1328,8 +1371,11 @@ func (s *Session) textStepAt(thread uint64, depth int32) textStep {
 	}
 	loc := frame.location
 	_, library := s.frameSource(loc.ClassID, SignatureToType(s.classSignature(loc.ClassID)))
+	if library == nil || library.load() != nil {
+		return textStep{}
+	}
 	frames, err := jdwp.ThreadFrameCount(s.client, thread)
-	if library == nil || err != nil {
+	if err != nil {
 		return textStep{}
 	}
 	return textStep{thread, frames, loc.ClassID, loc.MethodID, library, s.textLine(library, loc)}

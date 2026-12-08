@@ -3,16 +3,22 @@ package dapserver
 import (
 	"encoding/binary"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/nikeee/cappu/internal/compiler"
 	"github.com/nikeee/cappu/internal/config"
+	"github.com/nikeee/cappu/internal/dap"
 	"github.com/nikeee/cappu/internal/install"
 	"github.com/nikeee/cappu/internal/jdwp"
 	"github.com/nikeee/cappu/internal/packages"
@@ -284,7 +290,7 @@ class Out$Top {
 // A frame's line in a decompiled text is the one the line of its instruction
 // is on. An instruction whose line the text does not show has the one of the
 // closest instruction before it in the code that has one, not the one of the
-// closest line above: a loop's condition is compiled below its body.
+// closest line above: a for loop's update is compiled after its body.
 func TestTextLine(t *testing.T) {
 	s, _ := attachedSession(t)
 	s.sigCache[1] = "Llib/Lib;"
@@ -314,7 +320,7 @@ func TestTextLine(t *testing.T) {
 // puts it on.
 func TestDecompiledBreakpointsSkipBridges(t *testing.T) {
 	s, vm := attachedSession(t)
-	s.sigCache[1] = "Llib/C;"
+	s.sigCache[1], s.textClasses[1] = "Llib/C;", true
 	s.methodsCache[1] = []jdwp.MethodInfo{
 		{MethodID: 2, Name: "compareTo", Signature: "(Ljava/lang/Object;)I", ModBits: jdwp.ModBitBridge | jdwp.ModBitSynthetic},
 		{MethodID: 3, Name: "compareTo", Signature: "(Llib/C;)I"},
@@ -335,5 +341,160 @@ func TestDecompiledBreakpointsSkipBridges(t *testing.T) {
 		if loc.MethodID != 3 || loc.Index != 4 {
 			t.Errorf("bound at %+v, want method 3 at 4", loc)
 		}
+	}
+}
+
+// framesReply is a fake VM's answer to ThreadReference.Frames: frame i+1 in
+// each class given, at index 0 of its method 1.
+func framesReply(classes ...uint64) []byte {
+	b := binary.BigEndian.AppendUint32(nil, uint32(len(classes)))
+	for i, class := range classes {
+		b = binary.BigEndian.AppendUint64(b, uint64(i+1))
+		b = append(b, jdwp.TypeTagClass)
+		b = binary.BigEndian.AppendUint64(b, class)
+		b = binary.BigEndian.AppendUint64(b, 1)
+		b = binary.BigEndian.AppendUint64(b, 0)
+	}
+	return b
+}
+
+// The frames' texts are decompiled at once, and without the session's lock:
+// one takes up to a second, and a stack shows many.
+func TestStackTraceDecompilesOutsideTheLock(t *testing.T) {
+	s, vm := attachedTo(t)
+	vm.reply(jdwp.CSThreadReference, jdwp.TRFrameCount, []byte{0, 0, 0, 2})
+	vm.reply(jdwp.CSThreadReference, jdwp.TRFrames, framesReply(1, 2))
+	s.threadJdwp[1], s.threadDap[7] = 7, 1
+	var held, oneByOne atomic.Bool
+	var both sync.WaitGroup
+	both.Add(2)
+	decompile := func() ([]byte, compiler.Siblings) {
+		if s.mu.TryLock() {
+			s.mu.Unlock()
+		} else {
+			held.Store(true)
+		}
+		both.Done()
+		done := make(chan struct{})
+		go func() { both.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			oneByOne.Store(true)
+		}
+		return nil, nil
+	}
+	for id := uint64(1); id <= 2; id++ {
+		s.sigCache[id] = fmt.Sprintf("Llib/C%d;", id)
+		s.methodsCache[id] = []jdwp.MethodInfo{{MethodID: 1, Name: "m", Signature: "()V"}}
+		s.sourceFiles[id] = fmt.Sprintf("C%d.java", id)
+		s.lineTables[[2]uint64{id, 1}] = []jdwp.LineTableEntry{}
+		s.sourceRefs = append(s.sourceRefs, &librarySource{name: s.sourceFiles[id], class: decompile})
+		s.sourceRefByClass[id] = int(id)
+	}
+	if _, err := s.onStackTrace(json.RawMessage(`{"threadId": 1}`)); err != nil {
+		t.Fatal(err)
+	}
+	if held.Load() || oneByOne.Load() {
+		t.Errorf("decompiled under the lock %v, one after the other %v", held.Load(), oneByOne.Load())
+	}
+}
+
+// The texts of a stack trace are decompiled at once, and the JDK's read the
+// one image of the session, which takes one class at a time.
+func TestJdkTextsReadAtOnce(t *testing.T) {
+	cfg, err := config.Load("", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Session{cfg: cfg, jdkSources: map[string]string{}} // decompiled, not src.zip's
+	if compiler.NewJdkImage(s.jdkHome()) == nil {
+		t.Skip("no JDK with jmods on this machine")
+	}
+	var texts []*librarySource
+	for _, name := range []string{"java/util/ArrayList", "java/util/HashMap"} {
+		src, ok := s.findLibrarySource(name, "")
+		if !ok || src.files == nil {
+			t.Fatalf("%s has no decompiled text", name)
+		}
+		texts = append(texts, src)
+	}
+	// Classes of modules not read yet, as a decompiler reads a supertype.
+	var wg sync.WaitGroup
+	for i, name := range []string{"java/sql/Date", "java/net/http/HttpClient", "java/util/logging/Logger", "javax/xml/parsers/DocumentBuilder"} {
+		wg.Go(func() {
+			if _, ok := texts[i%2].files(name); !ok {
+				t.Errorf("%s was not read", name)
+			}
+		})
+	}
+	wg.Wait()
+}
+
+// A decompiled text is decompiled once in the process, whichever session
+// shows it first: by what it is decompiled from.
+func TestDecompiledTextsAreSharedInTheProcess(t *testing.T) {
+	calls := 0
+	text := func(key string) *librarySource {
+		return &librarySource{name: "C.java", cacheKey: key, class: func() ([]byte, compiler.Siblings) { calls++; return nil, nil }}
+	}
+	key := fmt.Sprintf("%s %d", t.Name(), time.Now().UnixNano())
+	first, second, other := text(key), text(key), text(key+" other")
+	for _, src := range []*librarySource{first, second, other} {
+		_ = src.load()
+	}
+	if calls != 2 || first.err == nil || !errors.Is(second.err, first.err) {
+		t.Errorf("%d decompilations, errors %v and %v, want 2 and one error shared", calls, first.err, second.err)
+	}
+}
+
+// Only a decompiled text takes breakpoints: any other source answers one
+// unverified breakpoint for each requested one, saying why. So does a
+// reference the client names another source with.
+func TestSetBreakpointsWithoutADecompiledText(t *testing.T) {
+	s, _ := attachedTo(t)
+	s.sourceRefs = []*librarySource{
+		{name: "Lib.java", archive: "lib-sources.jar", entry: "lib/Lib.java"},
+		{name: "Other.java", class: func() ([]byte, compiler.Siblings) { return nil, nil }, loaded: true},
+	}
+	for _, c := range []struct {
+		source  string
+		message string
+	}{
+		{`{"name": "Lib.java", "sourceReference": 1}`, "only in a class it decompiled"},
+		{`{"name": "Lib.java", "sourceReference": 3}`, "no source has the reference 3"},
+		{`{"name": "Lib.java", "sourceReference": 2}`, "the reference 2 is Other.java, not Lib.java"},
+		{`{"name": "Lib.java"}`, "neither a path nor a reference"},
+	} {
+		resp, err := s.onSetBreakpoints(json.RawMessage(`{"source": ` + c.source + `, "breakpoints": [{"line": 3}, {"line": 5}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		bps := resp.(dap.SetBreakpointsResponseBody).Breakpoints
+		if len(bps) != 2 || bps[0].Line != 3 || bps[1].Line != 5 {
+			t.Errorf("%s: %+v, want lines 3 and 5", c.source, bps)
+			continue
+		}
+		for _, b := range bps {
+			if b.Verified || !strings.Contains(b.Message, c.message) {
+				t.Errorf("%s: %+v, want it unverified: %s", c.source, b, c.message)
+			}
+		}
+	}
+}
+
+// A step in a frame of the project's asks the VM nothing more for the
+// decompiled texts (textStep).
+func TestTextStepInTheProjectAsksNoFrameCount(t *testing.T) {
+	s, vm := attachedTo(t)
+	writeFiles(t, s.cfg.BaseDir, map[string]string{"src/main/java/app/M.java": "package app;\nclass M {}\n"})
+	vm.reply(jdwp.CSThreadReference, jdwp.TRFrames, framesReply(1))
+	vm.reply(jdwp.CSThreadReference, jdwp.TRFrameCount, []byte{0, 0, 0, 1})
+	s.sigCache[1], s.sourceFiles[1] = "Lapp/M;", "M.java"
+	if from := s.textStepAt(7, jdwp.StepDepthOver); from != (textStep{}) {
+		t.Errorf("textStep %+v in the project", from)
+	}
+	if n := vm.count(jdwp.CSThreadReference, jdwp.TRFrameCount); n != 0 {
+		t.Errorf("%d frame counts asked for", n)
 	}
 }

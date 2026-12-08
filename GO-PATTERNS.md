@@ -780,7 +780,7 @@ stay byte-comparable, like the LSP pair.
   one `cli.DecompileToSourceMapped` call with the siblings the served text is
   decompiled with, and keeps both. A frame's line is the text line of its
   LineNumberTable line, else of the closest instruction before it in the code
-  (not the closest line above: a loop's test is compiled below its body) whose
+  (not the closest line above: a for loop's update is compiled after its body) whose
   line the map has, else 0 (`textLine`). A `setBreakpoints` by
   `sourceReference` turns each method's line table into text lines
   (`textLines`, dropping the lines the map lacks) and then binds as in a file:
@@ -791,6 +791,35 @@ stay byte-comparable, like the LSP pair.
   while it is in the frame it began in (method and stack depth) on the text
   line it began on (`textStep`): JDWP stops at every line of the class's own
   source, which the text can show on one.
+- **A stack trace decompiles outside the session's lock, at once, and the
+  process keeps the texts.** `onStackTrace` takes the frames of the requested
+  window under `s.mu` (`stackFrames`), loads their distinct decompiled texts
+  concurrently without it (`loadTexts`, up to `GOMAXPROCS` at a time; each
+  `librarySource` guards its loaded fields with a mutex of its own), then
+  maps their lines under the lock again. A text and its `LineMap` are kept
+  process-wide in `decompiledTexts` (a `sync.Once` each, at most 1000) by
+  `librarySource.cacheKey`: the jar's path, size, mtime and the release it is
+  read for, or a class directory's top class file's path, size and mtime, or
+  the JDK home and the CRC32 of its `release` file, plus the top-level class.
+  A jar is read once per session (`classesOfJar`; `compiler.Jar.Read` is safe
+  for concurrent use), and the session's one reader of the JDK image takes
+  one class at a time (`jdkClasses`; `JdkImage` is not safe for concurrent
+  use). What is left is the biggest text: picocli's `CommandLine` in the
+  JUnit console launcher (818 KB of text) takes about a second to decompile
+  and format, several under `-race`.
+- **A decompiled text is the class file's it was decompiled from, not every
+  class of that name.** Another class loader can load other code under it:
+  `isTextClass` checks that each method with code of the class file is there
+  as loaded, by name and signature, with `LineTable.End` one below its code
+  length and the same line table (sorted, without duplicates); a method JDWP
+  has no table for (ABSENT_INFORMATION) matches only one without a
+  LineNumberTable. A class that fails gets no source for its frames (the
+  reference is kept per class) and `bindClasses` skips it; the same bytes in
+  two loaders pass in both.
+- **`setBreakpoints` answers one `Breakpoint` per requested one**, which DAP
+  pairs by index: a request that cannot bind any (a `-sources.jar` or
+  `src.zip` text, an unknown `sourceReference`, a `source.name` that is not
+  the reference's text) gets that many unverified ones with a `message`.
 - **`ThreadReference.Frames` rejects a range past the stack** (INVALID_INDEX, INVALID_LENGTH),
   so `stackTrace` paging asks `FrameCount` first and clamps `startFrame` /
   `levels` to it; the count is also `totalFrames`.

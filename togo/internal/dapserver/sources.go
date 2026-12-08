@@ -14,15 +14,17 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"hash/crc32"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nikeee/cappu/internal/cli"
 	"github.com/nikeee/cappu/internal/compiler"
@@ -43,10 +45,18 @@ type librarySource struct {
 	archive string
 	entry   string
 	class   func() ([]byte, compiler.Siblings)
-	// Read on first use (load): the text, err when it cannot be read, and for
-	// a decompiled class the line of the text that each line of its methods
-	// and of the ones written inside it is on (#78), from the one decompilation
+	// For a decompiled text: what it is decompiled from, for the process's
+	// cache (decompiledTexts; "" for none), and the class files there by
+	// binary name, which a loaded class must be to be shown in it
+	// (isTextClass).
+	cacheKey string
+	files    compiler.Siblings
+	// Read on first use (load), which a stack trace does outside the
+	// session's lock: the text, err when it cannot be read, and for a
+	// decompiled class the line of the text that each line of its methods and
+	// of the ones written inside it is on (#78), from the one decompilation
 	// the text is from.
+	mu      sync.Mutex
 	loaded  bool
 	content string
 	lines   compiler.LineMap
@@ -55,20 +65,24 @@ type librarySource struct {
 
 // librarySourceOf is the source of a frame in a class outside the project, by
 // reference; nil when there is none. A class's source is looked up once per
-// session, and the frames of the classes of one text share one reference.
-// Caller holds s.mu.
+// session, and the frames of the classes of one text share one reference. A
+// decompiled text is only a class's that has its code: one of the same name
+// from another class loader can be another class. Caller holds s.mu.
 func (s *Session) librarySourceOf(classID uint64) *dap.Source {
-	binary := strings.TrimSuffix(strings.TrimPrefix(s.classSignature(classID), "L"), ";")
-	ref, known := s.sourceRefByClass[binary]
+	ref, known := s.sourceRefByClass[classID]
 	if !known {
+		binary := strings.TrimSuffix(strings.TrimPrefix(s.classSignature(classID), "L"), ";")
 		if src, ok := s.findLibrarySource(binary, s.sourceFile(classID)); ok {
 			ref = slices.IndexFunc(s.sourceRefs, func(o *librarySource) bool { return o.key == src.key }) + 1
 			if ref == 0 {
-				s.sourceRefs = append(s.sourceRefs, &src)
+				s.sourceRefs = append(s.sourceRefs, src)
 				ref = len(s.sourceRefs)
 			}
+			if s.sourceRefs[ref-1].class != nil && !s.isTextClass(s.sourceRefs[ref-1], classID) {
+				ref = 0
+			}
 		}
-		s.sourceRefByClass[binary] = ref
+		s.sourceRefByClass[classID] = ref
 	}
 	if ref == 0 {
 		return nil
@@ -82,8 +96,8 @@ func (s *Session) librarySourceOf(classID uint64) *dap.Source {
 
 // frameSource is the source of a frame in the class: a file of the project's,
 // else a library's by reference (librarySourceOf); nil when there is none.
-// library is a decompiled text's, read: its lines are not the class's own.
-// Caller holds s.mu.
+// library is a decompiled text's, whose lines are not the class's own; it is
+// read when loaded. Caller holds s.mu.
 func (s *Session) frameSource(classID uint64, fqcn string) (src *dap.Source, library *librarySource) {
 	if path := s.sourcePathForClass(classID, fqcn); path != "" {
 		return &dap.Source{Name: filepath.Base(path), Path: path}, nil
@@ -91,21 +105,102 @@ func (s *Session) frameSource(classID uint64, fqcn string) (src *dap.Source, lib
 	src = s.librarySourceOf(classID)
 	if src != nil && src.Origin == "decompiled" {
 		library = s.sourceRefs[src.SourceReference-1]
-		_ = library.load()
 	}
 	return src, library
+}
+
+// isTextClass reports whether the loaded class is the class file of its name
+// that the decompiled text src was decompiled from, or written in: whether
+// each of the file's methods with code has, as loaded, the same code length
+// and line table. A class of the same name from another class loader can be
+// another class, whose lines are not the text's; the same bytes are the same
+// class. Caller holds s.mu.
+func (s *Session) isTextClass(src *librarySource, classID uint64) bool {
+	if same, ok := s.textClasses[classID]; ok {
+		return same
+	}
+	same := false
+	binary := strings.TrimSuffix(strings.TrimPrefix(s.classSignature(classID), "L"), ";")
+	if b, ok := src.files(binary); ok {
+		same = s.hasCodeOf(classID, b)
+	}
+	s.textClasses[classID] = same
+	return same
+}
+
+// hasCodeOf reports whether the loaded class has the code of the class file b
+// (isTextClass). A method without a line table as loaded (ABSENT_INFORMATION)
+// is the file's when the file's has none either. Caller holds s.mu.
+func (s *Session) hasCodeOf(classID uint64, b []byte) bool {
+	cf, err := compiler.ReadClassFile(b)
+	if err != nil {
+		return false
+	}
+	loaded := s.classMethods(classID)
+	for _, m := range cf.Methods {
+		code, err := compiler.ReadCode(m, cf.Pool)
+		if err != nil {
+			return false
+		}
+		if code == nil {
+			continue // abstract or native
+		}
+		i := slices.IndexFunc(loaded, func(l jdwp.MethodInfo) bool { return l.Name == m.Name && l.Signature == m.Descriptor })
+		if i < 0 {
+			return false
+		}
+		lines := fileLines(code)
+		lt, err := jdwp.MethodLineTableCmd(s.client, classID, loaded[i].MethodID)
+		if err != nil {
+			if len(lines) > 0 {
+				return false
+			}
+			continue
+		}
+		if lt.End != uint64(len(code.Code)-1) || !slices.Equal(sortedLines(lt.Lines), lines) {
+			return false
+		}
+	}
+	return true
+}
+
+// fileLines is the LineNumberTable of a method's code in a class file (JVMS
+// 4.7.12), sorted, without duplicates.
+func fileLines(code *compiler.Code) []jdwp.LineTableEntry {
+	var lines []jdwp.LineTableEntry
+	for _, a := range code.Attributes {
+		if a.Name != "LineNumberTable" || len(a.Bytes) < 2 {
+			continue
+		}
+		// A u2 count, then a u2 start_pc and line_number each.
+		for row := a.Bytes[2:]; len(row) >= 4; row = row[4:] {
+			lines = append(lines, jdwp.LineTableEntry{LineCodeIndex: uint64(binary.BigEndian.Uint16(row)), LineNumber: int32(binary.BigEndian.Uint16(row[2:]))})
+		}
+	}
+	return sortedLines(lines)
+}
+
+// sortedLines is a line table sorted by code index and line, without
+// duplicates.
+func sortedLines(lines []jdwp.LineTableEntry) []jdwp.LineTableEntry {
+	sorted := slices.Clone(lines)
+	slices.SortFunc(sorted, func(a, b jdwp.LineTableEntry) int {
+		return cmp.Or(cmp.Compare(a.LineCodeIndex, b.LineCodeIndex), cmp.Compare(a.LineNumber, b.LineNumber))
+	})
+	return slices.Compact(sorted)
 }
 
 // findLibrarySource finds the text of the class binary, whose SourceFile
 // attribute is sourceFile ("" for none): in the class path the program runs
 // with, then in the JDK. What it reads (jars, jmods, the VM's answers) is not
 // the adapter's: a panic there means no source, not a dead adapter.
-func (s *Session) findLibrarySource(binary, sourceFile string) (src librarySource, ok bool) {
+func (s *Session) findLibrarySource(binary, sourceFile string) (src *librarySource, ok bool) {
 	defer func() {
 		if recover() != nil {
-			src, ok = librarySource{}, false
+			src, ok = nil, false
 		}
 	}()
+	src = &librarySource{}
 	// The source file within its tree: the one SourceFile names, in the
 	// class's package, else the one of the top-level class it is written in.
 	rel := func(top string) string {
@@ -118,7 +213,8 @@ func (s *Session) findLibrarySource(binary, sourceFile string) (src librarySourc
 		s.classPath = s.attachedClassPath()
 	}
 	if jars := s.jarsOf(binary); len(jars) > 0 {
-		top := outermostClass(binary, zipClasses(jars[0].path))
+		read := s.classesOfJar(jars[0].path)
+		top := outermostClass(binary, read)
 		src.name = path.Base(rel(top))
 		// The first jar is the one the class loads from. A later jar's
 		// sources jar serves too when it holds the same class: the first can
@@ -134,23 +230,11 @@ func (s *Session) findLibrarySource(binary, sourceFile string) (src librarySourc
 			}
 		}
 		jar := jars[0].path
-		release := 0
-		if s.cfg.CompilerOptions.Release != nil {
-			release = *s.cfg.CompilerOptions.Release
+		src.key, src.files = jar+"!"+top, read
+		if info, err := os.Stat(jar); err == nil {
+			src.cacheKey = fmt.Sprintf("%s %d %d %d %s", jar, info.Size(), info.ModTime().UnixNano(), s.compileRelease(), top)
 		}
-		src.key = jar + "!" + top
-		src.class = func() ([]byte, compiler.Siblings) {
-			data, err := os.ReadFile(jar)
-			if err != nil {
-				return nil, nil
-			}
-			opened, err := compiler.OpenJar(data, release)
-			if err != nil {
-				return nil, nil
-			}
-			b, _ := opened.Read(top)
-			return b, opened.Read
-		}
+		src.class = func() ([]byte, compiler.Siblings) { b, _ := read(top); return b, read }
 		return src, true
 	}
 	for _, dir := range s.classPath {
@@ -168,7 +252,10 @@ func (s *Session) findLibrarySource(binary, sourceFile string) (src librarySourc
 		}
 		read := compiler.SiblingsBeside(file, binary)
 		top := outermostClass(binary, read)
-		src.name, src.key = path.Base(rel(top)), dir+"!"+top
+		src.name, src.key, src.files = path.Base(rel(top)), dir+"!"+top, read
+		if info, err := os.Stat(filepath.Join(dir, filepath.FromSlash(top)+".class")); err == nil {
+			src.cacheKey = fmt.Sprintf("%s %d %d %s", dir, info.Size(), info.ModTime().UnixNano(), top)
+		}
 		src.class = func() ([]byte, compiler.Siblings) { b, _ := read(top); return b, read }
 		return src, true
 	}
@@ -179,10 +266,10 @@ func (s *Session) findLibrarySource(binary, sourceFile string) (src librarySourc
 	if s.jdkSources == nil {
 		s.jdkSources = jdkSourceEntries(filepath.Join(home, "lib", "src.zip"))
 	}
-	if s.jdkImage == nil {
-		s.jdkImage = compiler.NewJdkImage(home)
+	if s.jdkClassFiles == nil {
+		s.jdkClassFiles = jdkClasses(compiler.NewJdkImage(home))
 	}
-	read := jdkClasses(s.jdkImage)
+	read := s.jdkClassFiles
 	top := binary
 	if sourceFile == "" || s.jdkSources[rel(top)] == "" {
 		top = outermostClass(binary, read) // not for src.zip's file: the image's first read indexes every module
@@ -196,7 +283,10 @@ func (s *Session) findLibrarySource(binary, sourceFile string) (src librarySourc
 	if _, ok := read(top); !ok {
 		return src, false
 	}
-	src.key = home + "!" + top
+	src.key, src.files = home+"!"+top, read
+	if release, err := os.ReadFile(filepath.Join(home, "release")); err == nil {
+		src.cacheKey = fmt.Sprintf("%s %08x %s", home, crc32.ChecksumIEEE(release), top)
+	}
 	src.class = func() ([]byte, compiler.Siblings) { b, _ := read(top); return b, read }
 	return src, true
 }
@@ -248,28 +338,47 @@ func enclosingClass(b []byte) string {
 	return ""
 }
 
-// zipClasses reads the classes of a jar by binary name.
-func zipClasses(jar string) compiler.Siblings {
-	return func(name string) ([]byte, bool) {
-		r, err := zip.OpenReader(jar)
-		if err != nil {
-			return nil, false
+// classesOfJar reads the classes of the jar by binary name, as the release
+// the project compiles for sees a multi-release jar's (0, the newest, for
+// none). A jar is read once per session; its classes can be read at once.
+// Caller holds s.mu.
+func (s *Session) classesOfJar(jar string) compiler.Siblings {
+	read, ok := s.jarClasses[jar]
+	if !ok {
+		read = func(string) ([]byte, bool) { return nil, false }
+		if data, err := os.ReadFile(jar); err == nil {
+			if opened, err := compiler.OpenJar(data, s.compileRelease()); err == nil {
+				read = opened.Read
+			}
 		}
-		defer func() { _ = r.Close() }()
-		b, err := fs.ReadFile(r, name+".class")
-		return b, err == nil
+		if s.jarClasses == nil {
+			s.jarClasses = map[string]compiler.Siblings{}
+		}
+		s.jarClasses[jar] = read
 	}
+	return read
+}
+
+// compileRelease is the Java release the project compiles for, 0 for none.
+func (s *Session) compileRelease() int {
+	if s.cfg.CompilerOptions.Release != nil {
+		return *s.cfg.CompilerOptions.Release
+	}
+	return 0
 }
 
 // jdkClasses reads the classes of a JDK's image by binary name. The image
 // keeps a class with the ones whose names go on with a $ (ReadClassFamily);
-// a family is read once.
+// a family is read once. Its classes can be read at once, one at a time.
 func jdkClasses(image *compiler.JdkImage) compiler.Siblings {
+	var mu sync.Mutex
 	families := map[string]map[string][]byte{}
 	return func(name string) ([]byte, bool) {
 		if image == nil {
 			return nil, false
 		}
+		mu.Lock()
+		defer mu.Unlock()
 		family := name
 		slash := strings.LastIndexByte(name, '/')
 		if dollar := strings.IndexByte(name[slash+1:], '$'); dollar >= 0 {
@@ -471,13 +580,70 @@ func zipHas(path, entry string) bool {
 }
 
 // load reads the source once: its text, and for a decompiled class the lines
-// of its methods in that text.
+// of its methods in that text, which the process may have decompiled already.
 func (src *librarySource) load() error {
-	if !src.loaded {
-		src.content, src.lines, src.err = src.read()
-		src.loaded = true
+	src.mu.Lock()
+	defer src.mu.Unlock()
+	if src.loaded {
+		return src.err
 	}
+	src.loaded = true
+	if src.class == nil || src.cacheKey == "" {
+		src.content, src.lines, src.err = src.read()
+		return src.err
+	}
+	decompiledTexts.Lock()
+	d := decompiledTexts.m[src.cacheKey]
+	if d == nil {
+		if len(decompiledTexts.m) >= maxDecompiledTexts {
+			for key := range decompiledTexts.m { // any one
+				delete(decompiledTexts.m, key)
+				break
+			}
+		}
+		d = &decompiledText{}
+		decompiledTexts.m[src.cacheKey] = d
+	}
+	decompiledTexts.Unlock()
+	d.once.Do(func() { d.text, d.lines, d.err = src.read() })
+	src.content, src.lines, src.err = d.text, d.lines, d.err
 	return src.err
+}
+
+// decompiledTexts are the decompiled texts of the process with their line
+// maps, by what they are decompiled from (librarySource.cacheKey): a big class
+// takes most of a second, and the debug sessions of one process (the build
+// server's) show the same ones. At most maxDecompiledTexts are kept.
+var decompiledTexts = struct {
+	sync.Mutex
+	m map[string]*decompiledText
+}{m: map[string]*decompiledText{}}
+
+const maxDecompiledTexts = 1000
+
+type decompiledText struct {
+	once  sync.Once
+	text  string
+	lines compiler.LineMap
+	err   error
+}
+
+// loadTexts loads the sources at once, each on a goroutine of its own, up to
+// as many at a time as there are processors. Caller does not hold s.mu: the
+// decompiler takes its time, and other requests wait for that lock.
+func loadTexts(srcs []*librarySource) {
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, runtime.GOMAXPROCS(0))
+	for _, src := range srcs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			_ = src.load()
+		}()
+	}
+	wg.Wait()
 }
 
 // read is the source's text, with the lines of a decompiled class's methods
@@ -515,8 +681,8 @@ func (src *librarySource) read() (text string, lines compiler.LineMap, err error
 // one the line of its instruction is on, else the one of the closest
 // instruction before it whose line is on one, in the order of the code, not
 // of the lines - the code that runs into an instruction comes before it, and
-// a jump (the end of a loop, of a branch) has the line of its own statement,
-// which the text may not show. 0 when the text shows none. Caller holds s.mu.
+// lines do not go up with the code: a for loop's update is compiled after its
+// body. 0 when the text shows none. src is loaded. Caller holds s.mu.
 func (s *Session) textLine(src *librarySource, loc jdwp.Location) int32 {
 	lines := src.lines[s.methodKey(loc)]
 	if len(lines) == 0 {
@@ -575,12 +741,13 @@ func (s *Session) onSource(raw json.RawMessage) (any, error) {
 		ref = args.Source.SourceReference // it wins, says the protocol
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if ref <= 0 || ref > len(s.sourceRefs) {
+		s.mu.Unlock()
 		return nil, fmt.Errorf("no source has the reference %d", ref)
 	}
 	src := s.sourceRefs[ref-1]
-	if err := src.load(); err != nil {
+	s.mu.Unlock()
+	if err := src.load(); err != nil { // without the lock, as in a stack trace
 		return nil, err
 	}
 	return dap.SourceResponseBody{Content: src.content, MimeType: "text/x-java"}, nil
