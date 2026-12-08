@@ -292,7 +292,8 @@ to.
   of the program or of the connection.
 - `attach` fails without `port`, and with `could not attach to <host>:<port>`
   when nothing listens there or what listens does not answer the JDWP
-  handshake within 10 seconds.
+  handshake within 10 seconds. A `disconnect` during that wait ends it: the
+  `attach` then fails with `disconnected while the program was starting`.
 
 ## Program input (stdin)
 

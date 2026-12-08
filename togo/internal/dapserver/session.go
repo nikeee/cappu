@@ -13,6 +13,7 @@ package dapserver
 // Port of src/services/dap/debugSession.ts.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -108,7 +109,9 @@ type Session struct {
 	attached bool
 	// started is set by the session's launch or attach request: there is one
 	// per session, another would leave the first one's connection behind.
-	started bool
+	// cancelAttach ends the wait of an attach for its VM.
+	started      bool
+	cancelAttach context.CancelFunc
 
 	threadDap  map[uint64]int
 	threadJdwp map[int]uint64
@@ -515,21 +518,42 @@ func (s *Session) onAttach(raw json.RawMessage) (any, error) {
 		host = "localhost"
 	}
 	address := net.JoinHostPort(host, strconv.Itoa(args.Port))
-	client, err := dialJdwp(address)
-	if err != nil {
-		return nil, fmt.Errorf("could not attach to %s: %w", address, err)
-	}
+	// The wait for the VM is not the request loop's: a disconnect meanwhile
+	// cancels it.
+	ctx, cancel := context.WithCancel(context.Background())
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.attached = true
-	// What the program runs with is not known: the project's jars stand in.
-	s.classPath = jtest.TestRuntimeClassPath(s.cfg)
+	s.cancelAttach = cancel
+	s.mu.Unlock()
+	respond := s.conn.RespondLater()
 	go func() {
-		<-client.Done()
-		s.conn.SendEvent("terminated", nil)
+		defer cancel()
+		client, err := dialJdwp(ctx, address)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.cancelAttach = nil
+		if s.disconnected {
+			if err == nil {
+				_ = jdwp.VMDisposeCmd(client)
+				client.Close()
+			}
+			respond(nil, errDisconnected)
+			return
+		}
+		if err != nil {
+			respond(nil, fmt.Errorf("could not attach to %s: %w", address, err))
+			return
+		}
+		s.attached = true
+		// What the program runs with is not known: the project's jars stand in.
+		s.classPath = jtest.TestRuntimeClassPath(s.cfg)
+		go func() {
+			<-client.Done()
+			s.conn.SendEvent("terminated", nil)
+		}()
+		s.attach(client, "")
+		respond(struct{}{}, nil)
 	}()
-	s.attach(client, "")
-	return struct{}{}, nil
+	return nil, nil
 }
 
 // dialJdwp connects to a JDWP agent. Whatever listens on the port has to
@@ -543,13 +567,20 @@ func (s *Session) claimProgram() error {
 	return nil
 }
 
-func dialJdwp(address string) (*jdwp.Client, error) {
-	conn, err := net.DialTimeout("tcp", address, attachTimeout)
+// dialJdwp connects to a JDWP agent and does the handshake, each within
+// attachTimeout; the end of ctx ends either.
+func dialJdwp(ctx context.Context, address string) (*jdwp.Client, error) {
+	conn, err := (&net.Dialer{Timeout: attachTimeout}).DialContext(ctx, "tcp", address)
 	if err != nil {
 		return nil, err
 	}
 	_ = conn.SetDeadline(time.Now().Add(attachTimeout))
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
 	client, err := jdwp.Attach(conn)
+	if !stop() && err == nil {
+		client.Close()
+		err = ctx.Err()
+	}
 	if err != nil {
 		_ = conn.Close()
 		return nil, err
@@ -1198,6 +1229,9 @@ func (s *Session) end(terminate bool) (any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.disconnected = true
+	if s.cancelAttach != nil {
+		s.cancelAttach()
+	}
 	if s.terminal != nil {
 		// A launch into a terminal is still waiting: for the client's answer to
 		// runInTerminal, which may never come, or for the program, which then

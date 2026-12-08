@@ -629,7 +629,11 @@ stay byte-comparable, like the LSP pair.
   clears the event requests and resumes the threads the debugger suspended,
   as often as needed. The dial and the handshake get a deadline, since a port
   that accepts but does not speak JDWP leaves the handshake read waiting
-  forever. `terminated` follows `Client.Done`, as for a program in a terminal.
+  forever. That wait runs off the request loop (`RespondLater`), which
+  handles one request at a time: a `disconnect` meanwhile cancels its
+  context, which ends the dial and, through `context.AfterFunc`, the
+  handshake read (a deadline of now). `terminated` follows `Client.Done`, as
+  for a program in a terminal.
 - **A test launch builds into `cappu test`'s tree.** The main classes go to
   `.cappu/test-build/classes` through `compile.RunCompile` (resources and
   annotation processors as for `cappu test`), with `Options.DebugInfo`, which

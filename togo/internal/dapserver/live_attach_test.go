@@ -246,3 +246,40 @@ func TestAttachFailures(t *testing.T) {
 		}
 	}
 }
+
+// An attach waits up to attachTimeout for the connection and the handshake.
+// A disconnect meanwhile ends that wait instead of queueing behind it.
+func TestDisconnectCancelsAPendingAttach(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"cappu.json": `{}`})
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = silent.Close() }()
+	go func() {
+		for {
+			conn, err := silent.Accept()
+			if err != nil {
+				return
+			}
+			defer func() { _ = conn.Close() }()
+		}
+	}()
+
+	d := startSession(t, dir, nil)
+	attach := d.send("attach", map[string]any{"hostName": "127.0.0.1", "port": silent.Addr().(*net.TCPAddr).Port})
+	start := time.Now()
+	if disconnect := d.request(t, "disconnect", nil); disconnect["success"] != true {
+		t.Fatalf("disconnect failed: %v", disconnect["message"])
+	}
+	response := d.take(t, func(m map[string]any) bool {
+		return m["type"] == "response" && int(m["request_seq"].(float64)) == attach
+	})
+	if elapsed := time.Since(start); elapsed > attachTimeout/2 {
+		t.Errorf("disconnect and attach answered after %v, the attach's wait is %v", elapsed, attachTimeout)
+	}
+	if message, _ := response["message"].(string); response["success"] != false || !strings.Contains(message, "disconnected") {
+		t.Errorf("attach: success %v message %q, want it ended by the disconnect", response["success"], message)
+	}
+}

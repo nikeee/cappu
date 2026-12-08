@@ -3,7 +3,6 @@ package dapserver
 import (
 	"encoding/binary"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net"
 	"strings"
@@ -192,23 +191,15 @@ func fakeVMListener(t *testing.T) int {
 // A session debugs one program: a second launch or attach would leave the
 // first one's connection behind.
 func TestSecondLaunchOrAttachIsRefused(t *testing.T) {
-	cfg, err := config.Load("", t.TempDir())
-	if err != nil {
-		t.Fatal(err)
+	d := startSession(t, t.TempDir(), nil)
+	attach := map[string]any{"hostName": "127.0.0.1", "port": fakeVMListener(t)}
+	if response := d.request(t, "attach", attach); response["success"] != true {
+		t.Fatalf("attach failed: %v", response["message"])
 	}
-	s := NewSession(dap.NewConn(&io.PipeReader{}, io.Discard), cfg)
-	attach := json.RawMessage(fmt.Sprintf(`{"hostName":"127.0.0.1","port":%d}`, fakeVMListener(t)))
-	if _, err := s.onAttach(attach); err != nil {
-		t.Fatal(err)
-	}
-	first := s.client
-	if _, err := s.onAttach(attach); err == nil || !strings.Contains(err.Error(), "already") {
-		t.Errorf("second attach: %v, want it refused", err)
-	}
-	if _, err := s.onLaunch(json.RawMessage(`{}`)); err == nil || !strings.Contains(err.Error(), "already") {
-		t.Errorf("launch after an attach: %v, want it refused", err)
-	}
-	if s.client != first {
-		t.Error("the first attach's connection was replaced")
+	for _, command := range []string{"attach", "launch"} {
+		response := d.request(t, command, attach)
+		if message, _ := response["message"].(string); response["success"] != false || !strings.Contains(message, "already") {
+			t.Errorf("%s after an attach: success %v message %q, want it refused", command, response["success"], message)
+		}
 	}
 }
