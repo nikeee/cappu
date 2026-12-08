@@ -9588,6 +9588,17 @@ func (d *bodyDecompiler) valueOfRegion(start, follow int, consumed *[]int) (expr
 			d.push(head)
 			for at := follow_; at != follow; {
 				tail := d.blocks[at]
+				// Another one that comes back together inside the region is the
+				// next operand: `(a ? x : y) + (b ? z : w)`.
+				if merge, ok := d.followOf[at]; ok && tail != nil && tail.Kind == blockConditional && merge > at && merge < follow {
+					operand, found, err := d.valueOfRegion(at, merge, consumed)
+					if err != nil || !found {
+						return expr{}, false, err
+					}
+					d.push(operand)
+					at = merge
+					continue
+				}
 				if tail == nil || tail.Kind == blockConditional || tail.Kind == blockSwitch || len(tail.Successors) != 1 ||
 					tail.Successors[0] <= at || tail.Successors[0] > follow || d.isLoopEdge(at) || d.visited[at] ||
 					containsInt(*consumed, at) || !isArmBlock(d.withoutSkipped(tail)) {

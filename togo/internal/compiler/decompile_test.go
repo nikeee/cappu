@@ -1549,6 +1549,25 @@ public class Literal {
 	wantNoText(t, source, "cappu:")
 }
 
+// An arm may take several conditionals as operands, one after another - a
+// concatenation javac wrote with a StringBuilder, as java.base is built (#75).
+func TestDecompileWritesConditionalOperandsInARowInATernaryArm(t *testing.T) {
+	source := roundTripAll(t, "Operands", map[string]string{"Operands.java": `public class Operands {
+  String date, time, chrono;
+  Operands(String d, String t, String c) { date = d; time = t; chrono = c; }
+  public String toString() {
+    return "Localized(" + (chrono != null ? chrono : (date != null ? date : "") + "," + (time != null ? time : "")) + ")";
+  }
+  static int sum(boolean c, int a, int b) { return c ? 0 : (a > 0 ? a : -a) + (b > 0 ? b : -b); }
+  public static void main(String[] args) {
+    System.out.println(new Operands(null, "t", null) + " " + new Operands("d", null, "c") + " " + sum(false, -2, 3) + sum(true, 1, 1));
+  }
+}
+`}, "-XDstringConcat=inline")["Operands"]
+	wantText(t, source, "return arg0 ? 0 : (arg1 > 0 ? arg1 : -arg1) + (arg2 > 0 ? arg2 : -arg2);")
+	wantNoText(t, source, "cappu:")
+}
+
 // `null` is of every reference type: `T x = null; ... x = get();` is one
 // variable, typed by the first real value, and `x = null` later does not begin
 // another one. Without a debug table the store's type was all a slot had to go
