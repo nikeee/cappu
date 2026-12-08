@@ -36,6 +36,24 @@
         "title": "Show References",
         "category": "Cappu",
         "enablement": "false"
+      },
+      {
+        "command": "cappu.run",
+        "title": "Run",
+        "category": "Cappu",
+        "enablement": "false"
+      },
+      {
+        "command": "cappu.debug",
+        "title": "Debug",
+        "category": "Cappu",
+        "enablement": "false"
+      },
+      {
+        "command": "cappu.runTest",
+        "title": "Run Test",
+        "category": "Cappu",
+        "enablement": "false"
       }
     ],
     "breakpoints": [

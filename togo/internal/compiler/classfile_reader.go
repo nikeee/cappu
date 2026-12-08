@@ -503,7 +503,12 @@ func typeDeclLines(info classInfo, simpleName string, nestedOf func(string) []cl
 		}
 	}
 
-	head := []string{"public"}
+	// a top-level class keeps its access (public or package), so another
+	// package cannot import a package-private one
+	var head []string
+	if nested || info.flags&accPublic != 0 {
+		head = append(head, "public")
+	}
 	if nested {
 		head = append(head, "static")
 	}

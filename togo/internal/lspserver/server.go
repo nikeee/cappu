@@ -45,6 +45,8 @@ type Server struct {
 
 	dynamicFormatting  bool                 // client registers formatting dynamically (limited to Java documents)
 	clientRenamesFiles bool                 // client applies RenameFile in documentChanges
+	snippets           bool                 // client takes snippets as completion insert text
+	runLenses          bool                 // client runs the run lenses' commands (initializationOptions.runLenses)
 	versions           map[compiler.URI]int // open document versions, for versioned edits
 }
 
@@ -230,14 +232,17 @@ func (s *Server) onInitialize(params json.RawMessage) (any, *lsp.ResponseError) 
 	p := decode[lsp.InitializeParams](params)
 	var initOpts struct {
 		InlayHints *inlayHintsRaw `json:"inlayHints"`
+		RunLenses  bool           `json:"runLenses"`
 	}
 	if len(p.InitializationOptions) > 0 {
 		_ = json.Unmarshal(p.InitializationOptions, &initOpts)
 	}
 	applyInlayHintSettings(&s.inlayHints, initOpts.InlayHints)
+	s.runLenses = initOpts.RunLenses
 	s.initialized = true
 	textDocument := p.Capabilities.TextDocument
 	s.dynamicFormatting = textDocument.Formatting.DynamicRegistration && textDocument.RangeFormatting.DynamicRegistration
+	s.snippets = textDocument.Completion.CompletionItem.SnippetSupport
 	edit := p.Capabilities.Workspace.WorkspaceEdit
 	s.clientRenamesFiles = edit.DocumentChanges && slices.Contains(edit.ResourceOperations, "rename")
 

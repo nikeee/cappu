@@ -92,6 +92,18 @@ func TestClassFileInterfacesAndEnums(t *testing.T) {
 	}
 }
 
+// A package-private class stays package-private in its stub, so no other
+// package sees it as importable.
+func TestClassFilePackagePrivateClassIsNotPublic(t *testing.T) {
+	stub, ok := ClassFileToStub(fixtureBytes(t, "Hidden.class"))
+	if !ok {
+		t.Fatal("Hidden should produce a stub")
+	}
+	if !strings.Contains(stub.Source, "class Hidden") || strings.Contains(stub.Source, "public class Hidden") {
+		t.Errorf("Hidden stub should declare a package-private class:\n%s", stub.Source)
+	}
+}
+
 func TestClassFileNestedClassesSkipped(t *testing.T) {
 	if _, ok := ClassFileToStub(fixtureBytes(t, "OuterIn.class")); ok {
 		t.Error("a nested class is not expressible as a top-level stub")

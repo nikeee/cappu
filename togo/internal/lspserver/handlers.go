@@ -5,9 +5,11 @@ package lspserver
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strings"
 
 	"github.com/nikeee/cappu/internal/compiler"
+	"github.com/nikeee/cappu/internal/config"
 	"github.com/nikeee/cappu/internal/format"
 	"github.com/nikeee/cappu/internal/lsp"
 	"github.com/nikeee/cappu/internal/services"
@@ -152,18 +154,31 @@ func (s *Server) onCompletion(params json.RawMessage) (any, *lsp.ResponseError) 
 	p := decode[lsp.TextDocumentPositionParams](params)
 	sourceFile, offset, ok := s.sourceAndOffset(compiler.URI(p.TextDocument.URI), p.Position)
 	if !ok {
-		return []lsp.CompletionItem{}, nil
+		return lsp.CompletionList{Items: []lsp.CompletionItem{}}, nil
 	}
-	var out []lsp.CompletionItem
-	for _, it := range services.GetCompletions(s.program, s.checker, sourceFile, offset, s.config) {
-		item := lsp.CompletionItem{Label: it.Label, Kind: int(it.Kind)}
+	text := sourceFile.AsSourceFile().Text
+	lineStarts := sourceFile.AsSourceFile().LineStarts()
+	list := services.GetCompletions(s.program, s.checker, sourceFile, offset, s.config)
+	out := lsp.CompletionList{IsIncomplete: list.Incomplete, Items: []lsp.CompletionItem{}}
+	for _, it := range list.Items {
+		if it.Kind == services.CompletionItemKindSnippet && !s.snippets {
+			continue // a template is nothing but its snippet
+		}
+		item := lsp.CompletionItem{Label: it.Label, Kind: int(it.Kind), Detail: it.Detail, SortText: it.SortText}
 		if it.Deprecated {
 			item.Tags = []int{lsp.CompletionItemTagDeprecated}
 		}
-		out = append(out, item)
-	}
-	if out == nil {
-		out = []lsp.CompletionItem{}
+		if it.Documentation != "" {
+			item.Documentation = &lsp.MarkupContent{Kind: lsp.MarkupKindMarkdown, Value: it.Documentation}
+		}
+		// The client filters on the label, never on the inserted snippet.
+		if it.Snippet != "" && s.snippets {
+			item.InsertText, item.InsertTextFormat, item.FilterText = it.Snippet, lsp.InsertTextFormatSnippet, it.Label
+		}
+		for _, c := range it.AdditionalChanges {
+			item.AdditionalTextEdits = append(item.AdditionalTextEdits, lsp.TextEdit{Range: lspRange(text, lineStarts, c.Start, c.End), NewText: c.NewText})
+		}
+		out.Items = append(out.Items, item)
 	}
 	return out, nil
 }
@@ -585,6 +600,26 @@ func (s *Server) onCodeLens(params json.RawMessage) (any, *lsp.ResponseError) {
 		return []lsp.CodeLens{}, nil
 	}
 	var out []lsp.CodeLens
+	// Run and Debug start the class through the client (a cappu dap launch);
+	// Run test runs `cappu test --class <class>` or `--method <class>#<method>`.
+	main, test := s.runLensPlaces(p.TextDocument.URI)
+	for _, entry := range services.GetRunLenses(s.program, sourceFile) {
+		r := s.rangeOf(entry.Name)
+		lens := func(title, command string, arguments ...any) lsp.CodeLens {
+			return lsp.CodeLens{Range: r, Command: &lsp.Command{Title: title, Command: command, Arguments: append([]any{p.TextDocument.URI}, arguments...)}}
+		}
+		switch {
+		case !entry.Test:
+			if main {
+				out = append(out, lens("Run", "cappu.run", entry.Class), lens("Debug", "cappu.debug", entry.Class))
+			}
+		case !test:
+		case entry.Method == "":
+			out = append(out, lens("Run test", "cappu.runTest", entry.Class))
+		default:
+			out = append(out, lens("Run test", "cappu.runTest", entry.Class, entry.Method))
+		}
+	}
 	for _, entry := range services.GetCodeLenses(s.program, s.checker, sourceFile) {
 		r := s.rangeOf(entry.Name)
 		n := len(entry.Sites)
@@ -613,4 +648,45 @@ func (s *Server) onCodeLens(params json.RawMessage) (any, *lsp.ResponseError) {
 		out = []lsp.CodeLens{}
 	}
 	return out, nil
+}
+
+// runLensPlaces reports which run lenses a document gets. None unless the
+// client asked for them (the runLenses initialization option), as it runs
+// their commands. Otherwise the document's own project decides, the nearest
+// cappu.json above it (the server's config is the one of the directory it
+// was started in, which need not be the document's project): Run and Debug
+// in its sourcePaths, which cappu dap compiles; Run test in its test source
+// directory, which cappu test compiles. Outside every project, or with a
+// cappu.json that does not load, both.
+func (s *Server) runLensPlaces(uri string) (main, test bool) {
+	if !s.runLenses {
+		return false, false
+	}
+	path := realPath(string(uriToPath(compiler.URI(uri))))
+	cfg, err := config.Load("", filepath.Dir(path))
+	if err != nil || !cfg.FromFile {
+		return true, true
+	}
+	for _, sp := range cfg.CompilerOptions.SourcePaths {
+		main = main || isUnder(realPath(cfg.ResolvePath(sp)), path)
+	}
+	return main, isUnder(realPath(cfg.ResolvePath(config.DefaultTestSourcePath)), path)
+}
+
+// realPath is path with its symlinks resolved, as far as it exists.
+func realPath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	parent := filepath.Dir(path)
+	if parent == path {
+		return path
+	}
+	return filepath.Join(realPath(parent), filepath.Base(path))
+}
+
+// isUnder reports whether path lies inside dir.
+func isUnder(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

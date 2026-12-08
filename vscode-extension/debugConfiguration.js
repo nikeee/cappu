@@ -44,6 +44,38 @@ export function defaultConfiguration(file, text, folder) {
   return config;
 }
 
+// The launch configuration of the language server's Run and Debug code
+// lenses above a main method: that class, run in the file's project; Run
+// starts it without the debugger.
+export function mainConfiguration(file, mainClass, noDebug) {
+  const name = `${noDebug ? "Run" : "Debug"} ${mainClass.slice(mainClass.lastIndexOf(".") + 1)}`;
+  const config = { type: "cappu", request: "launch", name, mainClass };
+  const project = projectDir(path.dirname(file));
+  if (project) config.cwd = project;
+  if (noDebug) config.noDebug = true;
+  return config;
+}
+
+// The task of the language server's Run test code lens: cappu test for the
+// class, or for one method of it, in the file's project (else in the
+// workspace folder, else in the file's directory). A task, not a terminal, so
+// the output stays when cappu exits; a process, not a shell, so no name
+// passes through a shell. vscode is the vscode module, folder the file's
+// workspace folder (if any).
+export function testTask(vscode, cappu, file, folder, testClass, method) {
+  const selector = method ? `${testClass}#${method}` : testClass;
+  const args = method ? ["test", "--method", selector] : ["test", "--class", selector];
+  const cwd = projectDir(path.dirname(file)) ?? folder?.uri.fsPath ?? path.dirname(file);
+  return new vscode.Task(
+    { type: "cappu", args },
+    folder ?? vscode.TaskScope.Workspace,
+    `test ${selector}`,
+    "cappu",
+    new vscode.ProcessExecution(cappu, args, { cwd }),
+    [],
+  );
+}
+
 // The directory to start `cappu dap` in. It loads the cappu.json at or above
 // its working directory, so it starts in the project the debuggee's cwd lies
 // in, else in the workspace folder.

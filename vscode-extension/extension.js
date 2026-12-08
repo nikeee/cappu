@@ -3,7 +3,13 @@ import path from "node:path";
 import * as vscode from "vscode";
 import { LanguageClient, TransportKind } from "vscode-languageclient/node";
 
-import { adapterCwd, resolveConfiguration, resolveCwd } from "./debugConfiguration.js";
+import {
+  adapterCwd,
+  mainConfiguration,
+  resolveConfiguration,
+  resolveCwd,
+  testTask,
+} from "./debugConfiguration.js";
 
 let client;
 
@@ -30,6 +36,9 @@ export function activate(context) {
       { scheme: "file", language: "json", pattern: "**/cappu.json" },
       { scheme: "file", language: "jsonc", pattern: "**/cappu.json" },
     ],
+    // The run lenses' commands (cappu.run, cappu.debug, cappu.runTest) are
+    // registered below; the server sends those lenses only on request.
+    initializationOptions: { runLenses: true },
   };
 
   client = new LanguageClient("javalsp", "javalsp", serverOptions, clientOptions);
@@ -49,6 +58,33 @@ export function activate(context) {
         vscode.Uri.parse(uri),
         new vscode.Position(position.line, position.character),
         locations.map(l => new vscode.Location(vscode.Uri.parse(l.uri), toRange(l.range))),
+      );
+    }),
+  );
+
+  // The run lenses: Run and Debug launch the main class through the cappu
+  // debugger (Run without debugging), Run test runs `cappu test` for the class
+  // or method as a task.
+  const startMain = (uri, mainClass, noDebug) => {
+    const file = vscode.Uri.parse(uri);
+    return vscode.debug.startDebugging(
+      vscode.workspace.getWorkspaceFolder(file),
+      mainConfiguration(file.fsPath, mainClass, noDebug),
+      { noDebug },
+    );
+  };
+  context.subscriptions.push(
+    vscode.commands.registerCommand("cappu.run", (uri, mainClass) =>
+      startMain(uri, mainClass, true),
+    ),
+    vscode.commands.registerCommand("cappu.debug", (uri, mainClass) =>
+      startMain(uri, mainClass, false),
+    ),
+    vscode.commands.registerCommand("cappu.runTest", (uri, testClass, method) => {
+      const file = vscode.Uri.parse(uri);
+      const folder = vscode.workspace.getWorkspaceFolder(file);
+      return vscode.tasks.executeTask(
+        testTask(vscode, cappu, file.fsPath, folder, testClass, method),
       );
     }),
   );

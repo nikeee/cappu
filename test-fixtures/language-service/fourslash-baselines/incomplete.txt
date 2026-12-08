@@ -9,10 +9,12 @@
   method equals
   method equalsIgnoreCase
   method format
+  method format
   method formatted
   method getBytes
   method getClass
   method hashCode
+  method indexOf
   method indexOf
   method isBlank
   method isEmpty
@@ -29,9 +31,11 @@
   method strip
   method subSequence
   method substring
+  method substring
   method toCharArray
   method toLowerCase
   method toString
   method toUpperCase
   method trim
+  method valueOf
   method valueOf

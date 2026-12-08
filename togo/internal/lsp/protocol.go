@@ -54,6 +54,14 @@ type ClientCapabilities struct {
 type TextDocumentClientCapabilities struct {
 	Formatting      DynamicRegistrationCapability `json:"formatting"`
 	RangeFormatting DynamicRegistrationCapability `json:"rangeFormatting"`
+	Completion      CompletionClientCapabilities  `json:"completion"`
+}
+
+type CompletionClientCapabilities struct {
+	CompletionItem struct {
+		// SnippetSupport: the client takes InsertTextFormatSnippet.
+		SnippetSupport bool `json:"snippetSupport"`
+	} `json:"completionItem"`
 }
 
 type DynamicRegistrationCapability struct {
@@ -234,9 +242,24 @@ type Hover struct {
 }
 
 type CompletionItem struct {
-	Label string `json:"label"`
-	Kind  int    `json:"kind"`
-	Tags  []int  `json:"tags,omitempty"`
+	Label         string         `json:"label"`
+	Kind          int            `json:"kind"`
+	Tags          []int          `json:"tags,omitempty"`
+	Detail        string         `json:"detail,omitempty"`
+	Documentation *MarkupContent `json:"documentation,omitempty"`
+	SortText      string         `json:"sortText,omitempty"`
+	FilterText    string         `json:"filterText,omitempty"`
+	// InsertText replaces the label when set, in InsertTextFormat.
+	InsertText          string     `json:"insertText,omitempty"`
+	InsertTextFormat    int        `json:"insertTextFormat,omitempty"`
+	AdditionalTextEdits []TextEdit `json:"additionalTextEdits,omitempty"`
+}
+
+const InsertTextFormatSnippet = 2
+
+type CompletionList struct {
+	IsIncomplete bool             `json:"isIncomplete"`
+	Items        []CompletionItem `json:"items"`
 }
 
 type TextEdit struct {
