@@ -165,13 +165,17 @@ request fails). The answer is `result`, `type` and, for an object or array, a
   thread suspended: `list.size()`, `order.total()`, `name.equals("x")`,
   `Math.max(a, b)`, `helper(x)`. Their side effects are real. An unqualified
   call goes to the innermost class around the frame that has a method of that
-  name (an inner class calls its enclosing instance's methods). Overloads are
+  name (an inner class calls its enclosing instance's methods; a private
+  method of a superclass is not one the class has). Overloads are
   chosen like javac does, but by the runtime types of the arguments: first
   without boxing, then with it; of the ones that fit, the one whose parameters
   are exactly those types, else the most specific; when several remain, the
   call fails as ambiguous. A field that the declared type lacks is looked up
   in the runtime type, so `list.get(0).name` reads the element's field
-  although `get` is erased to return `Object`. A thrown exception is the request's error (`java.lang.IllegalStateException: boom`).
+  although `get` is erased to return `Object`; when a class there hides a
+  field of that name of its superclass, javac's choice depends on the erased
+  type argument, and the evaluation fails: cast the value (`((Base)
+  box.value).x`). A thrown exception is the request's error (`java.lang.IllegalStateException: boom`).
   A call that does not return within 5 seconds fails (it may need a lock a
   suspended thread holds); the thread keeps running it, so until the next
   `continue` its frames cannot be read and further calls on it are refused.

@@ -444,6 +444,25 @@ public class M {
     int extra = 5;
   }
 
+  static class A {
+    A with(long x) { return this; }
+    Object get(Number n) { return "A"; }
+  }
+
+  static class B extends A {
+    @Override B with(long x) { return this; }
+    @Override String get(Number n) { return "B"; }
+  }
+
+  static class Base {
+    int x = 1;
+    private int helper() { return 10; }
+  }
+
+  static class Sub extends Base {
+    int x = 2;
+  }
+
   static String show(Object o) { return "object"; }
   static String show(String s) { return "string"; }
   static String num(long l) { return "long"; }
@@ -459,8 +478,9 @@ public class M {
   int outerMethod() { return 70; }
   static int outerStatic() { return 700; }
   int instanceOnly() { return 1; }
+  int helper() { return 20; }
 
-  class Inner {
+  class Inner extends Base {
     int innerMethod() { return 1; }
     int go() {
       return outerField + innerMethod(); // INNER
@@ -477,8 +497,14 @@ public class M {
     List<P> list = new ArrayList<>(List.of(new P()));
     Box<P> box = new Box<>(new P());
     Bounded<Q> bounded = new Bounded<>(new Q());
+    StringBuilder sb = new StringBuilder();
+    Object obj = List.of(1);
+    short sh = 2;
+    B b = new B();
+    A asA = b;
+    Box<Base> hidden = new Box<>(new Sub());
     System.out.println(new M().new Inner().go() + Nested.run());
-    System.out.println(list.size() + box.get().name + bounded.value.extra); // BREAK
+    System.out.println(list.size() + box.get().name + bounded.value.extra + sb + obj + sh + asA + hidden.value.x); // BREAK
   }
 }
 `
@@ -506,6 +532,8 @@ func TestDebugEvaluateOverloadsAndGenericsLive(t *testing.T) {
 		{"outerStatic()", "700"},
 		{"innerMethod()", "1"},
 		{"outerField + outerMethod()", "77"},
+		// Base.helper is private: Inner does not inherit it.
+		{"helper()", "20"},
 	})
 	d.request(t, "continue", map[string]any{"threadId": threadID})
 
@@ -535,11 +563,21 @@ func TestDebugEvaluateOverloadsAndGenericsLive(t *testing.T) {
 		{`text("s")`, `"chars"`},
 		{"text(box)", `"object"`},
 		{"pair(1, 2L)", `"int,long"`},
+		// An override with a covariant return type, and the bridge method
+		// javac makes for it, are one method.
+		{"sb.append(obj).toString()", `"[1]"`},
+		{"sb.append(sh).toString()", `"[1]2"`},
+		{"b.with(1) == b", "true"},
+		{"asA.with(sh) == b", "true"},
+		{"b.get(1.5)", `"B"`},
+		{"((Base) hidden.value).x", "1"},
 	})
 	d.evalErrors(t, top, "repl", [][2]string{
 		{"pair(1, 2)", "ambiguous"},
 		{"instanceOnly()", "app.M.instanceOnly() is not static"},
 		{"list.get(0).nope", "app.M$P has no field nope"},
+		// Which x javac reads depends on the type argument, which is erased.
+		{"hidden.value.x", "app.M$Sub hides field x of app.M$Base"},
 	})
 	d.runToEnd(t, threadID)
 }

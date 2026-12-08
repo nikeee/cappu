@@ -175,10 +175,13 @@ const (
 	SFThisObject byte = 3
 )
 
-// Field and method modifier bits (the class file access flags).
+// Field and method modifier bits (the class file access flags). ModBitBridge
+// is one of methods only: the bit means volatile for a field.
 const (
+	ModBitPrivate   int32 = 0x0002
 	ModBitStatic    int32 = 0x0008
 	ModBitFinal     int32 = 0x0010
+	ModBitBridge    int32 = 0x0040
 	ModBitSynthetic int32 = 0x1000
 )
 

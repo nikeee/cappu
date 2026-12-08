@@ -710,6 +710,15 @@ stay byte-comparable, like the LSP pair.
   one field's initializer; anything else in the tree (a second member from
   `1; int x = 2`) or any parse diagnostic rejects the text. The newline keeps
   a trailing `//` comment from eating the `;}`.
+- **A class's methods in JDWP include javac's bridge methods; one overload
+  is its name and parameters, not its signature.** An override with a
+  covariant return type (`StringBuilder.append(Object)` returns
+  `StringBuilder`, `AbstractStringBuilder`'s returns that) comes with a bridge
+  (`ModBitBridge`) that has the parameters and the old return type. Told apart
+  by the whole signature, the two looked like two overloads, each as specific
+  as the other: every call of such a method was "ambiguous". The evaluator
+  keys overloads by the parameter part and takes the first in the type chain,
+  a non-bridge before a bridge.
 - **JDWP "Listening" line is on stdout, not stderr.** `-agentlib:jdwp=...,server=y`
   prints `Listening for transport dt_socket at address: NNNNN` to **stdout**; both
   `launch.go`s parse it off stdout, then forward the rest of stdout as program

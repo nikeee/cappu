@@ -14,6 +14,7 @@ package dapserver
 // types in casts and instanceof. All callers hold s.mu.
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -692,7 +693,8 @@ func (e *evaluator) variable(name string) (o operand, ok bool, err error) {
 		if o, ok := e.field(object, classID, "val$"+name); ok {
 			return o, true, nil
 		}
-		outer := s.enclosingInstance(object, classID).ObjectID
+		outerValue, _ := s.enclosingInstance(object, classID)
+		outer := outerValue.ObjectID
 		if outer == 0 {
 			break
 		}
@@ -716,18 +718,19 @@ func (e *evaluator) variable(name string) (o operand, ok bool, err error) {
 }
 
 // enclosingInstance is the instance of the class around an inner, local or
-// anonymous class that an object of it keeps in its this$ field; ObjectID 0
-// when there is none.
-func (s *Session) enclosingInstance(objectID, classID uint64) jdwp.Value {
+// anonymous class that an object of it keeps in its this$ field, with the
+// signature of that class; ObjectID 0 when there is none.
+func (s *Session) enclosingInstance(objectID, classID uint64) (jdwp.Value, string) {
 	var outer jdwp.Value
+	var signature string
 	for _, f := range s.declaredFields(classID) {
 		if strings.HasPrefix(f.Name, "this$") {
 			if v, ok := s.declaredFieldValue(objectID, classID, f.Name); ok {
-				outer = v
+				outer, signature = v, f.Signature
 			}
 		}
 	}
-	return outer
+	return outer, signature
 }
 
 // outerSignature is the signature of the class a nested class is declared in,
@@ -772,7 +775,9 @@ func (e *evaluator) field(objectID, classID uint64, name string) (operand, bool)
 // field is looked up from the value's declared type when it is known, like
 // javac does (a subclass can hide it), else from its runtime type. A declared
 // type that lacks the field can be an erased type variable (the Object that
-// List.get returns): the runtime type is asked then too.
+// List.get returns): the runtime type is asked then too, but not when a class
+// on the way hides a field of that name of another, as the type argument that
+// tells which one javac reads is not known.
 func (e *evaluator) member(left operand, name string) (operand, error) {
 	s := e.s
 	switch {
@@ -801,6 +806,16 @@ func (e *evaluator) member(left operand, name string) (operand, error) {
 		return o, nil
 	}
 	if start != typeID {
+		var declaring []uint64
+		for id := typeID; id != start && id != 0; id = s.superclass(id) {
+			if slices.ContainsFunc(s.declaredFields(id), func(f jdwp.FieldInfo) bool { return f.Name == name }) {
+				declaring = append(declaring, id)
+			}
+		}
+		if len(declaring) > 1 {
+			return operand{}, fmt.Errorf("%s hides field %s of %s, and which one javac reads depends on an erased type argument: cast the value to the type meant",
+				SignatureToType(s.classSignature(declaring[0])), name, SignatureToType(s.classSignature(declaring[1])))
+		}
 		if o, ok := e.field(left.v.ObjectID, typeID, name); ok {
 			return o, nil
 		}
@@ -1086,16 +1101,19 @@ func (e *evaluator) methodReceiver(name string) (operand, error) {
 	if s.hasMethod(classID, name) {
 		return own, nil
 	}
+	// The enclosing class by its declaration, not by the enclosing instance's
+	// runtime type: a subclass of it is no class around the frame.
 	for object, depth := this.ObjectID, 0; object != 0 && depth < 8; depth++ {
-		outer := s.enclosingInstance(object, classID)
+		outer, signature := s.enclosingInstance(object, classID)
 		if outer.ObjectID == 0 {
 			break
 		}
-		if _, classID, err = jdwp.ObjectReferenceType(s.client, outer.ObjectID); err != nil {
-			return operand{}, err
+		t, ok := e.typeBySignature(signature)
+		if !ok {
+			break
 		}
-		if s.hasMethod(classID, name) {
-			return operand{v: outer, sig: s.classSignature(classID)}, nil
+		if classID = t.typeID; s.hasMethod(classID, name) {
+			return operand{v: outer, sig: signature}, nil
 		}
 		object = outer.ObjectID
 	}
@@ -1108,11 +1126,11 @@ func (e *evaluator) methodReceiver(name string) (operand, error) {
 }
 
 // hasMethod reports whether a class declares or inherits a method with that
-// name.
+// name. A private method of a supertype is not inherited.
 func (s *Session) hasMethod(classID uint64, name string) bool {
 	for _, t := range s.typeChain(classID, false) {
 		for _, m := range s.classMethods(t.typeID) {
-			if m.Name == name {
+			if m.Name == name && (t.typeID == classID || m.ModBits&jdwp.ModBitPrivate == 0) {
 				return true
 			}
 		}
@@ -1166,14 +1184,23 @@ func (e *evaluator) invokeNamed(receiver operand, name string, args []operand) (
 	found, instance := false, false
 	for _, boxing := range []bool{false, true} {
 		var applicable []overload
-		seen := map[string]bool{} // an override comes first in the type chain
+		// By the parameters: an override takes the ones of the method it
+		// overrides, and comes first in the type chain. One with a covariant
+		// return type comes with a bridge method that javac makes, with the
+		// parameters too, which calls it.
+		seen := map[string]bool{}
 		for _, t := range s.typeChain(classID, iface) {
-			for _, m := range s.classMethods(t.typeID) {
+			methods := slices.Clone(s.classMethods(t.typeID))
+			slices.SortStableFunc(methods, func(a, b jdwp.MethodInfo) int {
+				return cmp.Compare(a.ModBits&jdwp.ModBitBridge, b.ModBits&jdwp.ModBitBridge)
+			})
+			for _, m := range methods {
 				params, result := parameterSignatures(m.Signature)
-				if m.Name != name || len(params) != len(args) || seen[m.Signature] {
+				key, _, _ := strings.Cut(m.Signature, ")")
+				if m.Name != name || len(params) != len(args) || seen[key] {
 					continue
 				}
-				seen[m.Signature] = true
+				seen[key] = true
 				found = true
 				if receiver.isType && m.ModBits&jdwp.ModBitStatic == 0 {
 					instance = true
