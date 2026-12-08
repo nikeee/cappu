@@ -1128,7 +1128,7 @@ func negatablePrec(text string) int {
 func constantExpr(pool []*Constant, index uint16, self string) (expr, error) {
 	entry := PoolAt(pool, index)
 	if entry == nil {
-		return expr{}, bail("unsupported constant #%d", index)
+		return expr{}, bail("a constant #%d the pool does not hold", index)
 	}
 	switch entry.Tag {
 	case TagInt:
@@ -1564,7 +1564,7 @@ func buildBlocks(instructions []Instruction, exceptions []ExceptionEntry, splits
 		// The subroutine opcodes: gone since Java 6, and their control flow is
 		// not expressible as a branch.
 		if subroutineOpcodes[mnemonic] {
-			return nil, bail("unsupported instruction %s", mnemonic)
+			return nil, bail("a subroutine instruction %s", mnemonic)
 		}
 		branch := conditionalBranches[mnemonic] || isGotoMnemonic(mnemonic)
 		if (branch || isSwitchMnemonic(mnemonic)) && within(instruction.Pc) {
@@ -1584,6 +1584,37 @@ func buildBlocks(instructions []Instruction, exceptions []ExceptionEntry, splits
 			if i+1 < len(instructions) {
 				leaders[instructions[i+1].Pc] = true
 			}
+		}
+	}
+	// Where a `catch` range ends inside a run of code, the rest of the run is
+	// not covered by its handlers - the close javac writes after the body of a
+	// try-with-resources - and a block holding both would carry it into the
+	// `try`. javac's own jump or `return` out of the body cannot throw and is
+	// body in source: it stays. The catch-alls of a `finally` or a
+	// `synchronized` are cut where their copies begin, by the analyses that
+	// read them.
+	for _, entry := range exceptions {
+		end := int(entry.EndPc)
+		if entry.CatchType == "" || leaders[end] || within(end) {
+			continue
+		}
+		var rest []Instruction
+		for _, instruction := range instructions {
+			if instruction.Pc < end {
+				continue
+			}
+			if instruction.Pc > end && leaders[instruction.Pc] {
+				break
+			}
+			rest = append(rest, instruction)
+			mnemonic := instruction.Mnemonic
+			if conditionalBranches[mnemonic] || isGotoMnemonic(mnemonic) || isSwitchMnemonic(mnemonic) ||
+				isBlockEndMnemonic(mnemonic) {
+				break
+			}
+		}
+		if !instructionsCannotThrow(rest) {
+			leaders[end] = true
 		}
 	}
 	blocks := map[int]*block{}
@@ -2129,7 +2160,7 @@ func monitorRegions(exceptions []ExceptionEntry, blocks map[int]*block, instruct
 				rest = append(rest, entry)
 				continue
 			}
-			return nil, nil, nil, bail("a finally with more than one way out")
+			return nil, nil, nil, bail("a finally whose copies do not line up with its range")
 		}
 		sort.Ints(copies)
 		// The statement goes on after the copy that jumps over the handler; a
@@ -2236,7 +2267,20 @@ func nextBlockStart(blocks map[int]*block, start int) int {
 type tryRegion struct {
 	StartPc int
 	EndPc   int
+	// Ranges are what the handlers cover of [StartPc, EndPc): javac leaves out
+	// what runs on the way out of the body.
+	Ranges  [][2]int
 	Clauses []*clause
+}
+
+// covers reports whether the handlers of the statement cover pc.
+func (r *tryRegion) covers(pc int) bool {
+	for _, one := range r.Ranges {
+		if pc >= one[0] && pc < one[1] {
+			return true
+		}
+	}
+	return false
 }
 
 // tryRegions are the `try` statements of one method, from its exception table. A
@@ -2317,7 +2361,7 @@ func tryRegions(exceptions []ExceptionEntry, blocks map[int]*block, self string)
 		}
 		region := byRange[merged]
 		if region == nil {
-			region = &tryRegion{StartPc: merged[0], EndPc: merged[1]}
+			region = &tryRegion{StartPc: merged[0], EndPc: merged[1], Ranges: found.ranges}
 			byRange[merged] = region
 			guards[region] = guarded
 			regions = append(regions, region)
@@ -2635,10 +2679,42 @@ func loopFollow(blocks map[int]*block, header int, latches []int, body, enclosin
 			// out is the `break`, a lone `goto` to where the header leaves to -
 			// which is the end.
 			if hop := blocks[fromLatch[0]]; hop != nil && hop.Kind == blockGoto && len(hop.Instructions) == 1 {
+				end := hop.Successors[0]
 				if fromHeader := outside(header); blocks[header].Kind == blockConditional &&
-					len(fromHeader) == 1 && fromHeader[0] == hop.Successors[0] {
+					len(fromHeader) == 1 && fromHeader[0] == end {
 					return fromHeader[0], nil
 				}
+				// `while (true) { ..; if (a) break; ..; if (b) break; }`: every
+				// `break` is a lone `goto` to the end, the latch's way out among
+				// them, and the end is where they go.
+				hopsToEnd := func(at int) bool {
+					b := blocks[at]
+					return at == end || b != nil && b.Kind == blockGoto && len(b.Instructions) == 1 && b.Successors[0] == end
+				}
+				breaks, others := 0, false
+				for start := range body {
+					for _, successor := range outside(start) {
+						switch {
+						case successor == hop.Start:
+						case hopsToEnd(successor):
+							breaks++
+						case !terminates(blocks[successor]):
+							others = true
+						}
+					}
+				}
+				if breaks > 0 && !others {
+					return end, nil
+				}
+			}
+			// `for (Node q; (q = head) != null;) { if (c) { ..; break; } }`: the
+			// header is the test, an assignment in it and all, and the latch's
+			// way out is a `break` whose code runs on to where the test leaves
+			// to - the end, inside the loops around this one.
+			if fromHeader := outside(header); blocks[header].Kind == blockConditional &&
+				isValueBlock(blocks[header], true) && len(fromHeader) == 1 && fromHeader[0] != fromLatch[0] &&
+				(len(enclosing) == 0 || enclosing[fromHeader[0]]) && reachableBlocks(blocks, fromLatch[0])[fromHeader[0]] {
+				return fromHeader[0], nil
 			}
 			return fromLatch[0], nil
 		}
@@ -3263,6 +3339,12 @@ type bodyDecompiler struct {
 	visited  map[int]bool
 	// pendingCount hands out the ids that tell the copies of one `new` apart.
 	pendingCount int
+	// speculating counts the folds under way that may still be undone: a chain
+	// under a test that does not line up yet, a conditional that may not be a
+	// ternary, or a switch that may not be a switch expression. A store in a
+	// test is not folded under one (chainFrom): not every undo takes back the
+	// declaration it hoists and the write it records.
+	speculating int
 	// initCount does the same for the copies of one array literal.
 	initCount int
 	// innerFlags are the access flags of the nested classes this file names.
@@ -5910,7 +5992,7 @@ func (d *bodyDecompiler) run(instructions []Instruction, exceptions []ExceptionE
 		return err
 	}
 	if len(d.stack) > 0 {
-		return bail("values left on the stack")
+		return bail("a value left on the stack at the end of the method")
 	}
 	// Only now is it known how often a captured variable is written: Java takes
 	// an effectively final one, and hoisting can leave a loop variable assigned
@@ -5935,7 +6017,7 @@ func (d *bodyDecompiler) run(instructions []Instruction, exceptions []ExceptionE
 	}
 	for start := range reachableBlocks(d.blocks, roots...) {
 		if !d.visited[start] {
-			return bail("unstructured control flow")
+			return bail("reachable code that was not written")
 		}
 	}
 	return nil
@@ -6003,8 +6085,12 @@ func (d *bodyDecompiler) structureFrom(entry, stop int, opening bool) error {
 				if inner.Loop.Body[at] && at != inner.ContinueTarget {
 					return bail("a jump into the middle of a loop")
 				}
+				if inner.Loop.Body[at] {
+					return bail("the continue target of a loop entered a second time")
+				}
+				return bail("a block outside the loop being written entered a second time")
 			}
-			return bail("unstructured control flow")
+			return bail("a block entered a second time")
 		}
 		d.visited[at] = true
 		body := b.Instructions[d.skip[at]:]
@@ -6088,7 +6174,7 @@ func (d *bodyDecompiler) synchronizedStatement(b *block, kept []Instruction) (in
 		return 0, err
 	}
 	if len(d.stack) > 0 {
-		return 0, bail("values left on the stack")
+		return 0, bail("a value on the stack when a synchronized block begins")
 	}
 	// The body leaves through the jump over the handler; with no jump there,
 	// every path out of it returns or throws.
@@ -6122,7 +6208,7 @@ func (d *bodyDecompiler) synchronizedStatement(b *block, kept []Instruction) (in
 		return 0, err
 	}
 	if len(d.stack) > 0 {
-		return 0, bail("values left on the stack")
+		return 0, bail("a value left on the stack by a synchronized block")
 	}
 	d.emit("synchronized (" + monitor.Text + ") {")
 	*d.current = append(*d.current, stmt{Nested: &statements})
@@ -6219,7 +6305,7 @@ func (d *bodyDecompiler) finallyAt(at int) (int, bool, error) {
 // the way out is dropped, because source wrote it once.
 func (d *bodyDecompiler) finallyStatement(region *finallyRegion) (int, error) {
 	if len(d.stack) > 0 {
-		return 0, bail("values left on the stack")
+		return 0, bail("a value on the stack when a try with a finally begins")
 	}
 	// What is left of a copy block is the jump over the handler, or the `return`
 	// javac protected the value of - and a jump to nowhere is not a statement.
@@ -6293,7 +6379,7 @@ func (d *bodyDecompiler) finallyStatement(region *finallyRegion) (int, error) {
 		return 0, err
 	}
 	if len(d.stack) > 0 {
-		return 0, bail("values left on the stack")
+		return 0, bail("a value left on the stack by the body of a try with a finally")
 	}
 	cleanup, err := d.capture(func() error {
 		if region.RethrowPc == 0 {
@@ -6312,7 +6398,7 @@ func (d *bodyDecompiler) finallyStatement(region *finallyRegion) (int, error) {
 		return 0, err
 	}
 	if len(d.stack) > 0 {
-		return 0, bail("values left on the stack")
+		return 0, bail("a value left on the stack by a finally")
 	}
 	d.emit("try {")
 	*d.current = append(*d.current, stmt{Nested: &body})
@@ -6356,7 +6442,7 @@ func (d *bodyDecompiler) regionAt(at int) *tryRegion {
 // after it begins.
 func (d *bodyDecompiler) tryStatement(region *tryRegion) (int, error) {
 	if len(d.stack) > 0 {
-		return 0, bail("values left on the stack")
+		return 0, bail("a value on the stack when a try begins")
 	}
 	bodyStop, err := d.tryFollow(region)
 	if err != nil {
@@ -6385,9 +6471,17 @@ func (d *bodyDecompiler) tryStatement(region *tryRegion) (int, error) {
 	}
 	d.activeTries[region] = true
 	defer delete(d.activeTries, region)
+	before := maps.Clone(d.visited)
 	body, err := d.capture(func() error { return d.structure(region.StartPc, bodyStop) })
 	if err != nil {
 		return 0, err
+	}
+	// Code the body wrote from outside the protected range runs under the
+	// catch now; that is only the same program when it cannot throw.
+	for start := range d.visited {
+		if !before[start] && !region.covers(start) && !d.blockCannotThrow(start) {
+			return 0, bail("a try whose body runs into code its handlers do not cover")
+		}
 	}
 	// javac keeps the `return` of a value computed inside the `try` outside the
 	// protected range: the body leaves the value on the stack and the block
@@ -6408,7 +6502,7 @@ func (d *bodyDecompiler) tryStatement(region *tryRegion) (int, error) {
 		returned = true
 	}
 	if len(d.stack) > 0 {
-		return 0, bail("values left on the stack")
+		return 0, bail("a value left on the stack by the body of a try")
 	}
 	type written struct {
 		head       string
@@ -6430,7 +6524,7 @@ func (d *bodyDecompiler) tryStatement(region *tryRegion) (int, error) {
 		// variable it held before, which javac reuses it for afterwards.
 		restore()
 		if len(d.stack) > 0 {
-			return 0, bail("values left on the stack")
+			return 0, bail("a value left on the stack by a catch")
 		}
 		clauses = append(clauses, written{
 			head:       "} catch (" + strings.Join(c.Types, " | ") + " " + name + ") {",
@@ -6476,9 +6570,12 @@ func (d *bodyDecompiler) returnsOnly(start int, region *tryRegion) bool {
 // it ends. When nothing leaves the body at all, the code after the statement is
 // whatever the handlers fall into.
 func (d *bodyDecompiler) tryFollow(region *tryRegion) (int, error) {
+	// What javac left out of the range between two parts of it is body in
+	// source when it only jumps or returns; what can throw there - the close
+	// of a try-with-resources before a `return` - runs after the statement.
 	inside := map[int]bool{}
 	for start := range d.blocks {
-		if start >= region.StartPc && start < region.EndPc {
+		if start >= region.StartPc && start < region.EndPc && (region.covers(start) || d.blockCannotThrow(start)) {
 			inside[start] = true
 		}
 	}
@@ -6519,11 +6616,11 @@ func (d *bodyDecompiler) tryFollow(region *tryRegion) (int, error) {
 	if len(leaving) == 1 {
 		return leaving[0], nil
 	}
-	if len(leaving) > 1 || len(exits) > 1 {
-		return 0, bail("unstructured control flow")
+	if len(leaving) > 1 {
+		return 0, bail("a try whose body goes on in different places")
 	}
-	for exit := range exits {
-		return exit, nil
+	if len(exits) > 1 {
+		return 0, bail("a try with several returns or throws outside its range")
 	}
 	follows := map[int]bool{}
 	for _, c := range region.Clauses {
@@ -6538,13 +6635,56 @@ func (d *bodyDecompiler) tryFollow(region *tryRegion) (int, error) {
 			follows[follow] = true
 		}
 	}
-	if len(follows) > 1 {
-		return 0, bail("unstructured control flow")
+	// A body that only returns or throws ends nowhere, and the code after
+	// the statement is where the handlers go on - `if (s != null) { try {
+	// return f(s); } catch (E e) { } } return null;` - not the `return` javac
+	// kept out of the range, which is body. Only a way out that cannot throw
+	// moves into the body that way: `return f(i);` or a `throw` after the
+	// statement would be caught there.
+	if len(follows) == 1 {
+		for exit := range exits {
+			if !d.blockCannotThrow(exit) {
+				return exit, nil
+			}
+		}
+		for follow := range follows {
+			return follow, nil
+		}
 	}
-	for follow := range follows {
-		return follow, nil
+	for exit := range exits {
+		return exit, nil
+	}
+	if len(follows) > 1 {
+		return 0, bail("a try whose handlers go on in different places")
 	}
 	return exitBlock, nil
+}
+
+// blockCannotThrow reports whether nothing in a block can throw, past the
+// copy of a `finally` it starts with. Inside a `try` or after it, it runs the
+// same.
+func (d *bodyDecompiler) blockCannotThrow(start int) bool {
+	b := d.blocks[start]
+	return b != nil && instructionsCannotThrow(b.Instructions[d.skip[start]:])
+}
+
+// instructionsCannotThrow reports whether the instructions only load, push
+// constants, jump and return - or release the monitor of a `synchronized`,
+// which is not written: javac releases it again where the block is left.
+func instructionsCannotThrow(instructions []Instruction) bool {
+	for _, in := range instructions {
+		m := in.Mnemonic
+		switch {
+		case strings.HasPrefix(m, "iload"), strings.HasPrefix(m, "lload"), strings.HasPrefix(m, "fload"),
+			strings.HasPrefix(m, "dload"), strings.HasPrefix(m, "aload"),
+			m == "aconst_null", strings.HasPrefix(m, "iconst_"), strings.HasPrefix(m, "lconst_"),
+			strings.HasPrefix(m, "fconst_"), strings.HasPrefix(m, "dconst_"), m == "bipush", m == "sipush",
+			m == "goto", m == "goto_w", m == "nop", strings.HasSuffix(m, "return"), m == "monitorexit":
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // catchName is the catch parameter of one clause. A handler is entered with the
@@ -6648,7 +6788,7 @@ func (d *bodyDecompiler) loopJump(at int) (string, bool, error) {
 			continue
 		}
 		if at == outer.ContinueTarget && !outer.Continues {
-			return "", false, bail("a jump into the tail of a do-while")
+			return "", false, bail("a jump into the tail of an outer do-while")
 		}
 		if outer.Label == "" {
 			d.labels++
@@ -6709,7 +6849,7 @@ func trimTail(statements []stmt, text string) []stmt {
 // it begins.
 func (d *bodyDecompiler) loop(l *loop) (int, error) {
 	if len(d.stack) > 0 {
-		return 0, bail("values left on the stack")
+		return 0, bail("a value on the stack when a loop begins")
 	}
 	header := d.blocks[l.Header]
 	var latch *block
@@ -7006,7 +7146,10 @@ func (d *bodyDecompiler) blockAt(pc int) int {
 
 // reachesArm reports whether one arm of a branch runs into the other, which
 // makes the second one the code after the `if` rather than its `else`. A `break`
-// or a `continue` ends the walk: it leaves the statement, like a `return`.
+// or a `continue` ends the walk: it leaves the statement, like a `return`. So
+// does a throw, but into a `try` the arm opens - one that begins between the
+// two: its `catch` is part of the arm, and where that falls into the other
+// arm is a way in like any other.
 func (d *bodyDecompiler) reachesArm(from, to int) bool {
 	stop := map[int]bool{}
 	if len(d.active) > 0 {
@@ -7030,6 +7173,13 @@ func (d *bodyDecompiler) reachesArm(from, to int) bool {
 		}
 		seen[at] = true
 		queue = append(queue, d.blocks[at].Successors...)
+		for _, region := range d.regions {
+			if region.StartPc >= from && region.StartPc < to && at >= region.StartPc && at < region.EndPc {
+				for _, c := range region.Clauses {
+					queue = append(queue, c.HandlerPc)
+				}
+			}
+		}
 	}
 	return false
 }
@@ -7148,7 +7298,7 @@ func (d *bodyDecompiler) whileLoop(l *loop, header *block) (int, error) {
 		d.visited[start] = true
 	}
 	if jump.Target != l.Follow && jump.Fallthrough != l.Follow {
-		return 0, bail("an unstructured loop")
+		return 0, bail("a while whose test does not lead out of the loop")
 	}
 	// The branch that leaves the loop is the negation of what source wrote.
 	condition, body := jump.Condition, jump.Target
@@ -7264,7 +7414,7 @@ func (d *bodyDecompiler) doWhileLoop(l *loop, latch *block) (int, error) {
 			return err
 		}
 		if d.visited[latch.Start] {
-			return bail("unstructured control flow")
+			return bail("a do-while whose test was already written with its body")
 		}
 		d.visited[latch.Start] = true
 		// The latch holds the last of the body and then the test, which is what
@@ -7282,7 +7432,7 @@ func (d *bodyDecompiler) doWhileLoop(l *loop, latch *block) (int, error) {
 			d.visited[start] = true
 		}
 		if jump.Target != l.Header || jump.Fallthrough != l.Follow {
-			return bail("an unstructured loop")
+			return bail("a do-while whose test does not jump back to its start and fall out of the loop")
 		}
 		condition = jump.Condition
 		return nil
@@ -7818,7 +7968,7 @@ func (d *bodyDecompiler) switchStatement(b *block, stop int) (int, error) {
 		}
 	}
 	if pending {
-		return 0, bail("values left on the stack")
+		return 0, bail("a value under the selector of a switch that is no switch expression")
 	}
 
 	// An exhaustive switch over a sealed type has no default in source: javac
@@ -7887,7 +8037,7 @@ func (d *bodyDecompiler) switchStatement(b *block, stop int) (int, error) {
 			}
 			clauses = append(clauses, stmt{Nested: &statements})
 			if len(d.stack) > 0 {
-				return bail("values left on the stack")
+				return bail("a value left on the stack by an arm of a switch")
 			}
 		}
 		return nil
@@ -8186,6 +8336,8 @@ func (d *bodyDecompiler) trySwitchExpression(selector expr, bodies []int, keysOf
 	}
 	arms := []switchArm{}
 	values := []expr{}
+	d.speculating++
+	defer func() { d.speculating-- }()
 	for _, target := range bodies {
 		label := "default"
 		if target != defaultTarget {
@@ -8489,7 +8641,7 @@ func (d *bodyDecompiler) jumpConditionOf(b *block, taken *[]int, folded map[int]
 			// A test on the *fallthrough* path shares an outcome with this one:
 			// `a || b` when both jump to the same place, `a || !b` when the
 			// second falls into where the first jumped.
-			onFall, found, undo, bind, err := d.chainFrom(fallthrough_, taken, inChain, deep, condition)
+			onFall, found, undo, bind, err := d.chainFrom(fallthrough_, target, taken, inChain, deep, condition)
 			if err != nil {
 				return jump{}, err
 			}
@@ -8515,7 +8667,7 @@ func (d *bodyDecompiler) jumpConditionOf(b *block, taken *[]int, folded map[int]
 			}
 			// A test on the *target* path: landing on the fallthrough now means
 			// either this branch was not taken, or the second one sent us there.
-			onTarget, found, undo, bind, err := d.chainFrom(target, taken, inChain, deep, condition)
+			onTarget, found, undo, bind, err := d.chainFrom(target, fallthrough_, taken, inChain, deep, condition)
 			if err != nil {
 				return jump{}, err
 			}
@@ -8550,9 +8702,10 @@ func (d *bodyDecompiler) jumpConditionOf(b *block, taken *[]int, folded map[int]
 
 // chainFrom reports the branch start amounts to once its own chain is folded, or
 // nothing when it is not a test that belongs to this condition. It is
-// speculative: undo puts everything back when the outcomes do not line up.
+// speculative: undo puts everything back when the outcomes do not line up -
+// shared is the outcome the fold has to have in common with the test before it.
 func (d *bodyDecompiler) chainFrom(
-	start int,
+	start, shared int,
 	taken *[]int,
 	folded map[int]bool,
 	deep bool,
@@ -8566,18 +8719,28 @@ func (d *bodyDecompiler) chainFrom(
 	// guards: the cast and the store are javac's, and `o instanceof X x` is
 	// what source wrote in front of the rest of the condition.
 	steps, bind := next.Instructions, (*patternBinding)(nil)
-	if !isConditionBlock(next) {
+	if !isArmBlock(next) {
 		found, ok := d.bindingAt(next, condition)
 		if !ok {
 			return jump{}, false, nil, nil, nil
 		}
 		rest := &block{Start: next.Start, Instructions: steps[3:], Kind: next.Kind, Successors: next.Successors}
-		if len(rest.Instructions) == 0 || !isConditionBlock(rest) {
+		if len(rest.Instructions) == 0 || !isArmBlock(rest) {
 			return jump{}, false, nil, nil, nil
 		}
 		steps, bind = steps[3:], found
 	}
 	if folded[start] || d.visited[start] {
+		return jump{}, false, nil, nil, nil
+	}
+	// An assignment used as a value is a term too - `a == null || (b =
+	// a.get()) == null` - but running it declares and assigns the variable,
+	// which undo cannot take back. So a test that stores is only folded where
+	// the fold stays: on its own, not under a chain or a ternary that may still
+	// be undone, sharing the outcome asked for, and with no call in it that
+	// returns nothing, which would be a statement.
+	if !isConditionBlock(&block{Instructions: steps}) &&
+		(deep || d.speculating > 0 || !containsInt(next.Successors, shared) || d.callsAVoidMethod(steps)) {
 		return jump{}, false, nil, nil, nil
 	}
 	// A loop's own test is a statement, not a term of the condition in front of it.
@@ -8608,7 +8771,9 @@ func (d *bodyDecompiler) chainFrom(
 	var folded_ jump
 	var err error
 	if deep {
+		d.speculating++
 		folded_, err = d.jumpConditionOf(next, taken, folded)
+		d.speculating--
 	} else {
 		var test expr
 		test, err = d.branchExpr(last)
@@ -8640,6 +8805,41 @@ func (d *bodyDecompiler) chainFrom(
 		return jump{}, false, nil, nil, nil
 	}
 	return folded_, true, undo, bind, nil
+}
+
+// callsAVoidMethod reports whether one of the instructions calls a method
+// that returns nothing, a constructor aside: such a call is a statement.
+func (d *bodyDecompiler) callsAVoidMethod(instructions []Instruction) bool {
+	for _, one := range instructions {
+		descriptor := ""
+		switch {
+		case invokes[one.Mnemonic]:
+			ref, ok := PoolMemberRef(d.classFile.Pool, uint16(one.Arg))
+			if !ok {
+				return true
+			}
+			if ref.Name == "<init>" {
+				continue
+			}
+			descriptor = ref.Descriptor
+		case one.Mnemonic == "invokedynamic":
+			entry := PoolAt(d.classFile.Pool, uint16(one.Arg))
+			if entry == nil || entry.Tag != TagInvokeDynamic {
+				return true
+			}
+			_, typ, ok := PoolNameAndType(d.classFile.Pool, entry.NameAndType)
+			if !ok {
+				return true
+			}
+			descriptor = typ
+		default:
+			continue
+		}
+		if strings.HasSuffix(descriptor, ")V") {
+			return true
+		}
+	}
+	return false
 }
 
 // patternBinding is the variable a type pattern binds, found in the block the
@@ -8900,7 +9100,9 @@ func (d *bodyDecompiler) tryTernary(condition expr, whenTrue, whenFalse, follow 
 	boundBefore := len(d.bound)
 	// A switch expression in an arm marks the blocks it took as it goes.
 	visitedBefore := maps.Clone(d.visited)
+	d.speculating++
 	value, found, err := d.armValues(condition, whenTrue, whenFalse, follow, &consumed)
+	d.speculating--
 	if err != nil {
 		return expr{}, false, err
 	}

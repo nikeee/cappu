@@ -2312,12 +2312,15 @@ public class UserFlag {
 		t.Errorf("expected the field read to survive:\n%s", flagSource)
 	}
 
-	// An assert whose condition has a side effect lives in a shape this phase
-	// does not read back; naming javac's flag field is not an option, so the
-	// body refuses.
+	// An assert whose condition has a side effect: the assignment is a term of
+	// javac's condition after the flag, and runs only where the assert does.
 	sideEffect := `public class SideAssert {
   static int n = 3;
   static void step() { assert --n == 0 : "n=" + n; }
+  public static void main(String[] z) {
+    try { step(); } catch (AssertionError e) { System.out.print(e.getMessage() + " "); }
+    System.out.println(n);
+  }
 }
 `
 	effectDir := t.TempDir()
@@ -2326,11 +2329,18 @@ public class UserFlag {
 	if err != nil {
 		t.Fatalf("decompile: %v", err)
 	}
-	if !strings.Contains(effectSource, "cappu: an assert this phase cannot write back") {
-		t.Errorf("expected the bail:\n%s", effectSource)
+	if !strings.Contains(effectSource, `assert (n = n - 1) == 0 : "n=" + n;`) {
+		t.Errorf("expected the assert:\n%s", effectSource)
 	}
-	if strings.Contains(effectSource, "$assertionsDisabled") {
-		t.Errorf("a bailed body still names the flag:\n%s", effectSource)
+	if strings.Contains(effectSource, "$assertionsDisabled") || strings.Contains(effectSource, "/* cappu:") {
+		t.Errorf("expected the assert and nothing of javac's:\n%s", effectSource)
+	}
+	effectAgain := filepath.Join(effectDir, "again")
+	compileWithJavac(t, effectAgain, "SideAssert", effectSource)
+	for _, flags := range [][]string{{"-ea"}, nil} {
+		if actual, expected := runJavaWith(t, effectAgain, "SideAssert", flags...), runJavaWith(t, effectDir, "SideAssert", flags...); actual != expected {
+			t.Errorf("the decompiled assert runs differently with %v: %q vs %q", flags, actual, expected)
+		}
 	}
 
 	// The assert runs: javac's flag is off unless -ea is given, so the class
