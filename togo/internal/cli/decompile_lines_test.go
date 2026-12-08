@@ -86,3 +86,27 @@ func TestDecompileToSourceMappedFollowsTheFormatter(t *testing.T) {
 		}
 	}
 }
+
+// The lines of the marked layout go over to the plain one where only the
+// whitespace and the cuts of long string literals differ. A text that
+// differs in anything else carries nothing over: DecompileToSourceMapped
+// then returns the plain text with an empty map, not the marked layout.
+func TestCarryLinesFollowsOnlyTheLayout(t *testing.T) {
+	key := compiler.MethodKey{Class: "A", Name: "f", Descriptor: "()V"}
+	from := "String a =\n    \"a long\"\n        + \" text\";\nreturn a;"
+	to := "String a = \"a long text\";\nreturn a;"
+	carried, ok := carryLines(from, to, compiler.LineMap{key: {5: 1, 6: 4}})
+	if !ok || carried[key][5] != 1 || carried[key][6] != 2 {
+		t.Errorf("carried %v (%v), want 5 at 1 and 6 at 2", carried, ok)
+	}
+	if carried, ok := carryLines("return a;", "return b;", compiler.LineMap{key: {5: 1}}); ok {
+		t.Errorf("a different text carried %v", carried)
+	}
+	keys := []compiler.MethodKey{key}
+	if lines := carriedOver("/*@0:5*/ return a;", "return a;", keys); lines[key][5] != 1 {
+		t.Errorf("the same text carried %v, want 5 at 1", lines)
+	}
+	if lines := carriedOver("/*@0:5*/ return b;", "return a;", keys); len(lines) != 0 {
+		t.Errorf("a different text carried %v, want nothing", lines)
+	}
+}

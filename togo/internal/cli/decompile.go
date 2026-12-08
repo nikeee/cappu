@@ -62,7 +62,11 @@ func DecompileToSourceWith(b []byte, siblings compiler.Siblings) (string, error)
 //
 // The text is DecompileToSourceWith's. The markers the lines are read from
 // are comments, which the formatter counts where it wraps a line, so the
-// marked text is laid out on its own and its lines carried over.
+// marked text is laid out on its own and its lines carried over. Where they
+// cannot be - the marked text does not format, or not to the same tokens -
+// the text is still DecompileToSourceWith's, and the map is empty: a line it
+// cannot place is better left out than shown on a text that is not the one
+// `cappu decompile` prints.
 func DecompileToSourceMapped(b []byte, siblings compiler.Siblings) (string, compiler.LineMap, error) {
 	marked, keys, err := compiler.DecompileMarked(b, siblings)
 	if err != nil {
@@ -75,13 +79,20 @@ func DecompileToSourceMapped(b []byte, siblings compiler.Siblings) (string, comp
 	}
 	formattedMarked, err := format.FormatSource(marked, format.FormatOptions{}, "")
 	if err != nil {
-		return source, lines, nil
+		return formatted, compiler.LineMap{}, nil
 	}
+	return formatted, carriedOver(formattedMarked, formatted, keys), nil
+}
+
+// carriedOver is the map of the marked text, formatted, carried over to the
+// plain one: empty where the two differ in more than their layout.
+func carriedOver(formattedMarked, formatted string, keys []compiler.MethodKey) compiler.LineMap {
 	laidOut, laidOutLines := compiler.ExtractLineMarkers(formattedMarked, keys)
-	if carried, ok := carryLines(laidOut, formatted, laidOutLines); ok {
-		return formatted, carried, nil
+	carried, ok := carryLines(laidOut, formatted, laidOutLines)
+	if !ok {
+		return compiler.LineMap{}
 	}
-	return laidOut, laidOutLines, nil
+	return carried
 }
 
 // carryLines moves the lines of from to the lines of to, the same text with
