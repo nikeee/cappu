@@ -111,10 +111,12 @@ func (s *Session) frameSource(classID uint64, fqcn string) (src *dap.Source, lib
 
 // isTextClass reports whether the loaded class is the class file of its name
 // that the decompiled text src was decompiled from, or written in: whether
-// each of the file's methods with code has, as loaded, the same code length
-// and line table. A class of the same name from another class loader can be
-// another class, whose lines are not the text's; the same bytes are the same
-// class. Caller holds s.mu.
+// each of the file's methods with code has, as loaded, the same lines in the
+// order of its code. A class of the same name from another class loader can
+// be another class, whose lines are not the text's; the same bytes are the
+// same class, and so is one a java agent instruments (JaCoCo, an inline mock
+// maker, an APM agent), which moves the code but not its lines. Caller holds
+// s.mu.
 func (s *Session) isTextClass(src *librarySource, classID uint64) bool {
 	if same, ok := s.textClasses[classID]; ok {
 		return same
@@ -128,9 +130,10 @@ func (s *Session) isTextClass(src *librarySource, classID uint64) bool {
 	return same
 }
 
-// hasCodeOf reports whether the loaded class has the code of the class file b
-// (isTextClass). A method without a line table as loaded (ABSENT_INFORMATION)
-// is the file's when the file's has none either. Caller holds s.mu.
+// hasCodeOf reports whether the loaded class has the methods of the class
+// file b with their lines (isTextClass). A method without a line table as
+// loaded (ABSENT_INFORMATION) is the file's when the file's has none either.
+// Caller holds s.mu.
 func (s *Session) hasCodeOf(classID uint64, b []byte) bool {
 	cf, err := compiler.ReadClassFile(b)
 	if err != nil {
@@ -149,23 +152,25 @@ func (s *Session) hasCodeOf(classID uint64, b []byte) bool {
 		if i < 0 {
 			return false
 		}
-		lines := fileLines(code)
-		lt, err := jdwp.MethodLineTableCmd(s.client, classID, loaded[i].MethodID)
-		if err != nil {
-			if len(lines) > 0 {
-				return false
-			}
-			continue
-		}
-		if lt.End != uint64(len(code.Code)-1) || !slices.Equal(sortedLines(lt.Lines), lines) {
+		if !slices.Equal(lineOrder(s.lineTable(classID, loaded[i].MethodID)), lineOrder(fileLines(code))) {
 			return false
 		}
 	}
 	return true
 }
 
+// lineOrder is the lines of a line table in the order of the code (sorted by
+// code index, without duplicate entries), not where they start in it.
+func lineOrder(table []jdwp.LineTableEntry) []int32 {
+	var lines []int32
+	for _, e := range sortedLines(table) {
+		lines = append(lines, e.LineNumber)
+	}
+	return lines
+}
+
 // fileLines is the LineNumberTable of a method's code in a class file (JVMS
-// 4.7.12), sorted, without duplicates.
+// 4.7.12).
 func fileLines(code *compiler.Code) []jdwp.LineTableEntry {
 	var lines []jdwp.LineTableEntry
 	for _, a := range code.Attributes {
@@ -177,7 +182,7 @@ func fileLines(code *compiler.Code) []jdwp.LineTableEntry {
 			lines = append(lines, jdwp.LineTableEntry{LineCodeIndex: uint64(binary.BigEndian.Uint16(row)), LineNumber: int32(binary.BigEndian.Uint16(row[2:]))})
 		}
 	}
-	return sortedLines(lines)
+	return lines
 }
 
 // sortedLines is a line table sorted by code index and line, without

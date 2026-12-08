@@ -315,6 +315,69 @@ func TestTextLine(t *testing.T) {
 	}
 }
 
+// runClass is a class file of lib/Flow whose one method, run(I)I, has code of
+// length bytes and a LineNumberTable of rows of a start index and a line.
+func runClass(length int, rows ...[2]int) []byte {
+	u2 := func(b []byte, v int) []byte { return binary.BigEndian.AppendUint16(b, uint16(v)) }
+	u4 := func(b []byte, v int) []byte { return binary.BigEndian.AppendUint32(b, uint32(v)) }
+	b := u2([]byte{0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 52}, 9)
+	// 1 lib/Flow, 2 its class, 3 java/lang/Object, 4 its class, 5 to 8 the
+	// method's name and descriptor and the attributes' names.
+	for i, name := range []string{"lib/Flow", "", "java/lang/Object", "", "run", "(I)I", "Code", "LineNumberTable"} {
+		if name == "" {
+			b = u2(append(b, 7), i) // CONSTANT_Class of the one before
+		} else {
+			b = append(u2(append(b, 1), len(name)), name...)
+		}
+	}
+	b = u2(u2(u2(u2(u2(b, 0x21), 2), 4), 0), 0) // flags, this, super, no interfaces or fields
+	lines := u2(nil, len(rows))
+	for _, r := range rows {
+		lines = u2(u2(lines, r[0]), r[1])
+	}
+	b = u2(u2(u2(u2(u2(b, 1), 0x9), 5), 6), 1) // one public static method run(I)I, one attribute
+	b = u4(u2(b, 7), 8+length+4+6+len(lines))
+	b = append(u4(u2(u2(b, 2), 2), length), make([]byte, length)...)
+	b = u2(u2(b, 0), 1) // no exception handlers, one attribute
+	b = append(u4(u2(b, 8), len(lines)), lines...)
+	return u2(b, 0)
+}
+
+// A java agent (JaCoCo, an inline mock maker, an APM agent) rewrites the code
+// of the classes it instruments, not their lines: such a class is still the
+// decompiled one. One whose lines differ is another class.
+func TestTextClassUnderAnAgent(t *testing.T) {
+	file := runClass(8, [2]int{0, 5}, [2]int{4, 6}, [2]int{6, 7})
+	for _, c := range []struct {
+		name  string
+		lines []jdwp.LineTableEntry // as loaded; none for ABSENT_INFORMATION
+		want  bool
+	}{
+		{"the file's", []jdwp.LineTableEntry{{LineCodeIndex: 0, LineNumber: 5}, {LineCodeIndex: 4, LineNumber: 6}, {LineCodeIndex: 6, LineNumber: 7}}, true},
+		{"instrumented", []jdwp.LineTableEntry{{LineCodeIndex: 15, LineNumber: 7}, {LineCodeIndex: 3, LineNumber: 5}, {LineCodeIndex: 9, LineNumber: 6}}, true},
+		{"another version", []jdwp.LineTableEntry{{LineCodeIndex: 0, LineNumber: 5}, {LineCodeIndex: 4, LineNumber: 6}, {LineCodeIndex: 6, LineNumber: 6}, {LineCodeIndex: 8, LineNumber: 7}}, false},
+		{"lines in another order", []jdwp.LineTableEntry{{LineCodeIndex: 0, LineNumber: 5}, {LineCodeIndex: 4, LineNumber: 7}, {LineCodeIndex: 6, LineNumber: 6}}, false},
+		{"no line table", nil, false},
+	} {
+		s, _ := attachedSession(t)
+		s.methodsCache[1] = []jdwp.MethodInfo{{MethodID: 2, Name: "run", Signature: "(I)I"}}
+		s.lineTables[[2]uint64{1, 2}] = c.lines
+		if got := s.hasCodeOf(1, file); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+	s, _ := attachedSession(t)
+	s.methodsCache[1] = []jdwp.MethodInfo{{MethodID: 2, Name: "run", Signature: "(I)I"}}
+	s.lineTables[[2]uint64{1, 2}] = nil
+	if !s.hasCodeOf(1, runClass(8)) {
+		t.Error("a method without lines, loaded without a line table: not the file's")
+	}
+	s.methodsCache[1] = []jdwp.MethodInfo{{MethodID: 2, Name: "run", Signature: "(J)I"}}
+	if s.hasCodeOf(1, runClass(8)) {
+		t.Error("a class without the file's run(I)I: the file's")
+	}
+}
+
 // A bridge method's line is the class's, not a statement's: a breakpoint in a
 // decompiled text does not bind in one, whatever line of the text the map
 // puts it on.

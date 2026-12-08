@@ -810,12 +810,14 @@ stay byte-comparable, like the LSP pair.
 - **A decompiled text is the class file's it was decompiled from, not every
   class of that name.** Another class loader can load other code under it:
   `isTextClass` checks that each method with code of the class file is there
-  as loaded, by name and signature, with `LineTable.End` one below its code
-  length and the same line table (sorted, without duplicates); a method JDWP
-  has no table for (ABSENT_INFORMATION) matches only one without a
-  LineNumberTable. A class that fails gets no source for its frames (the
-  reference is kept per class) and `bindClasses` skips it; the same bytes in
-  two loaders pass in both.
+  as loaded, by name and signature, with the same lines in the order of the
+  code (`lineOrder`: the line table sorted by code index, without duplicate
+  entries); a method JDWP has no table for (ABSENT_INFORMATION) matches only
+  one without a LineNumberTable. Not the code indexes or the code length: a
+  java agent that instruments the class (JaCoCo, an inline mock maker, an APM
+  agent) moves the code, not its lines. A class that fails gets no source for
+  its frames (the reference is kept per class) and `bindClasses` skips it;
+  the same bytes in two loaders pass in both.
 - **`setBreakpoints` answers one `Breakpoint` per requested one**, which DAP
   pairs by index: a request that cannot bind any (a `-sources.jar` or
   `src.zip` text, an unknown `sourceReference`, a `source.name` that is not

@@ -5,9 +5,16 @@ package dapserver
 // lines of that text.
 
 import (
+	"encoding/json"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/nikeee/cappu/internal/config"
+	"github.com/nikeee/cappu/internal/install"
+	"github.com/nikeee/cappu/internal/packages"
 )
 
 // The comment lines put the class's own lines apart from the decompiled
@@ -233,13 +240,15 @@ public class Flow {
 }
 `
 
-// Another version of Flow: line 6 has code too, other code.
+// Another version of Flow, with other lines: line 6 has other code, and it
+// returns on line 8, not 7.
 const otherFlowSource = `package lib;
 
 public class Flow {
   public static int run(int n) {
     int acc = n * 2000 + n;
     try { throw new IllegalStateException(); } catch (IllegalStateException e) { acc += 3; }
+
     return acc;
   }
 }
@@ -320,4 +329,93 @@ func TestDebugDecompiledOtherLoadersLive(t *testing.T) {
 		t.Errorf("output = %q", out)
 	}
 	d.request(t, "disconnect", nil)
+}
+
+const agentMain = `package app;
+
+public class M {
+  public static void main(String[] a) {
+    System.out.println("done " + lib.Flaky.run(7));
+  }
+}
+`
+
+const flakySource = `package lib;
+
+public class Flaky {
+  public static int run(int n) {
+    int acc = n * 2;
+    try { throw new IllegalStateException(); } catch (IllegalStateException e) { acc += 5; }
+    acc += 3;
+    return acc;
+  }
+}
+`
+
+// A class that a java agent instruments (JaCoCo's here, when the package
+// store has it) has other code than its class file but the same lines: its
+// frames show the decompiled text, and a breakpoint in the text binds in it.
+func TestDebugDecompiledUnderAnAgentLive(t *testing.T) {
+	agent, _ := install.StorePathFor(packages.NewCoordinates("org.jacoco", "org.jacoco.agent", "0.8.12").WithClassifier("runtime"))
+	if !fileExists(agent) {
+		t.Skip("the package store has no JaCoCo 0.8.12 agent")
+	}
+	project, err := config.Load("", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, _ := os.ReadFile(filepath.Join((&Session{cfg: project}).jdkHome(), "release"))
+	if m := javaVersionRe.FindSubmatch(release); m == nil || javaMajor(string(m[1])) > 23 {
+		t.Skip("JaCoCo 0.8.12 reads the class files of Java 23 at most")
+	}
+	cfg, err := json.Marshal(map[string]any{"runOptions": map[string]any{"jvmArgs": []string{"-javaagent:" + agent + "=destfile=" + filepath.Join(t.TempDir(), "jacoco.exec")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CAPPU_PACKAGE_STORE", t.TempDir())
+	d, dir := startFiles(t, map[string]string{
+		"cappu.json":               string(cfg),
+		"src/main/java/app/M.java": agentMain,
+		"cappu-lock.json": `{ "version": 2, "roots": {}, "packages": [
+  { "coordinates": { "groupId": "com.example", "artifactId": "flaky", "version": "1.0" }, "source": "maven-central", "sha256": "" }
+] }`,
+	}, nil)
+	writeFiles(t, dir, map[string]string{".cappu/lib/classes/flaky-1.0.jar": string(libraryJar(t, "lib/Flaky", flakySource))})
+	d.request(t, "setExceptionBreakpoints", map[string]any{"filters": []string{"caught"}})
+	launch := d.request(t, "launch", map[string]any{})
+	if launch["success"] != true {
+		t.Fatalf("launch failed: %v", launch["message"])
+	}
+	d.request(t, "configurationDone", nil)
+
+	threadID, top := d.stoppedTop(t)
+	source, _ := top["source"].(map[string]any)
+	if top["reason"] != "exception" || top["name"] != "lib.Flaky.run" || source["origin"] != "decompiled" {
+		t.Fatalf("%v in %v with source %v, want an exception in lib.Flaky.run, decompiled", top["reason"], top["name"], source)
+	}
+	text := d.sourceText(t, source)
+	line := textLine(t, text, "acc += 3;")
+	resp := d.request(t, "setBreakpoints", map[string]any{"source": source, "breakpoints": []map[string]any{{"line": line}}})
+	if b := resp["body"].(map[string]any)["breakpoints"].([]any)[0].(map[string]any); b["verified"] != true {
+		t.Fatalf("breakpoint at line %d: %v", line, b)
+	}
+	d.request(t, "setExceptionBreakpoints", map[string]any{"filters": []string{}})
+	d.request(t, "continue", map[string]any{"threadId": threadID})
+	_, top = d.stoppedTop(t)
+	if top["reason"] != "breakpoint" || top["name"] != "lib.Flaky.run" || int(top["line"].(float64)) != line {
+		t.Errorf("%v at %v line %v, want the breakpoint in lib.Flaky.run line %d", top["reason"], top["name"], top["line"], line)
+	}
+	d.runToEnd(t, threadID)
+	if out := d.output(); !strings.Contains(out, "done 22") {
+		t.Errorf("output = %q", out)
+	}
+	d.request(t, "disconnect", nil)
+}
+
+// javaMajor is the major version of a Java version: 21 for "21.0.5", 25 for
+// "25-ea".
+func javaMajor(version string) int {
+	major, _, _ := strings.Cut(javaVersion(version), ".")
+	n, _ := strconv.Atoi(major)
+	return n
 }

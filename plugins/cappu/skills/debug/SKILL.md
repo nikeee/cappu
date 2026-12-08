@@ -271,9 +271,10 @@ are the text's:
   line changes or it leaves the frame: a statement the text writes on one line
   is one step.
 - A class of the text's name that another class loader loads is the text's
-  only when its code is that of the class file the text was decompiled from
-  (each method's code length and line table): otherwise its frames have no
-  `source` and the text's breakpoints do not bind in it.
+  only when its methods have the lines of the class file the text was
+  decompiled from, in the same order (a java agent such as JaCoCo moves the
+  code, not the lines): otherwise its frames have no `source` and the text's
+  breakpoints do not bind in it.
 
 Breakpoints cannot be set in a `-sources.jar` or `src.zip` text: each one asked
 for comes back `verified: false` with a `message`, as do those for a
