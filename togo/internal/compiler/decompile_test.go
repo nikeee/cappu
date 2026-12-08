@@ -1692,9 +1692,10 @@ func TestDecompileKeepsANullStoreInItsVariable(t *testing.T) {
 // one beside it) means source cast it, and the cast is written back. On a
 // method of a call's result the `Object` is as likely a generic `T`, where the
 // cast would not compile against the parameterized type and its absence may
-// take another overload: that is a refusal. The receiver has to be the call's
-// own, not whatever a static call's arguments happen to sit on, and not a
-// `new`, which names its type arguments itself.
+// take another overload: the receiver is cast to the raw class the call names,
+// whose members are erased, so `(Object) null` is what they take (#75). The
+// receiver has to be the call's own, not whatever a static call's arguments
+// happen to sit on, and not a `new`, which names its type arguments itself.
 const nullArgSource = `import java.util.Optional;
 public class NullArg {
   static String v() { return String.valueOf((Object) null); }
@@ -1739,14 +1740,16 @@ func TestDecompileCastsANullArgumentOnlyWhereAnOverloadWouldTakeIt(t *testing.T)
 		"return use(foo(), String.valueOf((Object) null));",
 		"return foo() + String.valueOf((Object) null);",
 		"return new NullArg().bar((Object) null);",
+		"return ((Optional) arg0.find(\"k\")).orElse((Object) null);",
+		"return ((StringBuilder) arg0.append(foo())).append((Object) null).toString();",
+		"return ((NullArg) make()).bar((Object) null);",
 	} {
 		if !strings.Contains(source, want) {
 			t.Errorf("expected %q:\n%s", want, source)
 		}
 	}
-	// direct, underAppend and onCall: a null to a method of a call's result.
-	if count := strings.Count(source, "/* cappu: a null argument to a method of a call's result"); count != 3 {
-		t.Errorf("expected three refusals, got %d:\n%s", count, source)
+	if strings.Contains(source, "cappu:") {
+		t.Errorf("expected no refusal:\n%s", source)
 	}
 	again := filepath.Join(dir, "again")
 	compileWithJavacOn(t, again, "NullArg", source, dir)
@@ -1754,13 +1757,14 @@ func TestDecompileCastsANullArgumentOnlyWhereAnOverloadWouldTakeIt(t *testing.T)
   public static void main(String[] x) {
     System.out.println(NullArg.v() + " " + NullArg.o(java.util.Optional.empty()) + " " + NullArg.w() + " " + NullArg.s()
       + " " + NullArg.chained(java.util.Map.of("k", java.util.Optional.of("v"))) + " " + NullArg.underStatic() + " " + NullArg.underConcat()
-      + " " + new NullArg().onNew());
+      + " " + new NullArg().onNew() + " " + NullArg.direct(k -> java.util.Optional.empty()) + " " + NullArg.underAppend(new StringBuilder())
+      + " " + new NullArg().onCall());
   }
 }`
 	compileWithJavacOn(t, dir, "NullArgDriver", driver, dir)
 	expected := runJava(t, dir, "NullArgDriver")
 	actual := runJava(t, again+string(os.PathListSeparator)+dir, "NullArgDriver")
-	if actual != expected || actual != "null null null 1 v fnull fnull O\n" {
+	if actual != expected || actual != "null null null 1 v fnull fnull O null fnull O\n" {
 		t.Errorf("the decompiled class runs differently: %q vs %q", actual, expected)
 	}
 }

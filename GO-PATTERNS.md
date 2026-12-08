@@ -1151,6 +1151,14 @@ otherwise show up as new errors in the sweep. `writtenInPart` refuses such a
 body whole: one that names anything but the class itself by a `$` name, or
 passes a lambda or method reference without its interface.
 
+The same bar holds for any rule that writes what used to be refused, since
+the bodies it lets through bring every gap they hold into the sweep. A null
+argument to a method of a call's result is written with the receiver cast to
+its raw class (`ClassFile.rawReceivers`) only in a second pass of a body the
+first pass refused for exactly that, and only when that pass writes the body
+whole and `writtenInPart` lets it through; otherwise the first pass's refusal
+stands. A body the first pass writes is never touched.
+
 ## Line mapping: markers in comments, carried over the formatter
 
 A debugger speaks the lines of the LineNumberTable of one method; the

@@ -4254,15 +4254,19 @@ func (d *bodyDecompiler) declaredInThisFile(owner, name, descriptor string) bool
 // receiver has the parameterized type the real class gives it, and a generic
 // `T` there erases to `Object` in the descriptor but is not one to javac, so
 // the cast would not compile; without it another overload may be taken. That
-// is a refusal. A `new` is no such receiver: the allocation names its type
+// is a refusal, unless the pass casts such a receiver to the raw class the
+// call names (ClassFile.rawReceivers), whose members are erased as the
+// descriptor is. A `new` is no such receiver: the allocation names its type
 // arguments itself.
 func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiver bool) ([]string, error) {
 	params := parameterSlots(descriptor, true)
 	receiverIsCall := false
-	if at := len(d.stack) - len(params) - 1; hasReceiver && at >= 0 {
-		receiver := d.stack[at]
+	receiverAt := len(d.stack) - len(params) - 1
+	if hasReceiver && receiverAt >= 0 {
+		receiver := d.stack[receiverAt]
 		receiverIsCall = receiver.Effects && receiver.Pending == 0 && !strings.HasPrefix(receiver.Text, "new ")
 	}
+	rawReceiver := false
 	args := make([]string, len(params))
 	for i := len(params) - 1; i >= 0; i-- {
 		value, err := d.pop()
@@ -4305,7 +4309,10 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 		// with a `String` overload alongside it also re-resolves. Closing it needs
 		// the callee's other overloads, which live outside this class file.
 		if text == "null" && target == "java.lang.Object" && receiverIsCall {
-			return nil, bail("a null argument to a method of a call's result")
+			if !d.classFile.rawReceivers || isAnonymousOrLocal(owner) || d.stack[receiverAt].Shared != 0 {
+				return nil, bail(nullArgumentOfACall)
+			}
+			rawReceiver = true
 		}
 		if narrows || (text == "null" && target == "java.lang.Object") {
 			text = "(" + sourceTypeText(target, d.self()) + ") " + text
@@ -4320,8 +4327,19 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 		}
 		args[i] = text
 	}
+	if rawReceiver {
+		receiver := d.stack[len(d.stack)-1]
+		ownerType := typeName(owner, d.self())
+		receiver.Text = "(" + ownerType + ") " + at(receiver, precUnary)
+		receiver.Prec, receiver.Type = precUnary, ownerType
+		d.stack[len(d.stack)-1] = receiver
+	}
 	return args, nil
 }
+
+// nullArgumentOfACall is the refusal of a null argument to a method of a
+// call's result, which a pass with raw receivers may write after all.
+const nullArgumentOfACall = "a null argument to a method of a call's result"
 
 // intLiteralText matches a rendered int constant, which is what may need a cast.
 var intLiteralText = regexp.MustCompile(`^-?\d+$`)
@@ -11643,8 +11661,21 @@ func methodParts(method Member, classFile *ClassFile, reserved map[string]bool) 
 	}
 	body, reached, chainCall, err := decompileBody(classFile, code, instructions, locals, localTable, method, isStatic, marks, nil)
 	reconstructed = true
+	// A null argument to a method of a call's result is written with the
+	// receiver cast to its raw class, where the whole body comes out that way.
+	// It may then lean on what the receiver's type arguments said, or on names
+	// javac made up, which the refusal had kept out of the text: it is held to
+	// what a body written around a part is held to, or the refusal stands.
+	var reason *notDecompilable
+	if errors.As(err, &reason) && reason.reason == nullArgumentOfACall {
+		classFile.rawReceivers = true
+		raw, rawReached, rawChain, rawErr := decompileBody(classFile, code, instructions, methodLocals(), localTable, method, isStatic, marks, nil)
+		classFile.rawReceivers = false
+		if rawErr == nil {
+			body, reached, chainCall, err = raw, rawReached, rawChain, nil
+		}
+	}
 	if err != nil {
-		var reason *notDecompilable
 		if !errors.As(err, &reason) {
 			return nil, nil, false, err
 		}
@@ -11814,7 +11845,7 @@ func decompileBody(
 			}
 		}
 	}
-	if len(cuts) > 0 {
+	if len(cuts) > 0 || classFile.rawReceivers {
 		if err := d.writtenInPart(body); err != nil {
 			return nil, nil, "", err
 		}
