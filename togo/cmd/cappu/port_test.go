@@ -10,10 +10,12 @@ import (
 	"time"
 )
 
-// `cappu dap --port` listens on the loopback interface only: whoever connects
-// first gets a session that launches programs and evaluates expressions in
-// them, without authentication, which must not be open to the network.
-func TestDapPortListensOnLoopbackOnly(t *testing.T) {
+// `cappu dap --port` and `cappu lsp --port` listen on the loopback interface
+// only: whoever connects first gets a session without authentication, which
+// launches programs and evaluates expressions in them (dap) or reads the
+// project at any rootUri it is given (lsp), and must not be open to the
+// network.
+func TestPortsListenOnLoopbackOnly(t *testing.T) {
 	var other net.IP
 	addrs, _ := net.InterfaceAddrs()
 	for _, addr := range addrs {
@@ -25,7 +27,17 @@ func TestDapPortListensOnLoopbackOnly(t *testing.T) {
 	if other == nil {
 		t.Skip("no IPv4 address besides loopback")
 	}
-	cmd := exec.Command(cappu(t), "dap", "-p", "0")
+	for _, command := range []string{"dap", "lsp"} {
+		listensOnLoopbackOnly(t, command, other)
+	}
+}
+
+// listensOnLoopbackOnly checks that `cappu <command> -p 0` refuses a
+// connection on other, an address of this machine, and takes one on
+// 127.0.0.1.
+func listensOnLoopbackOnly(t *testing.T, command string, other net.IP) {
+	t.Helper()
+	cmd := exec.Command(cappu(t), command, "-p", "0")
 	cmd.Dir = t.TempDir()
 	cmd.Env = childEnv()
 	stderr, err := cmd.StderrPipe()
@@ -41,16 +53,16 @@ func TestDapPortListensOnLoopbackOnly(t *testing.T) {
 	})
 	line, err := bufio.NewReader(stderr).ReadString('\n')
 	var port int
-	if _, serr := fmt.Sscanf(line, "cappu dap listening on port %d", &port); err != nil || serr != nil {
+	if _, serr := fmt.Sscanf(line, "cappu "+command+" listening on port %d", &port); err != nil || serr != nil {
 		t.Fatalf("stderr %q (%v), want the port", line, err)
 	}
 	if conn, err := net.DialTimeout("tcp", net.JoinHostPort(other.String(), strconv.Itoa(port)), 5*time.Second); err == nil {
 		_ = conn.Close()
-		t.Fatalf("cappu dap took a connection on %s", other)
+		t.Fatalf("cappu %s took a connection on %s", command, other)
 	}
 	conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 5*time.Second)
 	if err != nil {
-		t.Fatalf("cappu dap takes no connection on 127.0.0.1: %v", err)
+		t.Fatalf("cappu %s takes no connection on 127.0.0.1: %v", command, err)
 	}
 	_ = conn.Close()
 }

@@ -388,7 +388,7 @@ func (*cleanCmd) Run(a *appState) error {
 }
 
 type lspCmd struct {
-	Port string `short:"p" placeholder:"<port>" help:"Listen on a TCP port instead of stdio"`
+	Port string `short:"p" placeholder:"<port>" help:"Listen on a TCP port of 127.0.0.1 instead of stdio"`
 }
 
 func (c *lspCmd) Run(a *appState) error {
@@ -399,7 +399,7 @@ func (c *lspCmd) Run(a *appState) error {
 		return err
 	}
 	if c.Port != "" {
-		conn, cerr := acceptOne("lsp", "", c.Port)
+		conn, cerr := acceptOne("lsp", c.Port)
 		if cerr != nil {
 			return cerr
 		}
@@ -410,17 +410,19 @@ func (c *lspCmd) Run(a *appState) error {
 }
 
 // acceptOne validates the port like the TS build (exit 2 on a non-numeric or
-// out-of-range value), listens on host (all interfaces when empty), announces
-// the bound port on stderr (so -p 0 is usable), and returns the first
-// accepted connection (one session per process). Mirrors src/cli/lsp.ts /
-// dap.ts.
-func acceptOne(name, host, portArg string) (net.Conn, error) {
+// out-of-range value), listens on 127.0.0.1 only, announces the bound port on
+// stderr (so -p 0 is usable), and returns the first accepted connection (one
+// session per process). Mirrors src/cli/lsp.ts / dap.ts. Loopback only: the
+// first connection gets a session without authentication, which reads the
+// project at any rootUri it names (lsp) or launches programs and evaluates
+// expressions in them (dap).
+func acceptOne(name, portArg string) (net.Conn, error) {
 	port, perr := strconv.Atoi(portArg)
 	if perr != nil || port < 0 || port > 65535 {
 		fmt.Fprintf(os.Stderr, "cappu: invalid port '%s'\n", portArg)
 		return nil, cmdErr(2)
 	}
-	ln, lerr := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	ln, lerr := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	if lerr != nil {
 		fmt.Fprintln(os.Stderr, "cappu:", lerr)
 		return nil, cmdErr(1)
@@ -469,9 +471,7 @@ func (*mcpCmd) Run(a *appState) error {
 
 // The debug adapter (cli/dap.ts, services/dap/) compiles the project with debug
 // info, launches its mainClass under JDWP, and bridges the Debug Adapter
-// Protocol to JDWP over stdio (or --port TCP). Mirrors lspCmd, but listens on
-// 127.0.0.1 only: the first connection gets a session that launches programs
-// and evaluates expressions in them, without authentication.
+// Protocol to JDWP over stdio (or --port TCP, on 127.0.0.1). Mirrors lspCmd.
 type dapCmd struct {
 	Port string `short:"p" placeholder:"<port>" help:"Listen on a TCP port of 127.0.0.1 instead of stdio"`
 }
@@ -484,7 +484,7 @@ func (c *dapCmd) Run(a *appState) error {
 	var in io.Reader = os.Stdin
 	var out io.Writer = os.Stdout
 	if c.Port != "" {
-		conn, cerr := acceptOne("dap", "127.0.0.1", c.Port)
+		conn, cerr := acceptOne("dap", c.Port)
 		if cerr != nil {
 			return cerr
 		}

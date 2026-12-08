@@ -103,9 +103,7 @@ _cappu() {
             '--out[write a file per class into this directory]:directory:_files -/' \
             '--release[Java release a multi-release jar is read as]:release: ' \
             '*:class file or jar:_files -g "*.(class|jar)"' && ret=0 ;;
-        lsp)
-          _arguments $common '(-p --port)'{-p,--port}'[listen on a TCP port]:port: ' && ret=0 ;;
-        dap)
+        lsp|dap)
           _arguments $common '(-p --port)'{-p,--port}'[listen on a TCP port of 127.0.0.1]:port: ' && ret=0 ;;
         bsp)
           _arguments $common '--install[write the .bsp/cappu.json connection file]' && ret=0 ;;
