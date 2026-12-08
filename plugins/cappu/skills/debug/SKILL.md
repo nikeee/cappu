@@ -222,11 +222,12 @@ drops it.
 A frame of the project's own code has `source { name, path }`: the file in
 the `sourcePaths`, `src/test/java` or what the annotation processors generated
 (`.cappu/generated-sources/sources`, for the tests `generated-sources` in
-`.cappu/test-build` or `.cappu/debug-build/test-build`), also a file outside its package's
-directory; a project class whose file is gone has no `source`. A frame whose
-class is not the project's (a dependency, the JDK) has `source { name, sourceReference, presentationHint:
-"deemphasize" }` and no `path`; a decompiled one also has `origin:
-"decompiled"`. `source { sourceReference }` answers `content` (and
+`.cappu/test-build` or `.cappu/debug-build/test-build`), also a file outside
+its package's directory; a project class whose file is gone has no `source`.
+A frame whose class is not the project's (a dependency, the JDK) has
+`source { name, sourceReference, presentationHint: "deemphasize" }` and no
+`path`; a decompiled one also has `origin: "decompiled"`.
+`source { sourceReference }` answers `content` (and
 `mimeType: "text/x-java"`):
 
 - a dependency's `-sources.jar` when the package store already holds it (the
@@ -245,8 +246,10 @@ cannot know for sure:
   machine (`localhost`, a loopback address), then the project's `cappu test`
   class path, which stands in for the rest (a VM in a container behind a
   forwarded port, or behind an ssh tunnel, has paths that are not ours). Of
-  the jars holding a class, the first whose package has a `-sources.jar` gives
-  the text, so a fat jar the VM runs does not hide the project's own.
+  the jars holding the same class as the first (which it loads from; a fat
+  jar copies it unchanged), the first whose package has a `-sources.jar`
+  gives the text, so a fat jar the VM runs does not hide the project's own;
+  another version of the dependency than the project's is decompiled.
 - The JDK: the one cappu would start `java` from, and only when its `release`
   file's `JAVA_VERSION` is the VM's `java.version`; otherwise JDK frames have
   no source, since another JDK's lines differ. A JDK 8 VM has none either way:

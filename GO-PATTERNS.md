@@ -702,28 +702,30 @@ stay byte-comparable, like the LSP pair.
   the text lazily. A class in one of the project's own class directories (the
   debug build's, the test launch's, `cappu test`'s and `cappu run`'s, compared
   with symlinks resolved) is never decompiled: when its file is not found it
-  has no source, not a stand-in with other lines. After an attach the class path is the entries of
-  the VM's (`VirtualMachine.ClassPaths`, relative entries below its
-  `user.dir`) that exist here when the host is a loopback one, which a
-  container's forwarded port or an ssh tunnel also is, then the project's test
-  class path; every jar holding a class is asked for a sources jar before the
-  first is decompiled, as a fat jar maps to no package; and the adapter's JDK
-  serves JDK sources only when its `release` file's `JAVA_VERSION` is the
-  version `VirtualMachine.Version` reports, which is `java.version`, not
-  `java.vm.version` (both cut at the first `+` or `-`). JDK 8 has neither
-  `lib/src.zip` nor `jmods/`: its frames get no source. The class's jar comes
-  from an index of every class-path jar's entries, built once
-  (`zip.OpenReader` reads only the central directory), not from opening jars
-  per frame. A jar maps to its locked package
-  by the path `cappu install` gives it, the package to its sources jar by
-  `install.StorePathFor` with the `sources` classifier; nothing is fetched. A
-  JDK's `src.zip` keeps each file below its module's directory since JDK 9, so
-  its entries are indexed by the path after a dot-named first segment. The
-  class reader and the decompiler run on whatever a jar holds, and `dap.Conn`
-  recovers no handler's panic: one while reading the text is the `source`
-  request's error, one while finding it (in `stackTrace`) means no source
-  (`recover` in `librarySource.read` and `findLibrarySource`), as in the MCP
-  `decompile` tool.
+  has no source, not a stand-in with other lines. After an attach the class
+  path is the entries of the VM's (`VirtualMachine.ClassPaths`, relative
+  entries below its `user.dir`) that exist here when the host is a loopback
+  one, which a container's forwarded port or an ssh tunnel also is, then the
+  project's test class path. The first jar holding a class is the one it
+  loads from; a later jar's sources jar serves only when that jar's entry for
+  the class has the first's CRC32 (a fat jar copies the class unchanged,
+  another version of the dependency does not), else the first jar's class is
+  decompiled. The adapter's JDK serves JDK sources only when its `release`
+  file's `JAVA_VERSION` is the version `VirtualMachine.Version` reports,
+  which is `java.version`, not `java.vm.version` (both cut at the first `+`
+  or `-`). JDK 8 has neither `lib/src.zip` nor `jmods/`: its frames get no
+  source. The class's jars come from an index of every class-path jar's
+  entries and their CRC32s, built once (`zip.OpenReader` reads only the
+  central directory), not from opening jars per frame. A jar maps to its
+  locked package by the path `cappu install` gives it, the package to its
+  sources jar by `install.StorePathFor` with the `sources` classifier;
+  nothing is fetched. A JDK's `src.zip` keeps each file below its module's
+  directory since JDK 9, so its entries are indexed by the path after a
+  dot-named first segment. The class reader and the decompiler run on
+  whatever a jar holds, and `dap.Conn` recovers no handler's panic: one while
+  reading the text is the `source` request's error, one while finding it (in
+  `stackTrace`) means no source (`recover` in `librarySource.read` and
+  `findLibrarySource`), as in the MCP `decompile` tool.
 - **`ThreadReference.Frames` rejects a range past the stack** (INVALID_INDEX, INVALID_LENGTH),
   so `stackTrace` paging asks `FrameCount` first and clamps `startFrame` /
   `levels` to it; the count is also `totalFrames`.

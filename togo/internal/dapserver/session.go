@@ -197,7 +197,7 @@ type Session struct {
 	// of each top-level class (0 for one without a source) and the source of
 	// each reference, the JDK's src.zip entries and its jmods.
 	classPath        []string
-	classJars        map[string][]string
+	classJars        map[string][]classJar
 	sourceRefByClass map[string]int
 	sourceRefs       []librarySource
 	jdkSources       map[string]string
