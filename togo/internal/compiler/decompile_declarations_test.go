@@ -513,6 +513,24 @@ public class SpInt2 extends java.util.Spliterators.AbstractIntSpliterator implem
   public Object put(String k, Object v) { return v; }
   public String get() { return "b"; }
 }
+`, "Tif.java": `interface TI extends java.util.function.ToIntFunction<Tif> {}
+public class Tif implements TI, java.util.function.Supplier<String> {
+  public int applyAsInt(Tif t) { return 1; }
+  public String get() { return "t"; }
+}
+`, "Leaf.java": `abstract class Node implements java.util.Map.Entry<String, Integer> {}
+public class Leaf extends Node implements Comparable<Leaf> {
+  public String getKey() { return "k"; }
+  public Integer getValue() { return 1; }
+  public Integer setValue(Integer v) { return v; }
+  public int compareTo(Leaf o) { return 0; }
+}
+`, "Em.java": `enum Color { RED }
+class EM extends java.util.EnumMap<Color, String> { EM() { super(Color.class); } }
+public class Em extends EM implements Comparable<Em> {
+  public String put(Color c, String s) { return s; }
+  public int compareTo(Em o) { return 0; }
+}
 `, "PVC.java": `package p;
 public class PVC<C> { String m(C c) { return "pvc"; } }
 `, "PVY.java": `package q;
@@ -558,8 +576,10 @@ public class PVY extends Mid implements G<String> { public String m(String s) { 
 	// and Number has none. A type argument a sibling hands on names the class
 	// the bridge narrows to, or an array of it, by its whole name (Leo, not
 	// eo) - of a library's type, LibF read nowhere; one of the JDK's reaches
-	// a method of its name and parameters only, Supplier<String> no
-	// handle(String). A plain interface's `m(String)` is not generic: it asks
+	// a method of its name and parameters that takes a type variable, as
+	// jdknames.txt lists them (ToIntFunction's applyAsInt, Map.Entry's
+	// setValue, EnumMap's put(Enum, Object) of a bounded type variable), and
+	// no other: Supplier<String> no handle(String). A plain interface's `m(String)` is not generic: it asks
 	// for the bridge to PVB's raw m(Object). Calendar's compareTo takes one
 	// parameter, not Cmp's two, and a package-private m(C) is not inherited
 	// from another package, also through a class of another package between
@@ -576,7 +596,8 @@ public class PVY extends Mid implements G<String> { public String m(String s) { 
 		{"Two", true, "compareTo(Object arg0, Object"}, {"q/PVY", true, "m(Object"},
 		{"S7", false, "m(Object"}, {"W", true, "handle(Object"}, {"p/PX", true, "m(Object"}, {"S8", false, "m(Object"},
 		{"LibUser", false, "run(Object"}, {"LibArr", false, "run(Object"}, {"PI", false, "forEachRemaining(Object"},
-		{"SpInt2", false, "forEachRemaining(Object"}, {"MyB", false, "put(Object"},
+		{"SpInt2", false, "forEachRemaining(Object"}, {"MyB", false, "put(Object"}, {"Tif", false, "applyAsInt(Object"},
+		{"Leaf", false, "setValue(Object"}, {"Em", false, "put(Enum"},
 	} {
 		at = filepath.Join(classes, filepath.FromSlash(one.name)+".class")
 		beside := SiblingsBeside(at, one.name)

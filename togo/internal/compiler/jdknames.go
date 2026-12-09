@@ -27,7 +27,10 @@ import (
 // (one of the same package without it), and the public and protected member
 // classes and fields it declares itself - or takes from a class that is not
 // listed, a superclass internal to the JDK. `java/lang/Object` declares nothing
-// and is left out of every list.
+// and is left out of every list. Then, by name and erased parameters
+// (`compareTo(Ljava/lang/Object;)`), the public and protected instance methods
+// whose generic signature gives a parameter a type variable: a class that
+// overrides one of them with its type arguments has javac write the bridge.
 
 //go:embed jdknames.txt
 var jdkNamesText string
@@ -54,7 +57,7 @@ var jdkNamesNewest = sync.OnceValue(func() int {
 })
 
 type jdkClassNames struct {
-	supers, names []string
+	supers, names, methods []string
 }
 
 var jdkNames = sync.OnceValue(func() map[string]jdkClassNames {
@@ -70,7 +73,14 @@ var jdkNames = sync.OnceValue(func() map[string]jdkClassNames {
 		}
 		fields := strings.Fields(line)
 		name, supers, _ := strings.Cut(fields[0], ":")
-		entry := jdkClassNames{names: fields[1:]}
+		entry := jdkClassNames{}
+		for _, one := range fields[1:] {
+			if strings.Contains(one, "(") {
+				entry.methods = append(entry.methods, one)
+			} else {
+				entry.names = append(entry.names, one)
+			}
+		}
 		if supers != "" {
 			for _, one := range strings.Split(supers, ",") {
 				if !strings.Contains(one, "/") {

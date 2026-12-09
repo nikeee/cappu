@@ -20,17 +20,17 @@ java/awt
  BufferCapabilities$FlipContents BACKGROUND COPIED PRIOR UNDEFINED
  BufferCapabilities:java/lang/Cloneable FlipContents
  Button$AccessibleAWTButton:Component$AccessibleAWTComponent,javax/accessibility/AccessibleAction,javax/accessibility/AccessibleValue
- Button:Component,javax/accessibility/Accessible AccessibleAWTButton
+ Button:Component,javax/accessibility/Accessible AccessibleAWTButton getListeners(Ljava/lang/Class;)
  Canvas$AccessibleAWTCanvas:Component$AccessibleAWTComponent
  Canvas:Component,javax/accessibility/Accessible AccessibleAWTCanvas
  CardLayout:LayoutManager2,java/io/Serializable
  Checkbox$AccessibleAWTCheckbox:Component$AccessibleAWTComponent,java/awt/event/ItemListener,javax/accessibility/AccessibleAction,javax/accessibility/AccessibleValue
- Checkbox:Component,ItemSelectable,javax/accessibility/Accessible AccessibleAWTCheckbox
+ Checkbox:Component,ItemSelectable,javax/accessibility/Accessible AccessibleAWTCheckbox getListeners(Ljava/lang/Class;)
  CheckboxGroup:java/io/Serializable
  CheckboxMenuItem$AccessibleAWTCheckboxMenuItem:MenuItem$AccessibleAWTMenuItem,javax/accessibility/AccessibleAction,javax/accessibility/AccessibleValue
- CheckboxMenuItem:ItemSelectable,MenuItem,javax/accessibility/Accessible AccessibleAWTCheckboxMenuItem
+ CheckboxMenuItem:ItemSelectable,MenuItem,javax/accessibility/Accessible AccessibleAWTCheckboxMenuItem getListeners(Ljava/lang/Class;)
  Choice$AccessibleAWTChoice:Component$AccessibleAWTComponent,javax/accessibility/AccessibleAction
- Choice:Component,ItemSelectable,javax/accessibility/Accessible AccessibleAWTChoice
+ Choice:Component,ItemSelectable,javax/accessibility/Accessible AccessibleAWTChoice getListeners(Ljava/lang/Class;)
  Color:Paint,java/io/Serializable BLACK BLUE CYAN DARK_GRAY GRAY GREEN LIGHT_GRAY MAGENTA ORANGE PINK RED WHITE YELLOW black blue cyan darkGray gray green lightGray magenta orange pink red white yellow
  Component$AccessibleAWTComponent$AccessibleAWTComponentHandler:java/awt/event/ComponentListener,java/io/Serializable
  Component$AccessibleAWTComponent$AccessibleAWTFocusHandler:java/awt/event/FocusListener,java/io/Serializable
@@ -38,13 +38,13 @@ java/awt
  Component$BaselineResizeBehavior:java/lang/Enum CENTER_OFFSET CONSTANT_ASCENT CONSTANT_DESCENT OTHER
  Component$BltBufferStrategy:java/awt/image/BufferStrategy backBuffers caps height validatedContents width
  Component$FlipBufferStrategy:java/awt/image/BufferStrategy caps drawBuffer drawVBuffer numBuffers validatedContents
- Component:MenuContainer,java/awt/image/ImageObserver,java/io/Serializable AccessibleAWTComponent BOTTOM_ALIGNMENT BaselineResizeBehavior BltBufferStrategy CENTER_ALIGNMENT FlipBufferStrategy LEFT_ALIGNMENT RIGHT_ALIGNMENT TOP_ALIGNMENT accessibleContext
+ Component:MenuContainer,java/awt/image/ImageObserver,java/io/Serializable AccessibleAWTComponent BOTTOM_ALIGNMENT BaselineResizeBehavior BltBufferStrategy CENTER_ALIGNMENT FlipBufferStrategy LEFT_ALIGNMENT RIGHT_ALIGNMENT TOP_ALIGNMENT accessibleContext getListeners(Ljava/lang/Class;)
  ComponentOrientation:java/io/Serializable LEFT_TO_RIGHT RIGHT_TO_LEFT UNKNOWN
  Composite
  CompositeContext
  Container$AccessibleAWTContainer$AccessibleContainerHandler:java/awt/event/ContainerListener,java/io/Serializable
  Container$AccessibleAWTContainer:Component$AccessibleAWTComponent AccessibleContainerHandler accessibleContainerHandler
- Container:Component AccessibleAWTContainer
+ Container:Component AccessibleAWTContainer getListeners(Ljava/lang/Class;)
  ContainerOrderFocusTraversalPolicy:FocusTraversalPolicy,java/io/Serializable
  Cursor:java/io/Serializable CROSSHAIR_CURSOR CUSTOM_CURSOR DEFAULT_CURSOR E_RESIZE_CURSOR HAND_CURSOR MOVE_CURSOR NE_RESIZE_CURSOR NW_RESIZE_CURSOR N_RESIZE_CURSOR SE_RESIZE_CURSOR SW_RESIZE_CURSOR S_RESIZE_CURSOR TEXT_CURSOR WAIT_CURSOR W_RESIZE_CURSOR name predefined
  DefaultFocusTraversalPolicy:ContainerOrderFocusTraversalPolicy
@@ -101,7 +101,7 @@ java/awt
  LinearGradientPaint:MultipleGradientPaint
  List$AccessibleAWTList$AccessibleAWTListChild:Component$AccessibleAWTComponent,javax/accessibility/Accessible
  List$AccessibleAWTList:Component$AccessibleAWTComponent,java/awt/event/ActionListener,java/awt/event/ItemListener,javax/accessibility/AccessibleSelection AccessibleAWTListChild
- List:Component,ItemSelectable,javax/accessibility/Accessible AccessibleAWTList
+ List:Component,ItemSelectable,javax/accessibility/Accessible AccessibleAWTList getListeners(Ljava/lang/Class;)
  MediaTracker:java/io/Serializable ABORTED COMPLETE ERRORED LOADING
  Menu$AccessibleAWTMenu:MenuItem$AccessibleAWTMenuItem
  Menu:MenuContainer,MenuItem,javax/accessibility/Accessible AccessibleAWTMenu
@@ -111,7 +111,7 @@ java/awt
  MenuComponent:java/io/Serializable AccessibleAWTMenuComponent
  MenuContainer
  MenuItem$AccessibleAWTMenuItem:MenuComponent$AccessibleAWTMenuComponent,javax/accessibility/AccessibleAction,javax/accessibility/AccessibleValue
- MenuItem:MenuComponent,javax/accessibility/Accessible AccessibleAWTMenuItem
+ MenuItem:MenuComponent,javax/accessibility/Accessible AccessibleAWTMenuItem getListeners(Ljava/lang/Class;)
  MenuShortcut:java/io/Serializable
  MouseInfo
  MultipleGradientPaint$ColorSpaceType:java/lang/Enum LINEAR_RGB SRGB
@@ -143,7 +143,7 @@ java/awt
  ScrollPane:Container,javax/accessibility/Accessible AccessibleAWTScrollPane SCROLLBARS_ALWAYS SCROLLBARS_AS_NEEDED SCROLLBARS_NEVER
  ScrollPaneAdjustable:Adjustable,java/io/Serializable
  Scrollbar$AccessibleAWTScrollBar:Component$AccessibleAWTComponent,javax/accessibility/AccessibleValue
- Scrollbar:Adjustable,Component,javax/accessibility/Accessible AccessibleAWTScrollBar HORIZONTAL VERTICAL
+ Scrollbar:Adjustable,Component,javax/accessibility/Accessible AccessibleAWTScrollBar HORIZONTAL VERTICAL getListeners(Ljava/lang/Class;)
  SecondaryLoop
  Shape
  SplashScreen
@@ -156,17 +156,17 @@ java/awt
  TextArea$AccessibleAWTTextArea:TextComponent$AccessibleAWTTextComponent
  TextArea:TextComponent AccessibleAWTTextArea SCROLLBARS_BOTH SCROLLBARS_HORIZONTAL_ONLY SCROLLBARS_NONE SCROLLBARS_VERTICAL_ONLY
  TextComponent$AccessibleAWTTextComponent:Component$AccessibleAWTComponent,java/awt/event/TextListener,javax/accessibility/AccessibleText
- TextComponent:Component,javax/accessibility/Accessible AccessibleAWTTextComponent textListener
+ TextComponent:Component,javax/accessibility/Accessible AccessibleAWTTextComponent textListener getListeners(Ljava/lang/Class;)
  TextField$AccessibleAWTTextField:TextComponent$AccessibleAWTTextComponent
- TextField:TextComponent AccessibleAWTTextField
+ TextField:TextComponent AccessibleAWTTextField getListeners(Ljava/lang/Class;)
  TexturePaint:Paint
- Toolkit desktopProperties desktopPropsSupport
+ Toolkit desktopProperties desktopPropsSupport createDragGestureRecognizer(Ljava/lang/Class;Ljava/awt/dnd/DragSource;Ljava/awt/Component;ILjava/awt/dnd/DragGestureListener;)
  Transparency BITMASK OPAQUE TRANSLUCENT
  TrayIcon MessageType
  TrayIcon$MessageType:java/lang/Enum ERROR INFO NONE WARNING
  Window$AccessibleAWTWindow:Container$AccessibleAWTContainer
  Window$Type:java/lang/Enum NORMAL POPUP UTILITY
- Window:Container,javax/accessibility/Accessible AccessibleAWTWindow Type
+ Window:Container,javax/accessibility/Accessible AccessibleAWTWindow Type getListeners(Ljava/lang/Class;)
 java/awt/color
  CMMException:java/lang/RuntimeException
  ColorSpace:java/io/Serializable CS_CIEXYZ CS_GRAY CS_LINEAR_RGB CS_PYCC CS_sRGB TYPE_2CLR TYPE_3CLR TYPE_4CLR TYPE_5CLR TYPE_6CLR TYPE_7CLR TYPE_8CLR TYPE_9CLR TYPE_ACLR TYPE_BCLR TYPE_CCLR TYPE_CMY TYPE_CMYK TYPE_DCLR TYPE_ECLR TYPE_FCLR TYPE_GRAY TYPE_HLS TYPE_HSV TYPE_Lab TYPE_Luv TYPE_RGB TYPE_XYZ TYPE_YCbCr TYPE_Yxy
@@ -225,7 +225,7 @@ java/awt/dnd
  DragGestureEvent:java/util/EventObject
  DragGestureListener:java/util/EventListener
  DragGestureRecognizer:java/io/Serializable component dragGestureListener dragSource events sourceActions
- DragSource:java/io/Serializable DefaultCopyDrop DefaultCopyNoDrop DefaultLinkDrop DefaultLinkNoDrop DefaultMoveDrop DefaultMoveNoDrop
+ DragSource:java/io/Serializable DefaultCopyDrop DefaultCopyNoDrop DefaultLinkDrop DefaultLinkNoDrop DefaultMoveDrop DefaultMoveNoDrop createDragGestureRecognizer(Ljava/lang/Class;Ljava/awt/Component;ILjava/awt/dnd/DragGestureListener;) getListeners(Ljava/lang/Class;)
  DragSourceAdapter:DragSourceListener,DragSourceMotionListener
  DragSourceContext:DragSourceListener,DragSourceMotionListener,java/io/Serializable CHANGED DEFAULT ENTER OVER
  DragSourceDragEvent:DragSourceEvent
@@ -638,7 +638,7 @@ java/lang
  Character$UnicodeBlock:Character$Subset ADLAM AEGEAN_NUMBERS AHOM ALCHEMICAL_SYMBOLS ALPHABETIC_PRESENTATION_FORMS ANATOLIAN_HIEROGLYPHS ANCIENT_GREEK_MUSICAL_NOTATION ANCIENT_GREEK_NUMBERS ANCIENT_SYMBOLS ARABIC ARABIC_EXTENDED_A ARABIC_EXTENDED_B ARABIC_EXTENDED_C ARABIC_MATHEMATICAL_ALPHABETIC_SYMBOLS ARABIC_PRESENTATION_FORMS_A ARABIC_PRESENTATION_FORMS_B ARABIC_SUPPLEMENT ARMENIAN ARROWS AVESTAN BALINESE BAMUM BAMUM_SUPPLEMENT BASIC_LATIN BASSA_VAH BATAK BENGALI BHAIKSUKI BLOCK_ELEMENTS BOPOMOFO BOPOMOFO_EXTENDED BOX_DRAWING BRAHMI BRAILLE_PATTERNS BUGINESE BUHID BYZANTINE_MUSICAL_SYMBOLS CARIAN CAUCASIAN_ALBANIAN CHAKMA CHAM CHEROKEE CHEROKEE_SUPPLEMENT CHESS_SYMBOLS CHORASMIAN CJK_COMPATIBILITY CJK_COMPATIBILITY_FORMS CJK_COMPATIBILITY_IDEOGRAPHS CJK_COMPATIBILITY_IDEOGRAPHS_SUPPLEMENT CJK_RADICALS_SUPPLEMENT CJK_STROKES CJK_SYMBOLS_AND_PUNCTUATION CJK_UNIFIED_IDEOGRAPHS CJK_UNIFIED_IDEOGRAPHS_EXTENSION_A CJK_UNIFIED_IDEOGRAPHS_EXTENSION_B CJK_UNIFIED_IDEOGRAPHS_EXTENSION_C CJK_UNIFIED_IDEOGRAPHS_EXTENSION_D CJK_UNIFIED_IDEOGRAPHS_EXTENSION_E CJK_UNIFIED_IDEOGRAPHS_EXTENSION_F CJK_UNIFIED_IDEOGRAPHS_EXTENSION_G CJK_UNIFIED_IDEOGRAPHS_EXTENSION_H CJK_UNIFIED_IDEOGRAPHS_EXTENSION_I COMBINING_DIACRITICAL_MARKS COMBINING_DIACRITICAL_MARKS_EXTENDED COMBINING_DIACRITICAL_MARKS_SUPPLEMENT COMBINING_HALF_MARKS COMBINING_MARKS_FOR_SYMBOLS COMMON_INDIC_NUMBER_FORMS CONTROL_PICTURES COPTIC COPTIC_EPACT_NUMBERS COUNTING_ROD_NUMERALS CUNEIFORM CUNEIFORM_NUMBERS_AND_PUNCTUATION CURRENCY_SYMBOLS CYPRIOT_SYLLABARY CYPRO_MINOAN CYRILLIC CYRILLIC_EXTENDED_A CYRILLIC_EXTENDED_B CYRILLIC_EXTENDED_C CYRILLIC_EXTENDED_D CYRILLIC_SUPPLEMENTARY DESERET DEVANAGARI DEVANAGARI_EXTENDED DEVANAGARI_EXTENDED_A DINGBATS DIVES_AKURU DOGRA DOMINO_TILES DUPLOYAN EARLY_DYNASTIC_CUNEIFORM EGYPTIAN_HIEROGLYPHS EGYPTIAN_HIEROGLYPHS_EXTENDED_A EGYPTIAN_HIEROGLYPH_FORMAT_CONTROLS ELBASAN ELYMAIC EMOTICONS ENCLOSED_ALPHANUMERICS ENCLOSED_ALPHANUMERIC_SUPPLEMENT ENCLOSED_CJK_LETTERS_AND_MONTHS ENCLOSED_IDEOGRAPHIC_SUPPLEMENT ETHIOPIC ETHIOPIC_EXTENDED ETHIOPIC_EXTENDED_A ETHIOPIC_EXTENDED_B ETHIOPIC_SUPPLEMENT GARAY GENERAL_PUNCTUATION GEOMETRIC_SHAPES GEOMETRIC_SHAPES_EXTENDED GEORGIAN GEORGIAN_EXTENDED GEORGIAN_SUPPLEMENT GLAGOLITIC GLAGOLITIC_SUPPLEMENT GOTHIC GRANTHA GREEK GREEK_EXTENDED GUJARATI GUNJALA_GONDI GURMUKHI GURUNG_KHEMA HALFWIDTH_AND_FULLWIDTH_FORMS HANGUL_COMPATIBILITY_JAMO HANGUL_JAMO HANGUL_JAMO_EXTENDED_A HANGUL_JAMO_EXTENDED_B HANGUL_SYLLABLES HANIFI_ROHINGYA HANUNOO HATRAN HEBREW HIGH_PRIVATE_USE_SURROGATES HIGH_SURROGATES HIRAGANA IDEOGRAPHIC_DESCRIPTION_CHARACTERS IDEOGRAPHIC_SYMBOLS_AND_PUNCTUATION IMPERIAL_ARAMAIC INDIC_SIYAQ_NUMBERS INSCRIPTIONAL_PAHLAVI INSCRIPTIONAL_PARTHIAN IPA_EXTENSIONS JAVANESE KAITHI KAKTOVIK_NUMERALS KANA_EXTENDED_A KANA_EXTENDED_B KANA_SUPPLEMENT KANBUN KANGXI_RADICALS KANNADA KATAKANA KATAKANA_PHONETIC_EXTENSIONS KAWI KAYAH_LI KHAROSHTHI KHITAN_SMALL_SCRIPT KHMER KHMER_SYMBOLS KHOJKI KHUDAWADI KIRAT_RAI LAO LATIN_1_SUPPLEMENT LATIN_EXTENDED_A LATIN_EXTENDED_ADDITIONAL LATIN_EXTENDED_B LATIN_EXTENDED_C LATIN_EXTENDED_D LATIN_EXTENDED_E LATIN_EXTENDED_F LATIN_EXTENDED_G LEPCHA LETTERLIKE_SYMBOLS LIMBU LINEAR_A LINEAR_B_IDEOGRAMS LINEAR_B_SYLLABARY LISU LISU_SUPPLEMENT LOW_SURROGATES LYCIAN LYDIAN MAHAJANI MAHJONG_TILES MAKASAR MALAYALAM MANDAIC MANICHAEAN MARCHEN MASARAM_GONDI MATHEMATICAL_ALPHANUMERIC_SYMBOLS MATHEMATICAL_OPERATORS MAYAN_NUMERALS MEDEFAIDRIN MEETEI_MAYEK MEETEI_MAYEK_EXTENSIONS MENDE_KIKAKUI MEROITIC_CURSIVE MEROITIC_HIEROGLYPHS MIAO MISCELLANEOUS_MATHEMATICAL_SYMBOLS_A MISCELLANEOUS_MATHEMATICAL_SYMBOLS_B MISCELLANEOUS_SYMBOLS MISCELLANEOUS_SYMBOLS_AND_ARROWS MISCELLANEOUS_SYMBOLS_AND_PICTOGRAPHS MISCELLANEOUS_TECHNICAL MODI MODIFIER_TONE_LETTERS MONGOLIAN MONGOLIAN_SUPPLEMENT MRO MULTANI MUSICAL_SYMBOLS MYANMAR MYANMAR_EXTENDED_A MYANMAR_EXTENDED_B MYANMAR_EXTENDED_C NABATAEAN NAG_MUNDARI NANDINAGARI NEWA NEW_TAI_LUE NKO NUMBER_FORMS NUSHU NYIAKENG_PUACHUE_HMONG OGHAM OLD_HUNGARIAN OLD_ITALIC OLD_NORTH_ARABIAN OLD_PERMIC OLD_PERSIAN OLD_SOGDIAN OLD_SOUTH_ARABIAN OLD_TURKIC OLD_UYGHUR OL_CHIKI OL_ONAL OPTICAL_CHARACTER_RECOGNITION ORIYA ORNAMENTAL_DINGBATS OSAGE OSMANYA OTTOMAN_SIYAQ_NUMBERS PAHAWH_HMONG PALMYRENE PAU_CIN_HAU PHAGS_PA PHAISTOS_DISC PHOENICIAN PHONETIC_EXTENSIONS PHONETIC_EXTENSIONS_SUPPLEMENT PLAYING_CARDS PRIVATE_USE_AREA PSALTER_PAHLAVI REJANG RUMI_NUMERAL_SYMBOLS RUNIC SAMARITAN SAURASHTRA SHARADA SHAVIAN SHORTHAND_FORMAT_CONTROLS SIDDHAM SINHALA SINHALA_ARCHAIC_NUMBERS SMALL_FORM_VARIANTS SMALL_KANA_EXTENSION SOGDIAN SORA_SOMPENG SOYOMBO SPACING_MODIFIER_LETTERS SPECIALS SUNDANESE SUNDANESE_SUPPLEMENT SUNUWAR SUPERSCRIPTS_AND_SUBSCRIPTS SUPPLEMENTAL_ARROWS_A SUPPLEMENTAL_ARROWS_B SUPPLEMENTAL_ARROWS_C SUPPLEMENTAL_MATHEMATICAL_OPERATORS SUPPLEMENTAL_PUNCTUATION SUPPLEMENTAL_SYMBOLS_AND_PICTOGRAPHS SUPPLEMENTARY_PRIVATE_USE_AREA_A SUPPLEMENTARY_PRIVATE_USE_AREA_B SURROGATES_AREA SUTTON_SIGNWRITING SYLOTI_NAGRI SYMBOLS_AND_PICTOGRAPHS_EXTENDED_A SYMBOLS_FOR_LEGACY_COMPUTING SYMBOLS_FOR_LEGACY_COMPUTING_SUPPLEMENT SYRIAC SYRIAC_SUPPLEMENT TAGALOG TAGBANWA TAGS TAI_LE TAI_THAM TAI_VIET TAI_XUAN_JING_SYMBOLS TAKRI TAMIL TAMIL_SUPPLEMENT TANGSA TANGUT TANGUT_COMPONENTS TANGUT_SUPPLEMENT TELUGU THAANA THAI TIBETAN TIFINAGH TIRHUTA TODHRI TOTO TRANSPORT_AND_MAP_SYMBOLS TULU_TIGALARI UGARITIC UNIFIED_CANADIAN_ABORIGINAL_SYLLABICS UNIFIED_CANADIAN_ABORIGINAL_SYLLABICS_EXTENDED UNIFIED_CANADIAN_ABORIGINAL_SYLLABICS_EXTENDED_A VAI VARIATION_SELECTORS VARIATION_SELECTORS_SUPPLEMENT VEDIC_EXTENSIONS VERTICAL_FORMS VITHKUQI WANCHO WARANG_CITI YEZIDI YIJING_HEXAGRAM_SYMBOLS YI_RADICALS YI_SYLLABLES ZANABAZAR_SQUARE ZNAMENNY_MUSICAL_NOTATION
  Character$UnicodeScript:Enum ADLAM AHOM ANATOLIAN_HIEROGLYPHS ARABIC ARMENIAN AVESTAN BALINESE BAMUM BASSA_VAH BATAK BENGALI BHAIKSUKI BOPOMOFO BRAHMI BRAILLE BUGINESE BUHID CANADIAN_ABORIGINAL CARIAN CAUCASIAN_ALBANIAN CHAKMA CHAM CHEROKEE CHORASMIAN COMMON COPTIC CUNEIFORM CYPRIOT CYPRO_MINOAN CYRILLIC DESERET DEVANAGARI DIVES_AKURU DOGRA DUPLOYAN EGYPTIAN_HIEROGLYPHS ELBASAN ELYMAIC ETHIOPIC GARAY GEORGIAN GLAGOLITIC GOTHIC GRANTHA GREEK GUJARATI GUNJALA_GONDI GURMUKHI GURUNG_KHEMA HAN HANGUL HANIFI_ROHINGYA HANUNOO HATRAN HEBREW HIRAGANA IMPERIAL_ARAMAIC INHERITED INSCRIPTIONAL_PAHLAVI INSCRIPTIONAL_PARTHIAN JAVANESE KAITHI KANNADA KATAKANA KAWI KAYAH_LI KHAROSHTHI KHITAN_SMALL_SCRIPT KHMER KHOJKI KHUDAWADI KIRAT_RAI LAO LATIN LEPCHA LIMBU LINEAR_A LINEAR_B LISU LYCIAN LYDIAN MAHAJANI MAKASAR MALAYALAM MANDAIC MANICHAEAN MARCHEN MASARAM_GONDI MEDEFAIDRIN MEETEI_MAYEK MENDE_KIKAKUI MEROITIC_CURSIVE MEROITIC_HIEROGLYPHS MIAO MODI MONGOLIAN MRO MULTANI MYANMAR NABATAEAN NAG_MUNDARI NANDINAGARI NEWA NEW_TAI_LUE NKO NUSHU NYIAKENG_PUACHUE_HMONG OGHAM OLD_HUNGARIAN OLD_ITALIC OLD_NORTH_ARABIAN OLD_PERMIC OLD_PERSIAN OLD_SOGDIAN OLD_SOUTH_ARABIAN OLD_TURKIC OLD_UYGHUR OL_CHIKI OL_ONAL ORIYA OSAGE OSMANYA PAHAWH_HMONG PALMYRENE PAU_CIN_HAU PHAGS_PA PHOENICIAN PSALTER_PAHLAVI REJANG RUNIC SAMARITAN SAURASHTRA SHARADA SHAVIAN SIDDHAM SIGNWRITING SINHALA SOGDIAN SORA_SOMPENG SOYOMBO SUNDANESE SUNUWAR SYLOTI_NAGRI SYRIAC TAGALOG TAGBANWA TAI_LE TAI_THAM TAI_VIET TAKRI TAMIL TANGSA TANGUT TELUGU THAANA THAI TIBETAN TIFINAGH TIRHUTA TODHRI TOTO TULU_TIGALARI UGARITIC UNKNOWN VAI VITHKUQI WANCHO WARANG_CITI YEZIDI YI ZANABAZAR_SQUARE
  Character:Comparable,java/io/Serializable,java/lang/constant/Constable BYTES COMBINING_SPACING_MARK CONNECTOR_PUNCTUATION CONTROL CURRENCY_SYMBOL DASH_PUNCTUATION DECIMAL_DIGIT_NUMBER DIRECTIONALITY_ARABIC_NUMBER DIRECTIONALITY_BOUNDARY_NEUTRAL DIRECTIONALITY_COMMON_NUMBER_SEPARATOR DIRECTIONALITY_EUROPEAN_NUMBER DIRECTIONALITY_EUROPEAN_NUMBER_SEPARATOR DIRECTIONALITY_EUROPEAN_NUMBER_TERMINATOR DIRECTIONALITY_FIRST_STRONG_ISOLATE DIRECTIONALITY_LEFT_TO_RIGHT DIRECTIONALITY_LEFT_TO_RIGHT_EMBEDDING DIRECTIONALITY_LEFT_TO_RIGHT_ISOLATE DIRECTIONALITY_LEFT_TO_RIGHT_OVERRIDE DIRECTIONALITY_NONSPACING_MARK DIRECTIONALITY_OTHER_NEUTRALS DIRECTIONALITY_PARAGRAPH_SEPARATOR DIRECTIONALITY_POP_DIRECTIONAL_FORMAT DIRECTIONALITY_POP_DIRECTIONAL_ISOLATE DIRECTIONALITY_RIGHT_TO_LEFT DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC DIRECTIONALITY_RIGHT_TO_LEFT_EMBEDDING DIRECTIONALITY_RIGHT_TO_LEFT_ISOLATE DIRECTIONALITY_RIGHT_TO_LEFT_OVERRIDE DIRECTIONALITY_SEGMENT_SEPARATOR DIRECTIONALITY_UNDEFINED DIRECTIONALITY_WHITESPACE ENCLOSING_MARK END_PUNCTUATION FINAL_QUOTE_PUNCTUATION FORMAT INITIAL_QUOTE_PUNCTUATION LETTER_NUMBER LINE_SEPARATOR LOWERCASE_LETTER MATH_SYMBOL MAX_CODE_POINT MAX_HIGH_SURROGATE MAX_LOW_SURROGATE MAX_RADIX MAX_SURROGATE MAX_VALUE MIN_CODE_POINT MIN_HIGH_SURROGATE MIN_LOW_SURROGATE MIN_RADIX MIN_SUPPLEMENTARY_CODE_POINT MIN_SURROGATE MIN_VALUE MODIFIER_LETTER MODIFIER_SYMBOL NON_SPACING_MARK OTHER_LETTER OTHER_NUMBER OTHER_PUNCTUATION OTHER_SYMBOL PARAGRAPH_SEPARATOR PRIVATE_USE SIZE SPACE_SEPARATOR START_PUNCTUATION SURROGATE Subset TITLECASE_LETTER TYPE UNASSIGNED UPPERCASE_LETTER UnicodeBlock UnicodeScript
- Class:java/io/Serializable,java/lang/constant/Constable,java/lang/invoke/TypeDescriptor$OfField,java/lang/reflect/AnnotatedElement,java/lang/reflect/GenericDeclaration,java/lang/reflect/Type
+ Class:java/io/Serializable,java/lang/constant/Constable,java/lang/invoke/TypeDescriptor$OfField,java/lang/reflect/AnnotatedElement,java/lang/reflect/GenericDeclaration,java/lang/reflect/Type asSubclass(Ljava/lang/Class;) getAnnotation(Ljava/lang/Class;) getAnnotationsByType(Ljava/lang/Class;) getDeclaredAnnotation(Ljava/lang/Class;) getDeclaredAnnotationsByType(Ljava/lang/Class;)
  ClassCastException:RuntimeException
  ClassCircularityError:LinkageError
  ClassFormatError:LinkageError
@@ -647,12 +647,12 @@ java/lang
  ClassValue
  CloneNotSupportedException:Exception
  Cloneable
- Comparable
+ Comparable compareTo(Ljava/lang/Object;)
  Compiler
  Deprecated:java/lang/annotation/Annotation
  Double:Comparable,Number,java/lang/constant/Constable,java/lang/constant/ConstantDesc BYTES MAX_EXPONENT MAX_VALUE MIN_EXPONENT MIN_NORMAL MIN_VALUE NEGATIVE_INFINITY NaN POSITIVE_INFINITY PRECISION SIZE TYPE
  Enum$EnumDesc:java/lang/constant/DynamicConstantDesc
- Enum:Comparable,java/io/Serializable,java/lang/constant/Constable EnumDesc
+ Enum:Comparable,java/io/Serializable,java/lang/constant/Constable EnumDesc compareTo(Ljava/lang/Enum;)
  EnumConstantNotPresentException:RuntimeException
  Error:Throwable
  Exception:Throwable
@@ -669,19 +669,19 @@ java/lang
  IllegalThreadStateException:IllegalArgumentException
  IncompatibleClassChangeError:LinkageError
  IndexOutOfBoundsException:RuntimeException
- InheritableThreadLocal:ThreadLocal
+ InheritableThreadLocal:ThreadLocal childValue(Ljava/lang/Object;)
  InstantiationError:IncompatibleClassChangeError
  InstantiationException:ReflectiveOperationException
  Integer:Comparable,Number,java/lang/constant/Constable,java/lang/constant/ConstantDesc BYTES MAX_VALUE MIN_VALUE SIZE TYPE
  InternalError:VirtualMachineError
  InterruptedException:Exception
- Iterable
+ Iterable forEach(Ljava/util/function/Consumer;)
  LayerInstantiationException:RuntimeException
  LinkageError:Error
  Long:Comparable,Number,java/lang/constant/Constable,java/lang/constant/ConstantDesc BYTES MAX_VALUE MIN_VALUE SIZE TYPE
  MatchException:RuntimeException
  Math E PI TAU
- Module:java/lang/reflect/AnnotatedElement
+ Module:java/lang/reflect/AnnotatedElement getAnnotation(Ljava/lang/Class;)
  ModuleLayer Controller
  ModuleLayer$Controller
  NegativeArraySizeException:RuntimeException
@@ -696,7 +696,7 @@ java/lang
  Object
  OutOfMemoryError:VirtualMachineError
  Override:java/lang/annotation/Annotation
- Package:java/lang/reflect/AnnotatedElement
+ Package:java/lang/reflect/AnnotatedElement getAnnotation(Ljava/lang/Class;) getAnnotationsByType(Ljava/lang/Class;) getDeclaredAnnotation(Ljava/lang/Class;) getDeclaredAnnotationsByType(Ljava/lang/Class;)
  Process
  ProcessBuilder Redirect
  ProcessBuilder$Redirect DISCARD INHERIT PIPE Type
@@ -712,24 +712,24 @@ java/lang
  RuntimeException:Exception
  RuntimePermission:java/security/BasicPermission
  SafeVarargs:java/lang/annotation/Annotation
- ScopedValue CallableOp Carrier
+ ScopedValue CallableOp Carrier orElse(Ljava/lang/Object;) orElseThrow(Ljava/util/function/Supplier;)
  ScopedValue$CallableOp
- ScopedValue$Carrier
+ ScopedValue$Carrier call(Ljava/lang/ScopedValue$CallableOp;) call(Ljava/util/concurrent/Callable;) get(Ljava/lang/ScopedValue;) get(Ljava/util/function/Supplier;) where(Ljava/lang/ScopedValue;Ljava/lang/Object;)
  SecurityException:RuntimeException
  SecurityManager
  Short:Comparable,Number,java/lang/constant/Constable BYTES MAX_VALUE MIN_VALUE SIZE TYPE
- StableValue
+ StableValue orElse(Ljava/lang/Object;) orElseSet(Ljava/util/function/Supplier;) setOrThrow(Ljava/lang/Object;) trySet(Ljava/lang/Object;)
  StackOverflowError:VirtualMachineError
  StackTraceElement:java/io/Serializable
- StackWalker Option StackFrame
+ StackWalker Option StackFrame walk(Ljava/util/function/Function;)
  StackWalker$Option:Enum DROP_METHOD_INFO RETAIN_CLASS_REFERENCE SHOW_HIDDEN_FRAMES SHOW_REFLECT_FRAMES
  StackWalker$StackFrame
  StrictMath E PI TAU
- String:CharSequence,Comparable,java/io/Serializable,java/lang/constant/Constable,java/lang/constant/ConstantDesc CASE_INSENSITIVE_ORDER
+ String:CharSequence,Comparable,java/io/Serializable,java/lang/constant/Constable,java/lang/constant/ConstantDesc CASE_INSENSITIVE_ORDER transform(Ljava/util/function/Function;)
  StringBuffer:Appendable,CharSequence,Comparable,java/io/Serializable
  StringBuilder:Appendable,CharSequence,Comparable,java/io/Serializable
  StringIndexOutOfBoundsException:IndexOutOfBoundsException
- StringTemplate Processor RAW STR
+ StringTemplate Processor RAW STR process(Ljava/lang/StringTemplate$Processor;)
  StringTemplate$Processor Linkage
  StringTemplate$Processor$Linkage
  SuppressWarnings:java/lang/annotation/Annotation
@@ -745,7 +745,7 @@ java/lang
  Thread:Runnable Builder MAX_PRIORITY MIN_PRIORITY NORM_PRIORITY State UncaughtExceptionHandler
  ThreadDeath:Error
  ThreadGroup:Thread$UncaughtExceptionHandler
- ThreadLocal
+ ThreadLocal set(Ljava/lang/Object;)
  Throwable:java/io/Serializable
  TypeNotPresentException:RuntimeException
  UnknownError:VirtualMachineError
@@ -789,9 +789,9 @@ java/lang/classfile
  AnnotationValue$OfShort:AnnotationValue$OfConstant
  AnnotationValue$OfString:AnnotationValue$OfConstant
  Attribute:ClassFileElement
- AttributeMapper AttributeStability
+ AttributeMapper AttributeStability writeAttribute(Ljava/lang/classfile/BufWriter;Ljava/lang/classfile/Attribute;)
  AttributeMapper$AttributeStability:java/lang/Enum CP_REFS LABELS STATELESS UNKNOWN UNSTABLE
- AttributedElement:ClassFileElement
+ AttributedElement:ClassFileElement findAttribute(Ljava/lang/classfile/AttributeMapper;) findAttributes(Ljava/lang/classfile/AttributeMapper;)
  Attributes NAME_ANNOTATION_DEFAULT NAME_BOOTSTRAP_METHODS NAME_CHARACTER_RANGE_TABLE NAME_CODE NAME_COMPILATION_ID NAME_CONSTANT_VALUE NAME_DEPRECATED NAME_ENCLOSING_METHOD NAME_EXCEPTIONS NAME_INNER_CLASSES NAME_LINE_NUMBER_TABLE NAME_LOCAL_VARIABLE_TABLE NAME_LOCAL_VARIABLE_TYPE_TABLE NAME_METHOD_PARAMETERS NAME_MODULE NAME_MODULE_HASHES NAME_MODULE_MAIN_CLASS NAME_MODULE_PACKAGES NAME_MODULE_RESOLUTION NAME_MODULE_TARGET NAME_NEST_HOST NAME_NEST_MEMBERS NAME_PERMITTED_SUBCLASSES NAME_RECORD NAME_RUNTIME_INVISIBLE_ANNOTATIONS NAME_RUNTIME_INVISIBLE_PARAMETER_ANNOTATIONS NAME_RUNTIME_INVISIBLE_TYPE_ANNOTATIONS NAME_RUNTIME_VISIBLE_ANNOTATIONS NAME_RUNTIME_VISIBLE_PARAMETER_ANNOTATIONS NAME_RUNTIME_VISIBLE_TYPE_ANNOTATIONS NAME_SIGNATURE NAME_SOURCE_DEBUG_EXTENSION NAME_SOURCE_FILE NAME_SOURCE_ID NAME_STACK_MAP_TABLE NAME_SYNTHETIC
  BootstrapMethodEntry
  BufWriter
@@ -809,14 +809,14 @@ java/lang/classfile
  ClassFile$Option
  ClassFile$ShortJumpsOption:ClassFile$Option,java/lang/Enum FAIL_ON_SHORT_JUMPS FIX_SHORT_JUMPS
  ClassFile$StackMapsOption:ClassFile$Option,java/lang/Enum DROP_STACK_MAPS GENERATE_STACK_MAPS STACK_MAPS_WHEN_REQUIRED
- ClassFileBuilder:java/util/function/Consumer
+ ClassFileBuilder:java/util/function/Consumer accept(Ljava/lang/classfile/ClassFileElement;) transform(Ljava/lang/classfile/CompoundElement;Ljava/lang/classfile/ClassFileTransform;) with(Ljava/lang/classfile/ClassFileElement;)
  ClassFileElement
- ClassFileTransform
+ ClassFileTransform accept(Ljava/lang/classfile/ClassFileBuilder;Ljava/lang/classfile/ClassFileElement;) andThen(Ljava/lang/classfile/ClassFileTransform;) atEnd(Ljava/lang/classfile/ClassFileBuilder;) atStart(Ljava/lang/classfile/ClassFileBuilder;)
  ClassFileVersion:ClassElement
  ClassHierarchyResolver ClassHierarchyInfo
  ClassHierarchyResolver$ClassHierarchyInfo
  ClassModel:AttributedElement,CompoundElement
- ClassReader:java/lang/classfile/constantpool/ConstantPool
+ ClassReader:java/lang/classfile/constantpool/ConstantPool readEntry(ILjava/lang/Class;) readEntryOrNull(ILjava/lang/Class;)
  ClassSignature
  ClassTransform:ClassFileTransform ACCEPT_ALL
  CodeBuilder$BlockCodeBuilder:CodeBuilder
@@ -825,7 +825,7 @@ java/lang/classfile
  CodeElement:ClassFileElement
  CodeModel:AttributedElement,CompoundElement,MethodElement
  CodeTransform:ClassFileTransform ACCEPT_ALL
- CompoundElement:ClassFileElement,java/lang/Iterable
+ CompoundElement:ClassFileElement,java/lang/Iterable forEach(Ljava/util/function/Consumer;)
  CustomAttribute:Attribute,ClassElement,CodeElement,FieldElement,MethodElement
  FieldBuilder:ClassFileBuilder
  FieldElement:ClassFileElement
@@ -932,7 +932,7 @@ java/lang/classfile/constantpool
  AnnotationConstantValueEntry:PoolEntry
  ClassEntry:LoadableConstantEntry
  ConstantDynamicEntry:DynamicConstantPoolEntry,LoadableConstantEntry
- ConstantPool:java/lang/Iterable
+ ConstantPool:java/lang/Iterable entryByIndex(ILjava/lang/Class;)
  ConstantPoolBuilder:ConstantPool
  ConstantPoolException:java/lang/IllegalArgumentException
  ConstantValueEntry:LoadableConstantEntry
@@ -1046,10 +1046,10 @@ java/lang/invoke
  LambdaConversionException:java/lang/Exception
  LambdaMetafactory FLAG_BRIDGES FLAG_MARKERS FLAG_SERIALIZABLE
  MethodHandle:java/lang/constant/Constable
- MethodHandleInfo REF_getField REF_getStatic REF_invokeInterface REF_invokeSpecial REF_invokeStatic REF_invokeVirtual REF_newInvokeSpecial REF_putField REF_putStatic
+ MethodHandleInfo REF_getField REF_getStatic REF_invokeInterface REF_invokeSpecial REF_invokeStatic REF_invokeVirtual REF_newInvokeSpecial REF_putField REF_putStatic reflectAs(Ljava/lang/Class;Ljava/lang/invoke/MethodHandles$Lookup;)
  MethodHandleProxies
  MethodHandles Lookup
- MethodHandles$Lookup ClassOption MODULE ORIGINAL PACKAGE PRIVATE PROTECTED PUBLIC UNCONDITIONAL
+ MethodHandles$Lookup ClassOption MODULE ORIGINAL PACKAGE PRIVATE PROTECTED PUBLIC UNCONDITIONAL accessClass(Ljava/lang/Class;) ensureInitialized(Ljava/lang/Class;)
  MethodHandles$Lookup$ClassOption:java/lang/Enum NESTMATE STRONG
  MethodType:TypeDescriptor$OfMethod,java/io/Serializable,java/lang/constant/Constable
  MutableCallSite:CallSite
@@ -1059,7 +1059,7 @@ java/lang/invoke
  SwitchPoint
  TypeDescriptor OfField OfMethod
  TypeDescriptor$OfField:TypeDescriptor
- TypeDescriptor$OfMethod:TypeDescriptor
+ TypeDescriptor$OfMethod:TypeDescriptor changeParameterType(ILjava/lang/invoke/TypeDescriptor$OfField;) changeReturnType(Ljava/lang/invoke/TypeDescriptor$OfField;) insertParameterTypes(I[Ljava/lang/invoke/TypeDescriptor$OfField;)
  VarHandle$AccessMode:java/lang/Enum COMPARE_AND_EXCHANGE COMPARE_AND_EXCHANGE_ACQUIRE COMPARE_AND_EXCHANGE_RELEASE COMPARE_AND_SET GET GET_ACQUIRE GET_AND_ADD GET_AND_ADD_ACQUIRE GET_AND_ADD_RELEASE GET_AND_BITWISE_AND GET_AND_BITWISE_AND_ACQUIRE GET_AND_BITWISE_AND_RELEASE GET_AND_BITWISE_OR GET_AND_BITWISE_OR_ACQUIRE GET_AND_BITWISE_OR_RELEASE GET_AND_BITWISE_XOR GET_AND_BITWISE_XOR_ACQUIRE GET_AND_BITWISE_XOR_RELEASE GET_AND_SET GET_AND_SET_ACQUIRE GET_AND_SET_RELEASE GET_OPAQUE GET_VOLATILE SET SET_OPAQUE SET_RELEASE SET_VOLATILE WEAK_COMPARE_AND_SET WEAK_COMPARE_AND_SET_ACQUIRE WEAK_COMPARE_AND_SET_PLAIN WEAK_COMPARE_AND_SET_RELEASE
  VarHandle$VarHandleDesc:java/lang/constant/DynamicConstantDesc
  VarHandle:java/lang/constant/Constable AccessMode VarHandleDesc
@@ -1110,25 +1110,25 @@ java/lang/ref
  Cleaner Cleanable
  Cleaner$Cleanable
  PhantomReference:Reference
- Reference
+ Reference refersTo(Ljava/lang/Object;)
  ReferenceQueue
  SoftReference:Reference
  WeakReference:Reference
 java/lang/reflect
  AccessFlag$Location:java/lang/Enum CLASS FIELD INNER_CLASS METHOD METHOD_PARAMETER MODULE MODULE_EXPORTS MODULE_OPENS MODULE_REQUIRES
  AccessFlag:java/lang/Enum ABSTRACT ANNOTATION BRIDGE ENUM FINAL INTERFACE Location MANDATED MODULE NATIVE OPEN PRIVATE PROTECTED PUBLIC STATIC STATIC_PHASE STRICT SUPER SYNCHRONIZED SYNTHETIC TRANSIENT TRANSITIVE VARARGS VOLATILE
- AccessibleObject:AnnotatedElement
+ AccessibleObject:AnnotatedElement getAnnotation(Ljava/lang/Class;) getAnnotationsByType(Ljava/lang/Class;) getDeclaredAnnotation(Ljava/lang/Class;) getDeclaredAnnotationsByType(Ljava/lang/Class;)
  AnnotatedArrayType:AnnotatedType
- AnnotatedElement
+ AnnotatedElement getAnnotation(Ljava/lang/Class;) getAnnotationsByType(Ljava/lang/Class;) getDeclaredAnnotation(Ljava/lang/Class;) getDeclaredAnnotationsByType(Ljava/lang/Class;)
  AnnotatedParameterizedType:AnnotatedType
- AnnotatedType:AnnotatedElement
+ AnnotatedType:AnnotatedElement getAnnotation(Ljava/lang/Class;)
  AnnotatedTypeVariable:AnnotatedType
  AnnotatedWildcardType:AnnotatedType
  Array
  ClassFileFormatVersion:java/lang/Enum RELEASE_0 RELEASE_1 RELEASE_10 RELEASE_11 RELEASE_12 RELEASE_13 RELEASE_14 RELEASE_15 RELEASE_16 RELEASE_17 RELEASE_18 RELEASE_19 RELEASE_2 RELEASE_20 RELEASE_21 RELEASE_22 RELEASE_23 RELEASE_24 RELEASE_25 RELEASE_3 RELEASE_4 RELEASE_5 RELEASE_6 RELEASE_7 RELEASE_8 RELEASE_9
- Constructor:Executable
- Executable:AccessibleObject,GenericDeclaration,Member
- Field:AccessibleObject,Member
+ Constructor:Executable getAnnotation(Ljava/lang/Class;)
+ Executable:AccessibleObject,GenericDeclaration,Member getAnnotation(Ljava/lang/Class;) getAnnotationsByType(Ljava/lang/Class;)
+ Field:AccessibleObject,Member getAnnotation(Ljava/lang/Class;) getAnnotationsByType(Ljava/lang/Class;)
  GenericArrayType:Type
  GenericDeclaration:AnnotatedElement
  GenericSignatureFormatError:java/lang/ClassFormatError
@@ -1138,12 +1138,12 @@ java/lang/reflect
  MalformedParameterizedTypeException:java/lang/RuntimeException
  MalformedParametersException:java/lang/RuntimeException
  Member DECLARED PUBLIC
- Method:Executable
+ Method:Executable getAnnotation(Ljava/lang/Class;)
  Modifier ABSTRACT FINAL INTERFACE NATIVE PRIVATE PROTECTED PUBLIC STATIC STRICT SYNCHRONIZED TRANSIENT VOLATILE
- Parameter:AnnotatedElement
+ Parameter:AnnotatedElement getAnnotation(Ljava/lang/Class;) getAnnotationsByType(Ljava/lang/Class;) getDeclaredAnnotation(Ljava/lang/Class;) getDeclaredAnnotationsByType(Ljava/lang/Class;)
  ParameterizedType:Type
  Proxy:java/io/Serializable h
- RecordComponent:AnnotatedElement
+ RecordComponent:AnnotatedElement getAnnotation(Ljava/lang/Class;)
  ReflectPermission:java/security/BasicPermission
  Type
  TypeVariable:AnnotatedElement,Type
@@ -1173,8 +1173,8 @@ java/net
  CookiePolicy ACCEPT_ALL ACCEPT_NONE ACCEPT_ORIGINAL_SERVER
  CookieStore
  DatagramPacket
- DatagramSocket:java/io/Closeable
- DatagramSocketImpl:SocketOptions fd localPort
+ DatagramSocket:java/io/Closeable getOption(Ljava/net/SocketOption;) setOption(Ljava/net/SocketOption;Ljava/lang/Object;)
+ DatagramSocketImpl:SocketOptions fd localPort getOption(Ljava/net/SocketOption;) setOption(Ljava/net/SocketOption;Ljava/lang/Object;)
  DatagramSocketImplFactory
  FileNameMap
  HttpCookie:java/lang/Cloneable
@@ -1201,11 +1201,11 @@ java/net
  ProxySelector
  ResponseCache
  SecureCacheResponse:CacheResponse
- ServerSocket:java/io/Closeable
- Socket:java/io/Closeable
+ ServerSocket:java/io/Closeable getOption(Ljava/net/SocketOption;) setOption(Ljava/net/SocketOption;Ljava/lang/Object;)
+ Socket:java/io/Closeable getOption(Ljava/net/SocketOption;) setOption(Ljava/net/SocketOption;Ljava/lang/Object;)
  SocketAddress:java/io/Serializable
  SocketException:java/io/IOException
- SocketImpl:SocketOptions address fd localport port
+ SocketImpl:SocketOptions address fd localport port getOption(Ljava/net/SocketOption;) setOption(Ljava/net/SocketOption;Ljava/lang/Object;)
  SocketImplFactory
  SocketOption
  SocketOptions IP_MULTICAST_IF IP_MULTICAST_IF2 IP_MULTICAST_LOOP IP_TOS SO_BINDADDR SO_BROADCAST SO_KEEPALIVE SO_LINGER SO_OOBINLINE SO_RCVBUF SO_REUSEADDR SO_REUSEPORT SO_SNDBUF SO_TIMEOUT TCP_NODELAY
@@ -1230,7 +1230,7 @@ java/net/http
  HttpClient$Builder NO_PROXY
  HttpClient$Redirect:java/lang/Enum ALWAYS NEVER NORMAL
  HttpClient$Version:java/lang/Enum HTTP_1_1 HTTP_2
- HttpClient:java/lang/AutoCloseable Builder Redirect Version
+ HttpClient:java/lang/AutoCloseable Builder Redirect Version send(Ljava/net/http/HttpRequest;Ljava/net/http/HttpResponse$BodyHandler;) sendAsync(Ljava/net/http/HttpRequest;Ljava/net/http/HttpResponse$BodyHandler;) sendAsync(Ljava/net/http/HttpRequest;Ljava/net/http/HttpResponse$BodyHandler;Ljava/net/http/HttpResponse$PushPromiseHandler;)
  HttpConnectTimeoutException:HttpTimeoutException
  HttpHeaders
  HttpRequest BodyPublisher BodyPublishers Builder
@@ -1242,7 +1242,7 @@ java/net/http
  HttpResponse$BodyHandlers
  HttpResponse$BodySubscriber:java/util/concurrent/Flow$Subscriber
  HttpResponse$BodySubscribers
- HttpResponse$PushPromiseHandler
+ HttpResponse$PushPromiseHandler applyPushPromise(Ljava/net/http/HttpRequest;Ljava/net/http/HttpRequest;Ljava/util/function/Function;)
  HttpResponse$ResponseInfo
  HttpTimeoutException:java/io/IOException
  WebSocket Builder Listener NORMAL_CLOSURE
@@ -1274,13 +1274,13 @@ java/nio/channels
  AcceptPendingException:java/lang/IllegalStateException
  AlreadyBoundException:java/lang/IllegalStateException
  AlreadyConnectedException:java/lang/IllegalStateException
- AsynchronousByteChannel:AsynchronousChannel
+ AsynchronousByteChannel:AsynchronousChannel read(Ljava/nio/ByteBuffer;Ljava/lang/Object;Ljava/nio/channels/CompletionHandler;) write(Ljava/nio/ByteBuffer;Ljava/lang/Object;Ljava/nio/channels/CompletionHandler;)
  AsynchronousChannel:Channel
  AsynchronousChannelGroup
  AsynchronousCloseException:ClosedChannelException
- AsynchronousFileChannel:AsynchronousChannel
- AsynchronousServerSocketChannel:AsynchronousChannel,NetworkChannel
- AsynchronousSocketChannel:AsynchronousByteChannel,NetworkChannel
+ AsynchronousFileChannel:AsynchronousChannel lock(JJZLjava/lang/Object;Ljava/nio/channels/CompletionHandler;) lock(Ljava/lang/Object;Ljava/nio/channels/CompletionHandler;) read(Ljava/nio/ByteBuffer;JLjava/lang/Object;Ljava/nio/channels/CompletionHandler;) write(Ljava/nio/ByteBuffer;JLjava/lang/Object;Ljava/nio/channels/CompletionHandler;)
+ AsynchronousServerSocketChannel:AsynchronousChannel,NetworkChannel accept(Ljava/lang/Object;Ljava/nio/channels/CompletionHandler;) setOption(Ljava/net/SocketOption;Ljava/lang/Object;)
+ AsynchronousSocketChannel:AsynchronousByteChannel,NetworkChannel connect(Ljava/net/SocketAddress;Ljava/lang/Object;Ljava/nio/channels/CompletionHandler;) read(Ljava/nio/ByteBuffer;JLjava/util/concurrent/TimeUnit;Ljava/lang/Object;Ljava/nio/channels/CompletionHandler;) read(Ljava/nio/ByteBuffer;Ljava/lang/Object;Ljava/nio/channels/CompletionHandler;) read([Ljava/nio/ByteBuffer;IIJLjava/util/concurrent/TimeUnit;Ljava/lang/Object;Ljava/nio/channels/CompletionHandler;) setOption(Ljava/net/SocketOption;Ljava/lang/Object;) write(Ljava/nio/ByteBuffer;JLjava/util/concurrent/TimeUnit;Ljava/lang/Object;Ljava/nio/channels/CompletionHandler;) write(Ljava/nio/ByteBuffer;Ljava/lang/Object;Ljava/nio/channels/CompletionHandler;) write([Ljava/nio/ByteBuffer;IIJLjava/util/concurrent/TimeUnit;Ljava/lang/Object;Ljava/nio/channels/CompletionHandler;)
  ByteChannel:ReadableByteChannel,WritableByteChannel
  CancelledKeyException:java/lang/IllegalStateException
  Channel:java/io/Closeable
@@ -1288,9 +1288,9 @@ java/nio/channels
  ClosedByInterruptException:AsynchronousCloseException
  ClosedChannelException:java/io/IOException
  ClosedSelectorException:java/lang/IllegalStateException
- CompletionHandler
+ CompletionHandler completed(Ljava/lang/Object;Ljava/lang/Object;) failed(Ljava/lang/Throwable;Ljava/lang/Object;)
  ConnectionPendingException:java/lang/IllegalStateException
- DatagramChannel:ByteChannel,GatheringByteChannel,MulticastChannel,ScatteringByteChannel,java/nio/channels/spi/AbstractSelectableChannel
+ DatagramChannel:ByteChannel,GatheringByteChannel,MulticastChannel,ScatteringByteChannel,java/nio/channels/spi/AbstractSelectableChannel setOption(Ljava/net/SocketOption;Ljava/lang/Object;)
  FileChannel$MapMode PRIVATE READ_ONLY READ_WRITE
  FileChannel:GatheringByteChannel,ScatteringByteChannel,SeekableByteChannel,java/nio/channels/spi/AbstractInterruptibleChannel MapMode
  FileLock:java/lang/AutoCloseable
@@ -1303,7 +1303,7 @@ java/nio/channels
  InterruptibleChannel:Channel
  MembershipKey
  MulticastChannel:NetworkChannel
- NetworkChannel:Channel
+ NetworkChannel:Channel getOption(Ljava/net/SocketOption;) setOption(Ljava/net/SocketOption;Ljava/lang/Object;)
  NoConnectionPendingException:java/lang/IllegalStateException
  NonReadableChannelException:java/lang/IllegalStateException
  NonWritableChannelException:java/lang/IllegalStateException
@@ -1320,9 +1320,9 @@ java/nio/channels
  SelectableChannel:Channel,java/nio/channels/spi/AbstractInterruptibleChannel
  SelectionKey OP_ACCEPT OP_CONNECT OP_READ OP_WRITE
  Selector:java/io/Closeable
- ServerSocketChannel:NetworkChannel,java/nio/channels/spi/AbstractSelectableChannel
+ ServerSocketChannel:NetworkChannel,java/nio/channels/spi/AbstractSelectableChannel setOption(Ljava/net/SocketOption;Ljava/lang/Object;)
  ShutdownChannelGroupException:java/lang/IllegalStateException
- SocketChannel:ByteChannel,GatheringByteChannel,NetworkChannel,ScatteringByteChannel,java/nio/channels/spi/AbstractSelectableChannel
+ SocketChannel:ByteChannel,GatheringByteChannel,NetworkChannel,ScatteringByteChannel,java/nio/channels/spi/AbstractSelectableChannel setOption(Ljava/net/SocketOption;Ljava/lang/Object;)
  UnresolvedAddressException:java/lang/IllegalArgumentException
  UnsupportedAddressTypeException:java/lang/IllegalArgumentException
  WritableByteChannel:Channel
@@ -1359,10 +1359,10 @@ java/nio/file
  CopyOption
  DirectoryIteratorException:java/util/ConcurrentModificationException
  DirectoryNotEmptyException:FileSystemException
- DirectoryStream$Filter
+ DirectoryStream$Filter accept(Ljava/lang/Object;)
  DirectoryStream:java/io/Closeable,java/lang/Iterable Filter
  FileAlreadyExistsException:FileSystemException
- FileStore
+ FileStore getFileStoreAttributeView(Ljava/lang/Class;)
  FileSystem:java/io/Closeable
  FileSystemAlreadyExistsException:java/lang/RuntimeException
  FileSystemException:java/io/IOException
@@ -1371,7 +1371,7 @@ java/nio/file
  FileSystems
  FileVisitOption:java/lang/Enum FOLLOW_LINKS
  FileVisitResult:java/lang/Enum CONTINUE SKIP_SIBLINGS SKIP_SUBTREE TERMINATE
- FileVisitor
+ FileVisitor postVisitDirectory(Ljava/lang/Object;Ljava/io/IOException;) preVisitDirectory(Ljava/lang/Object;Ljava/nio/file/attribute/BasicFileAttributes;) visitFile(Ljava/lang/Object;Ljava/nio/file/attribute/BasicFileAttributes;) visitFileFailed(Ljava/lang/Object;Ljava/io/IOException;)
  Files
  InvalidPathException:java/lang/IllegalArgumentException
  LinkOption:CopyOption,OpenOption,java/lang/Enum NOFOLLOW_LINKS
@@ -1386,8 +1386,8 @@ java/nio/file
  ProviderMismatchException:java/lang/IllegalArgumentException
  ProviderNotFoundException:java/lang/RuntimeException
  ReadOnlyFileSystemException:java/lang/UnsupportedOperationException
- SecureDirectoryStream:DirectoryStream
- SimpleFileVisitor:FileVisitor
+ SecureDirectoryStream:DirectoryStream deleteDirectory(Ljava/lang/Object;) deleteFile(Ljava/lang/Object;) getFileAttributeView(Ljava/lang/Class;) getFileAttributeView(Ljava/lang/Object;Ljava/lang/Class;[Ljava/nio/file/LinkOption;) move(Ljava/lang/Object;Ljava/nio/file/SecureDirectoryStream;Ljava/lang/Object;) newByteChannel(Ljava/lang/Object;Ljava/util/Set;[Ljava/nio/file/attribute/FileAttribute;) newDirectoryStream(Ljava/lang/Object;[Ljava/nio/file/LinkOption;)
+ SimpleFileVisitor:FileVisitor postVisitDirectory(Ljava/lang/Object;Ljava/io/IOException;) preVisitDirectory(Ljava/lang/Object;Ljava/nio/file/attribute/BasicFileAttributes;) visitFile(Ljava/lang/Object;Ljava/nio/file/attribute/BasicFileAttributes;) visitFileFailed(Ljava/lang/Object;Ljava/io/IOException;)
  StandardCopyOption:CopyOption,java/lang/Enum ATOMIC_MOVE COPY_ATTRIBUTES REPLACE_EXISTING
  StandardOpenOption:OpenOption,java/lang/Enum APPEND CREATE CREATE_NEW DELETE_ON_CLOSE DSYNC READ SPARSE SYNC TRUNCATE_EXISTING WRITE
  StandardWatchEventKinds ENTRY_CREATE ENTRY_DELETE ENTRY_MODIFY OVERFLOW
@@ -1424,7 +1424,7 @@ java/nio/file/attribute
  UserPrincipalLookupService
  UserPrincipalNotFoundException:java/io/IOException
 java/nio/file/spi
- FileSystemProvider
+ FileSystemProvider getFileAttributeView(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;) readAttributes(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;) readAttributesIfExists(Ljava/nio/file/Path;Ljava/lang/Class;[Ljava/nio/file/LinkOption;)
  FileTypeDetector
 java/rmi
  AccessException:RemoteException
@@ -1490,8 +1490,8 @@ java/security
  AlgorithmConstraints
  AlgorithmParameterGenerator
  AlgorithmParameterGeneratorSpi
- AlgorithmParameters
- AlgorithmParametersSpi
+ AlgorithmParameters getParameterSpec(Ljava/lang/Class;)
+ AlgorithmParametersSpi engineGetParameterSpec(Ljava/lang/Class;)
  AllPermission:Permission
  AsymmetricKey:DEREncodable,Key
  AuthProvider:Provider
@@ -1521,8 +1521,8 @@ java/security
  InvalidParameterException:java/lang/IllegalArgumentException
  Key:java/io/Serializable serialVersionUID
  KeyException:GeneralSecurityException
- KeyFactory
- KeyFactorySpi
+ KeyFactory getKeySpec(Ljava/security/Key;Ljava/lang/Class;)
+ KeyFactorySpi engineGetKeySpec(Ljava/security/Key;Ljava/lang/Class;)
  KeyManagementException:KeyException
  KeyPair:DEREncodable,java/io/Serializable
  KeyPairGenerator:KeyPairGeneratorSpi
@@ -1546,7 +1546,7 @@ java/security
  MessageDigestSpi
  NoSuchAlgorithmException:GeneralSecurityException
  NoSuchProviderException:GeneralSecurityException
- PEMDecoder
+ PEMDecoder decode(Ljava/io/InputStream;Ljava/lang/Class;) decode(Ljava/lang/String;Ljava/lang/Class;)
  PEMEncoder
  PEMRecord:DEREncodable,java/lang/Record
  PKCS12Attribute:KeyStore$Entry$Attribute
@@ -1697,7 +1697,7 @@ java/sql
  Array
  BatchUpdateException:SQLException
  Blob
- CallableStatement:PreparedStatement
+ CallableStatement:PreparedStatement getObject(ILjava/lang/Class;) getObject(Ljava/lang/String;Ljava/lang/Class;)
  ClientInfoStatus:java/lang/Enum REASON_UNKNOWN REASON_UNKNOWN_PROPERTY REASON_VALUE_INVALID REASON_VALUE_TRUNCATED
  Clob
  Connection:Wrapper,java/lang/AutoCloseable TRANSACTION_NONE TRANSACTION_READ_COMMITTED TRANSACTION_READ_UNCOMMITTED TRANSACTION_REPEATABLE_READ TRANSACTION_SERIALIZABLE
@@ -1715,7 +1715,7 @@ java/sql
  PreparedStatement:Statement
  PseudoColumnUsage:java/lang/Enum NO_USAGE_RESTRICTIONS SELECT_LIST_ONLY USAGE_UNKNOWN WHERE_CLAUSE_ONLY
  Ref
- ResultSet:Wrapper,java/lang/AutoCloseable CLOSE_CURSORS_AT_COMMIT CONCUR_READ_ONLY CONCUR_UPDATABLE FETCH_FORWARD FETCH_REVERSE FETCH_UNKNOWN HOLD_CURSORS_OVER_COMMIT TYPE_FORWARD_ONLY TYPE_SCROLL_INSENSITIVE TYPE_SCROLL_SENSITIVE
+ ResultSet:Wrapper,java/lang/AutoCloseable CLOSE_CURSORS_AT_COMMIT CONCUR_READ_ONLY CONCUR_UPDATABLE FETCH_FORWARD FETCH_REVERSE FETCH_UNKNOWN HOLD_CURSORS_OVER_COMMIT TYPE_FORWARD_ONLY TYPE_SCROLL_INSENSITIVE TYPE_SCROLL_SENSITIVE getObject(ILjava/lang/Class;) getObject(Ljava/lang/String;Ljava/lang/Class;)
  ResultSetMetaData:Wrapper columnNoNulls columnNullable columnNullableUnknown
  RowId
  RowIdLifetime:java/lang/Enum ROWID_UNSUPPORTED ROWID_VALID_FOREVER ROWID_VALID_OTHER ROWID_VALID_SESSION ROWID_VALID_TRANSACTION
@@ -1724,7 +1724,7 @@ java/sql
  SQLDataException:SQLNonTransientException
  SQLException:java/lang/Exception,java/lang/Iterable
  SQLFeatureNotSupportedException:SQLNonTransientException
- SQLInput
+ SQLInput readObject(Ljava/lang/Class;)
  SQLIntegrityConstraintViolationException:SQLNonTransientException
  SQLInvalidAuthorizationSpecException:SQLNonTransientException
  SQLNonTransientConnectionException:SQLNonTransientException
@@ -1739,7 +1739,7 @@ java/sql
  SQLTransientException:SQLException
  SQLType
  SQLWarning:SQLException
- SQLXML
+ SQLXML getSource(Ljava/lang/Class;) setResult(Ljava/lang/Class;)
  Savepoint
  ShardingKey
  ShardingKeyBuilder
@@ -1748,7 +1748,7 @@ java/sql
  Time:java/util/Date
  Timestamp:java/util/Date
  Types ARRAY BIGINT BINARY BIT BLOB BOOLEAN CHAR CLOB DATALINK DATE DECIMAL DISTINCT DOUBLE FLOAT INTEGER JAVA_OBJECT LONGNVARCHAR LONGVARBINARY LONGVARCHAR NCHAR NCLOB NULL NUMERIC NVARCHAR OTHER REAL REF REF_CURSOR ROWID SMALLINT SQLXML STRUCT TIME TIMESTAMP TIMESTAMP_WITH_TIMEZONE TIME_WITH_TIMEZONE TINYINT VARBINARY VARCHAR
- Wrapper
+ Wrapper unwrap(Ljava/lang/Class;)
 java/text
  Annotation
  AttributedCharacterIterator$Attribute:java/io/Serializable INPUT_METHOD_SEGMENT LANGUAGE READING
@@ -1795,31 +1795,31 @@ java/text/spi
 java/time
  Clock:InstantSource
  DateTimeException:java/lang/RuntimeException
- DayOfWeek:java/lang/Enum,java/time/temporal/TemporalAccessor,java/time/temporal/TemporalAdjuster FRIDAY MONDAY SATURDAY SUNDAY THURSDAY TUESDAY WEDNESDAY
+ DayOfWeek:java/lang/Enum,java/time/temporal/TemporalAccessor,java/time/temporal/TemporalAdjuster FRIDAY MONDAY SATURDAY SUNDAY THURSDAY TUESDAY WEDNESDAY query(Ljava/time/temporal/TemporalQuery;)
  Duration:java/io/Serializable,java/lang/Comparable,java/time/temporal/TemporalAmount ZERO
- Instant:java/io/Serializable,java/lang/Comparable,java/time/temporal/Temporal,java/time/temporal/TemporalAdjuster EPOCH MAX MIN
+ Instant:java/io/Serializable,java/lang/Comparable,java/time/temporal/Temporal,java/time/temporal/TemporalAdjuster EPOCH MAX MIN query(Ljava/time/temporal/TemporalQuery;)
  InstantSource
- LocalDate:java/io/Serializable,java/time/chrono/ChronoLocalDate,java/time/temporal/Temporal,java/time/temporal/TemporalAdjuster EPOCH MAX MIN
- LocalDateTime:java/io/Serializable,java/time/chrono/ChronoLocalDateTime,java/time/temporal/Temporal,java/time/temporal/TemporalAdjuster MAX MIN
- LocalTime:java/io/Serializable,java/lang/Comparable,java/time/temporal/Temporal,java/time/temporal/TemporalAdjuster MAX MIDNIGHT MIN NOON
- Month:java/lang/Enum,java/time/temporal/TemporalAccessor,java/time/temporal/TemporalAdjuster APRIL AUGUST DECEMBER FEBRUARY JANUARY JULY JUNE MARCH MAY NOVEMBER OCTOBER SEPTEMBER
- MonthDay:java/io/Serializable,java/lang/Comparable,java/time/temporal/TemporalAccessor,java/time/temporal/TemporalAdjuster
- OffsetDateTime:java/io/Serializable,java/lang/Comparable,java/time/temporal/Temporal,java/time/temporal/TemporalAdjuster MAX MIN
- OffsetTime:java/io/Serializable,java/lang/Comparable,java/time/temporal/Temporal,java/time/temporal/TemporalAdjuster MAX MIN
+ LocalDate:java/io/Serializable,java/time/chrono/ChronoLocalDate,java/time/temporal/Temporal,java/time/temporal/TemporalAdjuster EPOCH MAX MIN query(Ljava/time/temporal/TemporalQuery;)
+ LocalDateTime:java/io/Serializable,java/time/chrono/ChronoLocalDateTime,java/time/temporal/Temporal,java/time/temporal/TemporalAdjuster MAX MIN query(Ljava/time/temporal/TemporalQuery;)
+ LocalTime:java/io/Serializable,java/lang/Comparable,java/time/temporal/Temporal,java/time/temporal/TemporalAdjuster MAX MIDNIGHT MIN NOON query(Ljava/time/temporal/TemporalQuery;)
+ Month:java/lang/Enum,java/time/temporal/TemporalAccessor,java/time/temporal/TemporalAdjuster APRIL AUGUST DECEMBER FEBRUARY JANUARY JULY JUNE MARCH MAY NOVEMBER OCTOBER SEPTEMBER query(Ljava/time/temporal/TemporalQuery;)
+ MonthDay:java/io/Serializable,java/lang/Comparable,java/time/temporal/TemporalAccessor,java/time/temporal/TemporalAdjuster query(Ljava/time/temporal/TemporalQuery;)
+ OffsetDateTime:java/io/Serializable,java/lang/Comparable,java/time/temporal/Temporal,java/time/temporal/TemporalAdjuster MAX MIN query(Ljava/time/temporal/TemporalQuery;)
+ OffsetTime:java/io/Serializable,java/lang/Comparable,java/time/temporal/Temporal,java/time/temporal/TemporalAdjuster MAX MIN query(Ljava/time/temporal/TemporalQuery;)
  Period:java/io/Serializable,java/time/chrono/ChronoPeriod ZERO
- Year:java/io/Serializable,java/lang/Comparable,java/time/temporal/Temporal,java/time/temporal/TemporalAdjuster MAX_VALUE MIN_VALUE
- YearMonth:java/io/Serializable,java/lang/Comparable,java/time/temporal/Temporal,java/time/temporal/TemporalAdjuster
+ Year:java/io/Serializable,java/lang/Comparable,java/time/temporal/Temporal,java/time/temporal/TemporalAdjuster MAX_VALUE MIN_VALUE query(Ljava/time/temporal/TemporalQuery;)
+ YearMonth:java/io/Serializable,java/lang/Comparable,java/time/temporal/Temporal,java/time/temporal/TemporalAdjuster query(Ljava/time/temporal/TemporalQuery;)
  ZoneId:java/io/Serializable SHORT_IDS
- ZoneOffset:ZoneId,java/io/Serializable,java/lang/Comparable,java/time/temporal/TemporalAccessor,java/time/temporal/TemporalAdjuster MAX MIN UTC
- ZonedDateTime:java/io/Serializable,java/time/chrono/ChronoZonedDateTime,java/time/temporal/Temporal
+ ZoneOffset:ZoneId,java/io/Serializable,java/lang/Comparable,java/time/temporal/TemporalAccessor,java/time/temporal/TemporalAdjuster MAX MIN UTC query(Ljava/time/temporal/TemporalQuery;)
+ ZonedDateTime:java/io/Serializable,java/time/chrono/ChronoZonedDateTime,java/time/temporal/Temporal query(Ljava/time/temporal/TemporalQuery;)
 java/time/chrono
  AbstractChronology:Chronology
- ChronoLocalDate:java/lang/Comparable,java/time/temporal/Temporal,java/time/temporal/TemporalAdjuster
- ChronoLocalDateTime:java/lang/Comparable,java/time/temporal/Temporal,java/time/temporal/TemporalAdjuster
+ ChronoLocalDate:java/lang/Comparable,java/time/temporal/Temporal,java/time/temporal/TemporalAdjuster query(Ljava/time/temporal/TemporalQuery;)
+ ChronoLocalDateTime:java/lang/Comparable,java/time/temporal/Temporal,java/time/temporal/TemporalAdjuster query(Ljava/time/temporal/TemporalQuery;)
  ChronoPeriod:java/time/temporal/TemporalAmount
- ChronoZonedDateTime:java/lang/Comparable,java/time/temporal/Temporal
+ ChronoZonedDateTime:java/lang/Comparable,java/time/temporal/Temporal query(Ljava/time/temporal/TemporalQuery;)
  Chronology:java/lang/Comparable
- Era:java/time/temporal/TemporalAccessor,java/time/temporal/TemporalAdjuster
+ Era:java/time/temporal/TemporalAccessor,java/time/temporal/TemporalAdjuster query(Ljava/time/temporal/TemporalQuery;)
  HijrahChronology:AbstractChronology,java/io/Serializable INSTANCE
  HijrahDate:ChronoLocalDate,java/io/Serializable,java/time/temporal/Temporal,java/time/temporal/TemporalAdjuster
  HijrahEra:Era,java/lang/Enum AH
@@ -1835,7 +1835,7 @@ java/time/chrono
  ThaiBuddhistDate:ChronoLocalDate,java/io/Serializable,java/time/temporal/Temporal,java/time/temporal/TemporalAdjuster
  ThaiBuddhistEra:Era,java/lang/Enum BE BEFORE_BE
 java/time/format
- DateTimeFormatter BASIC_ISO_DATE ISO_DATE ISO_DATE_TIME ISO_INSTANT ISO_LOCAL_DATE ISO_LOCAL_DATE_TIME ISO_LOCAL_TIME ISO_OFFSET_DATE ISO_OFFSET_DATE_TIME ISO_OFFSET_TIME ISO_ORDINAL_DATE ISO_TIME ISO_WEEK_DATE ISO_ZONED_DATE_TIME RFC_1123_DATE_TIME
+ DateTimeFormatter BASIC_ISO_DATE ISO_DATE ISO_DATE_TIME ISO_INSTANT ISO_LOCAL_DATE ISO_LOCAL_DATE_TIME ISO_LOCAL_TIME ISO_OFFSET_DATE ISO_OFFSET_DATE_TIME ISO_OFFSET_TIME ISO_ORDINAL_DATE ISO_TIME ISO_WEEK_DATE ISO_ZONED_DATE_TIME RFC_1123_DATE_TIME parse(Ljava/lang/CharSequence;Ljava/time/temporal/TemporalQuery;)
  DateTimeFormatterBuilder
  DateTimeParseException:java/time/DateTimeException
  DecimalStyle STANDARD
@@ -1844,19 +1844,19 @@ java/time/format
  SignStyle:java/lang/Enum ALWAYS EXCEEDS_PAD NEVER NORMAL NOT_NEGATIVE
  TextStyle:java/lang/Enum FULL FULL_STANDALONE NARROW NARROW_STANDALONE SHORT SHORT_STANDALONE
 java/time/temporal
- ChronoField:TemporalField,java/lang/Enum ALIGNED_DAY_OF_WEEK_IN_MONTH ALIGNED_DAY_OF_WEEK_IN_YEAR ALIGNED_WEEK_OF_MONTH ALIGNED_WEEK_OF_YEAR AMPM_OF_DAY CLOCK_HOUR_OF_AMPM CLOCK_HOUR_OF_DAY DAY_OF_MONTH DAY_OF_WEEK DAY_OF_YEAR EPOCH_DAY ERA HOUR_OF_AMPM HOUR_OF_DAY INSTANT_SECONDS MICRO_OF_DAY MICRO_OF_SECOND MILLI_OF_DAY MILLI_OF_SECOND MINUTE_OF_DAY MINUTE_OF_HOUR MONTH_OF_YEAR NANO_OF_DAY NANO_OF_SECOND OFFSET_SECONDS PROLEPTIC_MONTH SECOND_OF_DAY SECOND_OF_MINUTE YEAR YEAR_OF_ERA
- ChronoUnit:TemporalUnit,java/lang/Enum CENTURIES DAYS DECADES ERAS FOREVER HALF_DAYS HOURS MICROS MILLENNIA MILLIS MINUTES MONTHS NANOS SECONDS WEEKS YEARS
+ ChronoField:TemporalField,java/lang/Enum ALIGNED_DAY_OF_WEEK_IN_MONTH ALIGNED_DAY_OF_WEEK_IN_YEAR ALIGNED_WEEK_OF_MONTH ALIGNED_WEEK_OF_YEAR AMPM_OF_DAY CLOCK_HOUR_OF_AMPM CLOCK_HOUR_OF_DAY DAY_OF_MONTH DAY_OF_WEEK DAY_OF_YEAR EPOCH_DAY ERA HOUR_OF_AMPM HOUR_OF_DAY INSTANT_SECONDS MICRO_OF_DAY MICRO_OF_SECOND MILLI_OF_DAY MILLI_OF_SECOND MINUTE_OF_DAY MINUTE_OF_HOUR MONTH_OF_YEAR NANO_OF_DAY NANO_OF_SECOND OFFSET_SECONDS PROLEPTIC_MONTH SECOND_OF_DAY SECOND_OF_MINUTE YEAR YEAR_OF_ERA adjustInto(Ljava/time/temporal/Temporal;J)
+ ChronoUnit:TemporalUnit,java/lang/Enum CENTURIES DAYS DECADES ERAS FOREVER HALF_DAYS HOURS MICROS MILLENNIA MILLIS MINUTES MONTHS NANOS SECONDS WEEKS YEARS addTo(Ljava/time/temporal/Temporal;J)
  IsoFields DAY_OF_QUARTER QUARTER_OF_YEAR QUARTER_YEARS WEEK_BASED_YEAR WEEK_BASED_YEARS WEEK_OF_WEEK_BASED_YEAR
  JulianFields JULIAN_DAY MODIFIED_JULIAN_DAY RATA_DIE
  Temporal:TemporalAccessor
- TemporalAccessor
+ TemporalAccessor query(Ljava/time/temporal/TemporalQuery;)
  TemporalAdjuster
  TemporalAdjusters
  TemporalAmount
- TemporalField
+ TemporalField adjustInto(Ljava/time/temporal/Temporal;J)
  TemporalQueries
  TemporalQuery
- TemporalUnit
+ TemporalUnit addTo(Ljava/time/temporal/Temporal;J)
  UnsupportedTemporalTypeException:java/time/DateTimeException
  ValueRange:java/io/Serializable
  WeekFields:java/io/Serializable ISO SUNDAY_START WEEK_BASED_YEARS
@@ -1868,16 +1868,16 @@ java/time/zone
  ZoneRulesException:java/time/DateTimeException
  ZoneRulesProvider
 java/util
- AbstractCollection:Collection
- AbstractList:AbstractCollection,List modCount
- AbstractMap$SimpleEntry:Map$Entry,java/io/Serializable
- AbstractMap$SimpleImmutableEntry:Map$Entry,java/io/Serializable
- AbstractMap:Map SimpleEntry SimpleImmutableEntry
- AbstractQueue:AbstractCollection,Queue
- AbstractSequentialList:AbstractList
+ AbstractCollection:Collection add(Ljava/lang/Object;) addAll(Ljava/util/Collection;) toArray([Ljava/lang/Object;)
+ AbstractList:AbstractCollection,List modCount add(ILjava/lang/Object;) add(Ljava/lang/Object;) addAll(ILjava/util/Collection;) set(ILjava/lang/Object;)
+ AbstractMap$SimpleEntry:Map$Entry,java/io/Serializable setValue(Ljava/lang/Object;)
+ AbstractMap$SimpleImmutableEntry:Map$Entry,java/io/Serializable setValue(Ljava/lang/Object;)
+ AbstractMap:Map SimpleEntry SimpleImmutableEntry put(Ljava/lang/Object;Ljava/lang/Object;) putAll(Ljava/util/Map;)
+ AbstractQueue:AbstractCollection,Queue add(Ljava/lang/Object;) addAll(Ljava/util/Collection;)
+ AbstractSequentialList:AbstractList add(ILjava/lang/Object;) addAll(ILjava/util/Collection;) set(ILjava/lang/Object;)
  AbstractSet:AbstractCollection,Set
- ArrayDeque:AbstractCollection,Deque,java/io/Serializable,java/lang/Cloneable
- ArrayList:AbstractList,List,RandomAccess,java/io/Serializable,java/lang/Cloneable
+ ArrayDeque:AbstractCollection,Deque,java/io/Serializable,java/lang/Cloneable add(Ljava/lang/Object;) addAll(Ljava/util/Collection;) addFirst(Ljava/lang/Object;) addLast(Ljava/lang/Object;) forEach(Ljava/util/function/Consumer;) offer(Ljava/lang/Object;) offerFirst(Ljava/lang/Object;) offerLast(Ljava/lang/Object;) push(Ljava/lang/Object;) removeIf(Ljava/util/function/Predicate;) toArray([Ljava/lang/Object;)
+ ArrayList:AbstractList,List,RandomAccess,java/io/Serializable,java/lang/Cloneable add(ILjava/lang/Object;) add(Ljava/lang/Object;) addAll(ILjava/util/Collection;) addAll(Ljava/util/Collection;) addFirst(Ljava/lang/Object;) addLast(Ljava/lang/Object;) forEach(Ljava/util/function/Consumer;) removeIf(Ljava/util/function/Predicate;) replaceAll(Ljava/util/function/UnaryOperator;) set(ILjava/lang/Object;) sort(Ljava/util/Comparator;) toArray([Ljava/lang/Object;)
  Arrays
  Base64 Decoder Encoder
  Base64$Decoder
@@ -1885,18 +1885,18 @@ java/util
  BitSet:java/io/Serializable,java/lang/Cloneable
  Calendar$Builder
  Calendar:java/io/Serializable,java/lang/Cloneable,java/lang/Comparable ALL_STYLES AM AM_PM APRIL AUGUST Builder DATE DAY_OF_MONTH DAY_OF_WEEK DAY_OF_WEEK_IN_MONTH DAY_OF_YEAR DECEMBER DST_OFFSET ERA FEBRUARY FIELD_COUNT FRIDAY HOUR HOUR_OF_DAY JANUARY JULY JUNE LONG LONG_FORMAT LONG_STANDALONE MARCH MAY MILLISECOND MINUTE MONDAY MONTH NARROW_FORMAT NARROW_STANDALONE NOVEMBER OCTOBER PM SATURDAY SECOND SEPTEMBER SHORT SHORT_FORMAT SHORT_STANDALONE SUNDAY THURSDAY TUESDAY UNDECIMBER WEDNESDAY WEEK_OF_MONTH WEEK_OF_YEAR YEAR ZONE_OFFSET areFieldsSet fields isSet isTimeSet time
- Collection:java/lang/Iterable
+ Collection:java/lang/Iterable add(Ljava/lang/Object;) addAll(Ljava/util/Collection;) removeIf(Ljava/util/function/Predicate;) toArray(Ljava/util/function/IntFunction;) toArray([Ljava/lang/Object;)
  Collections EMPTY_LIST EMPTY_MAP EMPTY_SET
- Comparator
+ Comparator compare(Ljava/lang/Object;Ljava/lang/Object;) thenComparing(Ljava/util/Comparator;) thenComparing(Ljava/util/function/Function;) thenComparing(Ljava/util/function/Function;Ljava/util/Comparator;) thenComparingDouble(Ljava/util/function/ToDoubleFunction;) thenComparingInt(Ljava/util/function/ToIntFunction;) thenComparingLong(Ljava/util/function/ToLongFunction;)
  ConcurrentModificationException:java/lang/RuntimeException
  Currency:java/io/Serializable
  Date:java/io/Serializable,java/lang/Cloneable,java/lang/Comparable
- Deque:Queue,SequencedCollection
- Dictionary
+ Deque:Queue,SequencedCollection add(Ljava/lang/Object;) addAll(Ljava/util/Collection;) addFirst(Ljava/lang/Object;) addLast(Ljava/lang/Object;) offer(Ljava/lang/Object;) offerFirst(Ljava/lang/Object;) offerLast(Ljava/lang/Object;) push(Ljava/lang/Object;)
+ Dictionary put(Ljava/lang/Object;Ljava/lang/Object;)
  DoubleSummaryStatistics:java/util/function/DoubleConsumer
  DuplicateFormatFlagsException:IllegalFormatException
  EmptyStackException:java/lang/RuntimeException
- EnumMap:AbstractMap,java/io/Serializable,java/lang/Cloneable
+ EnumMap:AbstractMap,java/io/Serializable,java/lang/Cloneable put(Ljava/lang/Enum;Ljava/lang/Object;) putAll(Ljava/util/Map;)
  EnumSet:AbstractSet,java/io/Serializable,java/lang/Cloneable
  Enumeration
  EventListener
@@ -1910,11 +1910,11 @@ java/util
  Formatter:java/io/Closeable,java/io/Flushable BigDecimalLayoutForm
  FormatterClosedException:java/lang/IllegalStateException
  GregorianCalendar:Calendar AD BC
- HashMap:AbstractMap,Map,java/io/Serializable,java/lang/Cloneable
- HashSet:AbstractSet,Set,java/io/Serializable,java/lang/Cloneable
- Hashtable:Dictionary,Map,java/io/Serializable,java/lang/Cloneable
- HexFormat
- IdentityHashMap:AbstractMap,Map,java/io/Serializable,java/lang/Cloneable
+ HashMap:AbstractMap,Map,java/io/Serializable,java/lang/Cloneable compute(Ljava/lang/Object;Ljava/util/function/BiFunction;) computeIfAbsent(Ljava/lang/Object;Ljava/util/function/Function;) computeIfPresent(Ljava/lang/Object;Ljava/util/function/BiFunction;) forEach(Ljava/util/function/BiConsumer;) getOrDefault(Ljava/lang/Object;Ljava/lang/Object;) merge(Ljava/lang/Object;Ljava/lang/Object;Ljava/util/function/BiFunction;) put(Ljava/lang/Object;Ljava/lang/Object;) putAll(Ljava/util/Map;) putIfAbsent(Ljava/lang/Object;Ljava/lang/Object;) replace(Ljava/lang/Object;Ljava/lang/Object;) replace(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;) replaceAll(Ljava/util/function/BiFunction;)
+ HashSet:AbstractSet,Set,java/io/Serializable,java/lang/Cloneable add(Ljava/lang/Object;) toArray([Ljava/lang/Object;)
+ Hashtable:Dictionary,Map,java/io/Serializable,java/lang/Cloneable compute(Ljava/lang/Object;Ljava/util/function/BiFunction;) computeIfAbsent(Ljava/lang/Object;Ljava/util/function/Function;) computeIfPresent(Ljava/lang/Object;Ljava/util/function/BiFunction;) forEach(Ljava/util/function/BiConsumer;) getOrDefault(Ljava/lang/Object;Ljava/lang/Object;) merge(Ljava/lang/Object;Ljava/lang/Object;Ljava/util/function/BiFunction;) put(Ljava/lang/Object;Ljava/lang/Object;) putAll(Ljava/util/Map;) putIfAbsent(Ljava/lang/Object;Ljava/lang/Object;) replace(Ljava/lang/Object;Ljava/lang/Object;) replace(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;) replaceAll(Ljava/util/function/BiFunction;)
+ HexFormat formatHex(Ljava/lang/Appendable;[B) formatHex(Ljava/lang/Appendable;[BII) toHexDigits(Ljava/lang/Appendable;B)
+ IdentityHashMap:AbstractMap,Map,java/io/Serializable,java/lang/Cloneable forEach(Ljava/util/function/BiConsumer;) put(Ljava/lang/Object;Ljava/lang/Object;) putAll(Ljava/util/Map;) replace(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;) replaceAll(Ljava/util/function/BiFunction;)
  IllegalFormatCodePointException:IllegalFormatException
  IllegalFormatConversionException:IllegalFormatException
  IllegalFormatException:java/lang/IllegalArgumentException
@@ -1925,12 +1925,12 @@ java/util
  InputMismatchException:NoSuchElementException
  IntSummaryStatistics:java/util/function/IntConsumer
  InvalidPropertiesFormatException:java/io/IOException
- Iterator
- LinkedHashMap:HashMap,Map,SequencedMap
- LinkedHashSet:HashSet,SequencedSet,Set,java/io/Serializable,java/lang/Cloneable
- LinkedList:AbstractSequentialList,Deque,List,java/io/Serializable,java/lang/Cloneable
- List:Collection,SequencedCollection
- ListIterator:Iterator
+ Iterator forEachRemaining(Ljava/util/function/Consumer;)
+ LinkedHashMap:HashMap,Map,SequencedMap forEach(Ljava/util/function/BiConsumer;) getOrDefault(Ljava/lang/Object;Ljava/lang/Object;) putFirst(Ljava/lang/Object;Ljava/lang/Object;) putLast(Ljava/lang/Object;Ljava/lang/Object;) removeEldestEntry(Ljava/util/Map$Entry;) replaceAll(Ljava/util/function/BiFunction;)
+ LinkedHashSet:HashSet,SequencedSet,Set,java/io/Serializable,java/lang/Cloneable addFirst(Ljava/lang/Object;) addLast(Ljava/lang/Object;)
+ LinkedList:AbstractSequentialList,Deque,List,java/io/Serializable,java/lang/Cloneable add(ILjava/lang/Object;) add(Ljava/lang/Object;) addAll(ILjava/util/Collection;) addAll(Ljava/util/Collection;) addFirst(Ljava/lang/Object;) addLast(Ljava/lang/Object;) offer(Ljava/lang/Object;) offerFirst(Ljava/lang/Object;) offerLast(Ljava/lang/Object;) push(Ljava/lang/Object;) set(ILjava/lang/Object;) toArray([Ljava/lang/Object;)
+ List:Collection,SequencedCollection add(ILjava/lang/Object;) add(Ljava/lang/Object;) addAll(ILjava/util/Collection;) addAll(Ljava/util/Collection;) addFirst(Ljava/lang/Object;) addLast(Ljava/lang/Object;) replaceAll(Ljava/util/function/UnaryOperator;) set(ILjava/lang/Object;) sort(Ljava/util/Comparator;) toArray([Ljava/lang/Object;)
+ ListIterator:Iterator add(Ljava/lang/Object;) set(Ljava/lang/Object;)
  ListResourceBundle:ResourceBundle
  Locale$Builder
  Locale$Category:java/lang/Enum DISPLAY FORMAT
@@ -1939,144 +1939,144 @@ java/util
  Locale$LanguageRange MAX_WEIGHT MIN_WEIGHT
  Locale:java/io/Serializable,java/lang/Cloneable Builder CANADA CANADA_FRENCH CHINA CHINESE Category ENGLISH FRANCE FRENCH FilteringMode GERMAN GERMANY ITALIAN ITALY IsoCountryCode JAPAN JAPANESE KOREA KOREAN LanguageRange PRC PRIVATE_USE_EXTENSION ROOT SIMPLIFIED_CHINESE TAIWAN TRADITIONAL_CHINESE UK UNICODE_LOCALE_EXTENSION US
  LongSummaryStatistics:java/util/function/IntConsumer,java/util/function/LongConsumer
- Map Entry
- Map$Entry
+ Map Entry compute(Ljava/lang/Object;Ljava/util/function/BiFunction;) computeIfAbsent(Ljava/lang/Object;Ljava/util/function/Function;) computeIfPresent(Ljava/lang/Object;Ljava/util/function/BiFunction;) forEach(Ljava/util/function/BiConsumer;) getOrDefault(Ljava/lang/Object;Ljava/lang/Object;) merge(Ljava/lang/Object;Ljava/lang/Object;Ljava/util/function/BiFunction;) put(Ljava/lang/Object;Ljava/lang/Object;) putAll(Ljava/util/Map;) putIfAbsent(Ljava/lang/Object;Ljava/lang/Object;) replace(Ljava/lang/Object;Ljava/lang/Object;) replace(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;) replaceAll(Ljava/util/function/BiFunction;)
+ Map$Entry setValue(Ljava/lang/Object;)
  MissingFormatArgumentException:IllegalFormatException
  MissingFormatWidthException:IllegalFormatException
  MissingResourceException:java/lang/RuntimeException
- NavigableMap:SortedMap
- NavigableSet:SortedSet
+ NavigableMap:SortedMap ceilingEntry(Ljava/lang/Object;) ceilingKey(Ljava/lang/Object;) floorEntry(Ljava/lang/Object;) floorKey(Ljava/lang/Object;) headMap(Ljava/lang/Object;) headMap(Ljava/lang/Object;Z) higherEntry(Ljava/lang/Object;) higherKey(Ljava/lang/Object;) lowerEntry(Ljava/lang/Object;) lowerKey(Ljava/lang/Object;) subMap(Ljava/lang/Object;Ljava/lang/Object;) subMap(Ljava/lang/Object;ZLjava/lang/Object;Z) tailMap(Ljava/lang/Object;) tailMap(Ljava/lang/Object;Z)
+ NavigableSet:SortedSet ceiling(Ljava/lang/Object;) floor(Ljava/lang/Object;) headSet(Ljava/lang/Object;) headSet(Ljava/lang/Object;Z) higher(Ljava/lang/Object;) lower(Ljava/lang/Object;) subSet(Ljava/lang/Object;Ljava/lang/Object;) subSet(Ljava/lang/Object;ZLjava/lang/Object;Z) tailSet(Ljava/lang/Object;) tailSet(Ljava/lang/Object;Z)
  NoSuchElementException:java/lang/RuntimeException
  Objects
  Observable
  Observer
- Optional
- OptionalDouble
- OptionalInt
- OptionalLong
+ Optional filter(Ljava/util/function/Predicate;) flatMap(Ljava/util/function/Function;) ifPresent(Ljava/util/function/Consumer;) ifPresentOrElse(Ljava/util/function/Consumer;Ljava/lang/Runnable;) map(Ljava/util/function/Function;) or(Ljava/util/function/Supplier;) orElse(Ljava/lang/Object;) orElseGet(Ljava/util/function/Supplier;) orElseThrow(Ljava/util/function/Supplier;)
+ OptionalDouble orElseThrow(Ljava/util/function/Supplier;)
+ OptionalInt orElseThrow(Ljava/util/function/Supplier;)
+ OptionalLong orElseThrow(Ljava/util/function/Supplier;)
  PrimitiveIterator$OfDouble:PrimitiveIterator
  PrimitiveIterator$OfInt:PrimitiveIterator
  PrimitiveIterator$OfLong:PrimitiveIterator
- PrimitiveIterator:Iterator OfDouble OfInt OfLong
- PriorityQueue:AbstractQueue,java/io/Serializable
+ PrimitiveIterator:Iterator OfDouble OfInt OfLong forEachRemaining(Ljava/lang/Object;)
+ PriorityQueue:AbstractQueue,java/io/Serializable add(Ljava/lang/Object;) forEach(Ljava/util/function/Consumer;) offer(Ljava/lang/Object;) removeIf(Ljava/util/function/Predicate;) toArray([Ljava/lang/Object;)
  Properties:Hashtable defaults
  PropertyPermission:java/security/BasicPermission
  PropertyResourceBundle:ResourceBundle
- Queue:Collection
+ Queue:Collection add(Ljava/lang/Object;) offer(Ljava/lang/Object;)
  Random:java/io/Serializable,java/util/random/RandomGenerator
  RandomAccess
  ResourceBundle Control parent
  ResourceBundle$Control FORMAT_CLASS FORMAT_DEFAULT FORMAT_PROPERTIES TTL_DONT_CACHE TTL_NO_EXPIRATION_CONTROL
  Scanner:Iterator,java/io/Closeable
- SequencedCollection:Collection
- SequencedMap:Map
+ SequencedCollection:Collection addFirst(Ljava/lang/Object;) addLast(Ljava/lang/Object;)
+ SequencedMap:Map putFirst(Ljava/lang/Object;Ljava/lang/Object;) putLast(Ljava/lang/Object;Ljava/lang/Object;)
  SequencedSet:SequencedCollection,Set
  ServiceConfigurationError:java/lang/Error
  ServiceLoader$Provider:java/util/function/Supplier
  ServiceLoader:java/lang/Iterable Provider
- Set:Collection
+ Set:Collection add(Ljava/lang/Object;) addAll(Ljava/util/Collection;) toArray([Ljava/lang/Object;)
  SimpleTimeZone:TimeZone STANDARD_TIME UTC_TIME WALL_TIME
- SortedMap:Map,SequencedMap
- SortedSet:SequencedSet,Set
- Spliterator CONCURRENT DISTINCT IMMUTABLE NONNULL ORDERED OfDouble OfInt OfLong OfPrimitive SIZED SORTED SUBSIZED
+ SortedMap:Map,SequencedMap headMap(Ljava/lang/Object;) putFirst(Ljava/lang/Object;Ljava/lang/Object;) putLast(Ljava/lang/Object;Ljava/lang/Object;) subMap(Ljava/lang/Object;Ljava/lang/Object;) tailMap(Ljava/lang/Object;)
+ SortedSet:SequencedSet,Set addFirst(Ljava/lang/Object;) addLast(Ljava/lang/Object;) headSet(Ljava/lang/Object;) subSet(Ljava/lang/Object;Ljava/lang/Object;) tailSet(Ljava/lang/Object;)
+ Spliterator CONCURRENT DISTINCT IMMUTABLE NONNULL ORDERED OfDouble OfInt OfLong OfPrimitive SIZED SORTED SUBSIZED forEachRemaining(Ljava/util/function/Consumer;) tryAdvance(Ljava/util/function/Consumer;)
  Spliterator$OfDouble:Spliterator$OfPrimitive
  Spliterator$OfInt:Spliterator$OfPrimitive
  Spliterator$OfLong:Spliterator$OfPrimitive
- Spliterator$OfPrimitive:Spliterator
+ Spliterator$OfPrimitive:Spliterator forEachRemaining(Ljava/lang/Object;) tryAdvance(Ljava/lang/Object;)
  Spliterators AbstractDoubleSpliterator AbstractIntSpliterator AbstractLongSpliterator AbstractSpliterator
  Spliterators$AbstractDoubleSpliterator:Spliterator$OfDouble
  Spliterators$AbstractIntSpliterator:Spliterator$OfInt
  Spliterators$AbstractLongSpliterator:Spliterator$OfLong
  Spliterators$AbstractSpliterator:Spliterator
  SplittableRandom:java/util/random/RandomGenerator,java/util/random/RandomGenerator$SplittableGenerator
- Stack:Vector
+ Stack:Vector push(Ljava/lang/Object;)
  StringJoiner
  StringTokenizer:Enumeration
  TimeZone:java/io/Serializable,java/lang/Cloneable LONG SHORT
  Timer
  TimerTask:java/lang/Runnable
  TooManyListenersException:java/lang/Exception
- TreeMap:AbstractMap,NavigableMap,java/io/Serializable,java/lang/Cloneable
- TreeSet:AbstractSet,NavigableSet,java/io/Serializable,java/lang/Cloneable
+ TreeMap:AbstractMap,NavigableMap,java/io/Serializable,java/lang/Cloneable ceilingEntry(Ljava/lang/Object;) ceilingKey(Ljava/lang/Object;) compute(Ljava/lang/Object;Ljava/util/function/BiFunction;) computeIfAbsent(Ljava/lang/Object;Ljava/util/function/Function;) computeIfPresent(Ljava/lang/Object;Ljava/util/function/BiFunction;) floorEntry(Ljava/lang/Object;) floorKey(Ljava/lang/Object;) forEach(Ljava/util/function/BiConsumer;) headMap(Ljava/lang/Object;) headMap(Ljava/lang/Object;Z) higherEntry(Ljava/lang/Object;) higherKey(Ljava/lang/Object;) lowerEntry(Ljava/lang/Object;) lowerKey(Ljava/lang/Object;) merge(Ljava/lang/Object;Ljava/lang/Object;Ljava/util/function/BiFunction;) put(Ljava/lang/Object;Ljava/lang/Object;) putAll(Ljava/util/Map;) putFirst(Ljava/lang/Object;Ljava/lang/Object;) putIfAbsent(Ljava/lang/Object;Ljava/lang/Object;) putLast(Ljava/lang/Object;Ljava/lang/Object;) replace(Ljava/lang/Object;Ljava/lang/Object;) replace(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;) replaceAll(Ljava/util/function/BiFunction;) subMap(Ljava/lang/Object;Ljava/lang/Object;) subMap(Ljava/lang/Object;ZLjava/lang/Object;Z) tailMap(Ljava/lang/Object;) tailMap(Ljava/lang/Object;Z)
+ TreeSet:AbstractSet,NavigableSet,java/io/Serializable,java/lang/Cloneable add(Ljava/lang/Object;) addAll(Ljava/util/Collection;) addFirst(Ljava/lang/Object;) addLast(Ljava/lang/Object;) ceiling(Ljava/lang/Object;) floor(Ljava/lang/Object;) headSet(Ljava/lang/Object;) headSet(Ljava/lang/Object;Z) higher(Ljava/lang/Object;) lower(Ljava/lang/Object;) subSet(Ljava/lang/Object;Ljava/lang/Object;) subSet(Ljava/lang/Object;ZLjava/lang/Object;Z) tailSet(Ljava/lang/Object;) tailSet(Ljava/lang/Object;Z)
  UUID:java/io/Serializable,java/lang/Comparable
  UnknownFormatConversionException:IllegalFormatException
  UnknownFormatFlagsException:IllegalFormatException
- Vector:AbstractList,List,RandomAccess,java/io/Serializable,java/lang/Cloneable capacityIncrement elementCount elementData
- WeakHashMap:AbstractMap,Map
+ Vector:AbstractList,List,RandomAccess,java/io/Serializable,java/lang/Cloneable capacityIncrement elementCount elementData add(ILjava/lang/Object;) add(Ljava/lang/Object;) addAll(ILjava/util/Collection;) addAll(Ljava/util/Collection;) addElement(Ljava/lang/Object;) forEach(Ljava/util/function/Consumer;) insertElementAt(Ljava/lang/Object;I) removeIf(Ljava/util/function/Predicate;) replaceAll(Ljava/util/function/UnaryOperator;) set(ILjava/lang/Object;) setElementAt(Ljava/lang/Object;I) sort(Ljava/util/Comparator;) toArray([Ljava/lang/Object;)
+ WeakHashMap:AbstractMap,Map forEach(Ljava/util/function/BiConsumer;) put(Ljava/lang/Object;Ljava/lang/Object;) putAll(Ljava/util/Map;) replaceAll(Ljava/util/function/BiFunction;)
 java/util/concurrent
- AbstractExecutorService:ExecutorService
- ArrayBlockingQueue:BlockingQueue,java/io/Serializable,java/util/AbstractQueue
- BlockingDeque:BlockingQueue,java/util/Deque
- BlockingQueue:java/util/Queue
+ AbstractExecutorService:ExecutorService invokeAll(Ljava/util/Collection;) invokeAll(Ljava/util/Collection;JLjava/util/concurrent/TimeUnit;) invokeAny(Ljava/util/Collection;) invokeAny(Ljava/util/Collection;JLjava/util/concurrent/TimeUnit;) newTaskFor(Ljava/lang/Runnable;Ljava/lang/Object;) newTaskFor(Ljava/util/concurrent/Callable;) submit(Ljava/lang/Runnable;Ljava/lang/Object;) submit(Ljava/util/concurrent/Callable;)
+ ArrayBlockingQueue:BlockingQueue,java/io/Serializable,java/util/AbstractQueue add(Ljava/lang/Object;) drainTo(Ljava/util/Collection;) drainTo(Ljava/util/Collection;I) forEach(Ljava/util/function/Consumer;) offer(Ljava/lang/Object;) offer(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;) put(Ljava/lang/Object;) removeIf(Ljava/util/function/Predicate;) toArray([Ljava/lang/Object;)
+ BlockingDeque:BlockingQueue,java/util/Deque add(Ljava/lang/Object;) addFirst(Ljava/lang/Object;) addLast(Ljava/lang/Object;) offer(Ljava/lang/Object;) offer(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;) offerFirst(Ljava/lang/Object;) offerFirst(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;) offerLast(Ljava/lang/Object;) offerLast(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;) push(Ljava/lang/Object;) put(Ljava/lang/Object;) putFirst(Ljava/lang/Object;) putLast(Ljava/lang/Object;)
+ BlockingQueue:java/util/Queue add(Ljava/lang/Object;) drainTo(Ljava/util/Collection;) drainTo(Ljava/util/Collection;I) offer(Ljava/lang/Object;) offer(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;) put(Ljava/lang/Object;)
  BrokenBarrierException:java/lang/Exception
  Callable
  CancellationException:java/lang/IllegalStateException
  CompletableFuture$AsynchronousCompletionTask
- CompletableFuture:CompletionStage,Future AsynchronousCompletionTask
+ CompletableFuture:CompletionStage,Future AsynchronousCompletionTask acceptEither(Ljava/util/concurrent/CompletionStage;Ljava/util/function/Consumer;) acceptEitherAsync(Ljava/util/concurrent/CompletionStage;Ljava/util/function/Consumer;) acceptEitherAsync(Ljava/util/concurrent/CompletionStage;Ljava/util/function/Consumer;Ljava/util/concurrent/Executor;) applyToEither(Ljava/util/concurrent/CompletionStage;Ljava/util/function/Function;) applyToEitherAsync(Ljava/util/concurrent/CompletionStage;Ljava/util/function/Function;) applyToEitherAsync(Ljava/util/concurrent/CompletionStage;Ljava/util/function/Function;Ljava/util/concurrent/Executor;) complete(Ljava/lang/Object;) completeAsync(Ljava/util/function/Supplier;) completeAsync(Ljava/util/function/Supplier;Ljava/util/concurrent/Executor;) completeOnTimeout(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;) exceptionally(Ljava/util/function/Function;) exceptionallyAsync(Ljava/util/function/Function;) exceptionallyAsync(Ljava/util/function/Function;Ljava/util/concurrent/Executor;) exceptionallyCompose(Ljava/util/function/Function;) exceptionallyComposeAsync(Ljava/util/function/Function;) exceptionallyComposeAsync(Ljava/util/function/Function;Ljava/util/concurrent/Executor;) getNow(Ljava/lang/Object;) handle(Ljava/util/function/BiFunction;) handleAsync(Ljava/util/function/BiFunction;) handleAsync(Ljava/util/function/BiFunction;Ljava/util/concurrent/Executor;) obtrudeValue(Ljava/lang/Object;) thenAccept(Ljava/util/function/Consumer;) thenAcceptAsync(Ljava/util/function/Consumer;) thenAcceptAsync(Ljava/util/function/Consumer;Ljava/util/concurrent/Executor;) thenAcceptBoth(Ljava/util/concurrent/CompletionStage;Ljava/util/function/BiConsumer;) thenAcceptBothAsync(Ljava/util/concurrent/CompletionStage;Ljava/util/function/BiConsumer;) thenAcceptBothAsync(Ljava/util/concurrent/CompletionStage;Ljava/util/function/BiConsumer;Ljava/util/concurrent/Executor;) thenApply(Ljava/util/function/Function;) thenApplyAsync(Ljava/util/function/Function;) thenApplyAsync(Ljava/util/function/Function;Ljava/util/concurrent/Executor;) thenCombine(Ljava/util/concurrent/CompletionStage;Ljava/util/function/BiFunction;) thenCombineAsync(Ljava/util/concurrent/CompletionStage;Ljava/util/function/BiFunction;) thenCombineAsync(Ljava/util/concurrent/CompletionStage;Ljava/util/function/BiFunction;Ljava/util/concurrent/Executor;) thenCompose(Ljava/util/function/Function;) thenComposeAsync(Ljava/util/function/Function;) thenComposeAsync(Ljava/util/function/Function;Ljava/util/concurrent/Executor;) whenComplete(Ljava/util/function/BiConsumer;) whenCompleteAsync(Ljava/util/function/BiConsumer;) whenCompleteAsync(Ljava/util/function/BiConsumer;Ljava/util/concurrent/Executor;)
  CompletionException:java/lang/RuntimeException
- CompletionService
- CompletionStage
- ConcurrentHashMap$KeySetView:java/io/Serializable,java/util/Collection,java/util/Set
- ConcurrentHashMap:ConcurrentMap,java/io/Serializable,java/util/AbstractMap KeySetView
- ConcurrentLinkedDeque:java/io/Serializable,java/util/AbstractCollection,java/util/Deque
- ConcurrentLinkedQueue:java/io/Serializable,java/util/AbstractQueue,java/util/Queue
- ConcurrentMap:java/util/Map
- ConcurrentNavigableMap:ConcurrentMap,java/util/NavigableMap
- ConcurrentSkipListMap:ConcurrentNavigableMap,java/io/Serializable,java/lang/Cloneable,java/util/AbstractMap
- ConcurrentSkipListSet:java/io/Serializable,java/lang/Cloneable,java/util/AbstractSet,java/util/NavigableSet
- CopyOnWriteArrayList:java/io/Serializable,java/lang/Cloneable,java/util/List,java/util/RandomAccess
- CopyOnWriteArraySet:java/io/Serializable,java/util/AbstractSet
+ CompletionService submit(Ljava/lang/Runnable;Ljava/lang/Object;) submit(Ljava/util/concurrent/Callable;)
+ CompletionStage acceptEither(Ljava/util/concurrent/CompletionStage;Ljava/util/function/Consumer;) acceptEitherAsync(Ljava/util/concurrent/CompletionStage;Ljava/util/function/Consumer;) acceptEitherAsync(Ljava/util/concurrent/CompletionStage;Ljava/util/function/Consumer;Ljava/util/concurrent/Executor;) applyToEither(Ljava/util/concurrent/CompletionStage;Ljava/util/function/Function;) applyToEitherAsync(Ljava/util/concurrent/CompletionStage;Ljava/util/function/Function;) applyToEitherAsync(Ljava/util/concurrent/CompletionStage;Ljava/util/function/Function;Ljava/util/concurrent/Executor;) exceptionally(Ljava/util/function/Function;) exceptionallyAsync(Ljava/util/function/Function;) exceptionallyAsync(Ljava/util/function/Function;Ljava/util/concurrent/Executor;) exceptionallyCompose(Ljava/util/function/Function;) exceptionallyComposeAsync(Ljava/util/function/Function;) exceptionallyComposeAsync(Ljava/util/function/Function;Ljava/util/concurrent/Executor;) handle(Ljava/util/function/BiFunction;) handleAsync(Ljava/util/function/BiFunction;) handleAsync(Ljava/util/function/BiFunction;Ljava/util/concurrent/Executor;) thenAccept(Ljava/util/function/Consumer;) thenAcceptAsync(Ljava/util/function/Consumer;) thenAcceptAsync(Ljava/util/function/Consumer;Ljava/util/concurrent/Executor;) thenAcceptBoth(Ljava/util/concurrent/CompletionStage;Ljava/util/function/BiConsumer;) thenAcceptBothAsync(Ljava/util/concurrent/CompletionStage;Ljava/util/function/BiConsumer;) thenAcceptBothAsync(Ljava/util/concurrent/CompletionStage;Ljava/util/function/BiConsumer;Ljava/util/concurrent/Executor;) thenApply(Ljava/util/function/Function;) thenApplyAsync(Ljava/util/function/Function;) thenApplyAsync(Ljava/util/function/Function;Ljava/util/concurrent/Executor;) thenCombine(Ljava/util/concurrent/CompletionStage;Ljava/util/function/BiFunction;) thenCombineAsync(Ljava/util/concurrent/CompletionStage;Ljava/util/function/BiFunction;) thenCombineAsync(Ljava/util/concurrent/CompletionStage;Ljava/util/function/BiFunction;Ljava/util/concurrent/Executor;) thenCompose(Ljava/util/function/Function;) thenComposeAsync(Ljava/util/function/Function;) thenComposeAsync(Ljava/util/function/Function;Ljava/util/concurrent/Executor;) whenComplete(Ljava/util/function/BiConsumer;) whenCompleteAsync(Ljava/util/function/BiConsumer;) whenCompleteAsync(Ljava/util/function/BiConsumer;Ljava/util/concurrent/Executor;)
+ ConcurrentHashMap$KeySetView:java/io/Serializable,java/util/Collection,java/util/Set add(Ljava/lang/Object;) addAll(Ljava/util/Collection;) forEach(Ljava/util/function/Consumer;) toArray([Ljava/lang/Object;)
+ ConcurrentHashMap:ConcurrentMap,java/io/Serializable,java/util/AbstractMap KeySetView compute(Ljava/lang/Object;Ljava/util/function/BiFunction;) computeIfAbsent(Ljava/lang/Object;Ljava/util/function/Function;) computeIfPresent(Ljava/lang/Object;Ljava/util/function/BiFunction;) forEach(JLjava/util/function/BiConsumer;) forEach(JLjava/util/function/BiFunction;Ljava/util/function/Consumer;) forEach(Ljava/util/function/BiConsumer;) forEachEntry(JLjava/util/function/Consumer;) forEachEntry(JLjava/util/function/Function;Ljava/util/function/Consumer;) forEachKey(JLjava/util/function/Consumer;) forEachKey(JLjava/util/function/Function;Ljava/util/function/Consumer;) forEachValue(JLjava/util/function/Consumer;) forEachValue(JLjava/util/function/Function;Ljava/util/function/Consumer;) getOrDefault(Ljava/lang/Object;Ljava/lang/Object;) keySet(Ljava/lang/Object;) merge(Ljava/lang/Object;Ljava/lang/Object;Ljava/util/function/BiFunction;) put(Ljava/lang/Object;Ljava/lang/Object;) putAll(Ljava/util/Map;) putIfAbsent(Ljava/lang/Object;Ljava/lang/Object;) reduce(JLjava/util/function/BiFunction;Ljava/util/function/BiFunction;) reduceEntries(JLjava/util/function/BiFunction;) reduceEntries(JLjava/util/function/Function;Ljava/util/function/BiFunction;) reduceEntriesToDouble(JLjava/util/function/ToDoubleFunction;DLjava/util/function/DoubleBinaryOperator;) reduceEntriesToInt(JLjava/util/function/ToIntFunction;ILjava/util/function/IntBinaryOperator;) reduceEntriesToLong(JLjava/util/function/ToLongFunction;JLjava/util/function/LongBinaryOperator;) reduceKeys(JLjava/util/function/BiFunction;) reduceKeys(JLjava/util/function/Function;Ljava/util/function/BiFunction;) reduceKeysToDouble(JLjava/util/function/ToDoubleFunction;DLjava/util/function/DoubleBinaryOperator;) reduceKeysToInt(JLjava/util/function/ToIntFunction;ILjava/util/function/IntBinaryOperator;) reduceKeysToLong(JLjava/util/function/ToLongFunction;JLjava/util/function/LongBinaryOperator;) reduceToDouble(JLjava/util/function/ToDoubleBiFunction;DLjava/util/function/DoubleBinaryOperator;) reduceToInt(JLjava/util/function/ToIntBiFunction;ILjava/util/function/IntBinaryOperator;) reduceToLong(JLjava/util/function/ToLongBiFunction;JLjava/util/function/LongBinaryOperator;) reduceValues(JLjava/util/function/BiFunction;) reduceValues(JLjava/util/function/Function;Ljava/util/function/BiFunction;) reduceValuesToDouble(JLjava/util/function/ToDoubleFunction;DLjava/util/function/DoubleBinaryOperator;) reduceValuesToInt(JLjava/util/function/ToIntFunction;ILjava/util/function/IntBinaryOperator;) reduceValuesToLong(JLjava/util/function/ToLongFunction;JLjava/util/function/LongBinaryOperator;) replace(Ljava/lang/Object;Ljava/lang/Object;) replace(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;) replaceAll(Ljava/util/function/BiFunction;) search(JLjava/util/function/BiFunction;) searchEntries(JLjava/util/function/Function;) searchKeys(JLjava/util/function/Function;) searchValues(JLjava/util/function/Function;)
+ ConcurrentLinkedDeque:java/io/Serializable,java/util/AbstractCollection,java/util/Deque add(Ljava/lang/Object;) addAll(Ljava/util/Collection;) addFirst(Ljava/lang/Object;) addLast(Ljava/lang/Object;) forEach(Ljava/util/function/Consumer;) offer(Ljava/lang/Object;) offerFirst(Ljava/lang/Object;) offerLast(Ljava/lang/Object;) push(Ljava/lang/Object;) removeIf(Ljava/util/function/Predicate;) toArray([Ljava/lang/Object;)
+ ConcurrentLinkedQueue:java/io/Serializable,java/util/AbstractQueue,java/util/Queue add(Ljava/lang/Object;) addAll(Ljava/util/Collection;) forEach(Ljava/util/function/Consumer;) offer(Ljava/lang/Object;) removeIf(Ljava/util/function/Predicate;) toArray([Ljava/lang/Object;)
+ ConcurrentMap:java/util/Map compute(Ljava/lang/Object;Ljava/util/function/BiFunction;) computeIfAbsent(Ljava/lang/Object;Ljava/util/function/Function;) computeIfPresent(Ljava/lang/Object;Ljava/util/function/BiFunction;) forEach(Ljava/util/function/BiConsumer;) getOrDefault(Ljava/lang/Object;Ljava/lang/Object;) merge(Ljava/lang/Object;Ljava/lang/Object;Ljava/util/function/BiFunction;) putIfAbsent(Ljava/lang/Object;Ljava/lang/Object;) replace(Ljava/lang/Object;Ljava/lang/Object;) replace(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;) replaceAll(Ljava/util/function/BiFunction;)
+ ConcurrentNavigableMap:ConcurrentMap,java/util/NavigableMap headMap(Ljava/lang/Object;) headMap(Ljava/lang/Object;Z) subMap(Ljava/lang/Object;Ljava/lang/Object;) subMap(Ljava/lang/Object;ZLjava/lang/Object;Z) tailMap(Ljava/lang/Object;) tailMap(Ljava/lang/Object;Z)
+ ConcurrentSkipListMap:ConcurrentNavigableMap,java/io/Serializable,java/lang/Cloneable,java/util/AbstractMap ceilingEntry(Ljava/lang/Object;) ceilingKey(Ljava/lang/Object;) compute(Ljava/lang/Object;Ljava/util/function/BiFunction;) computeIfAbsent(Ljava/lang/Object;Ljava/util/function/Function;) computeIfPresent(Ljava/lang/Object;Ljava/util/function/BiFunction;) floorEntry(Ljava/lang/Object;) floorKey(Ljava/lang/Object;) forEach(Ljava/util/function/BiConsumer;) getOrDefault(Ljava/lang/Object;Ljava/lang/Object;) headMap(Ljava/lang/Object;) headMap(Ljava/lang/Object;Z) higherEntry(Ljava/lang/Object;) higherKey(Ljava/lang/Object;) lowerEntry(Ljava/lang/Object;) lowerKey(Ljava/lang/Object;) merge(Ljava/lang/Object;Ljava/lang/Object;Ljava/util/function/BiFunction;) put(Ljava/lang/Object;Ljava/lang/Object;) putFirst(Ljava/lang/Object;Ljava/lang/Object;) putIfAbsent(Ljava/lang/Object;Ljava/lang/Object;) putLast(Ljava/lang/Object;Ljava/lang/Object;) replace(Ljava/lang/Object;Ljava/lang/Object;) replace(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;) replaceAll(Ljava/util/function/BiFunction;) subMap(Ljava/lang/Object;Ljava/lang/Object;) subMap(Ljava/lang/Object;ZLjava/lang/Object;Z) tailMap(Ljava/lang/Object;) tailMap(Ljava/lang/Object;Z)
+ ConcurrentSkipListSet:java/io/Serializable,java/lang/Cloneable,java/util/AbstractSet,java/util/NavigableSet add(Ljava/lang/Object;) addFirst(Ljava/lang/Object;) addLast(Ljava/lang/Object;) ceiling(Ljava/lang/Object;) floor(Ljava/lang/Object;) headSet(Ljava/lang/Object;) headSet(Ljava/lang/Object;Z) higher(Ljava/lang/Object;) lower(Ljava/lang/Object;) subSet(Ljava/lang/Object;Ljava/lang/Object;) subSet(Ljava/lang/Object;ZLjava/lang/Object;Z) tailSet(Ljava/lang/Object;) tailSet(Ljava/lang/Object;Z)
+ CopyOnWriteArrayList:java/io/Serializable,java/lang/Cloneable,java/util/List,java/util/RandomAccess add(ILjava/lang/Object;) add(Ljava/lang/Object;) addAll(ILjava/util/Collection;) addAll(Ljava/util/Collection;) addAllAbsent(Ljava/util/Collection;) addFirst(Ljava/lang/Object;) addIfAbsent(Ljava/lang/Object;) addLast(Ljava/lang/Object;) forEach(Ljava/util/function/Consumer;) indexOf(Ljava/lang/Object;I) lastIndexOf(Ljava/lang/Object;I) removeIf(Ljava/util/function/Predicate;) replaceAll(Ljava/util/function/UnaryOperator;) set(ILjava/lang/Object;) sort(Ljava/util/Comparator;) toArray([Ljava/lang/Object;)
+ CopyOnWriteArraySet:java/io/Serializable,java/util/AbstractSet add(Ljava/lang/Object;) addAll(Ljava/util/Collection;) forEach(Ljava/util/function/Consumer;) removeIf(Ljava/util/function/Predicate;) toArray([Ljava/lang/Object;)
  CountDownLatch
- CountedCompleter:ForkJoinTask
+ CountedCompleter:ForkJoinTask complete(Ljava/lang/Object;) setRawResult(Ljava/lang/Object;)
  CyclicBarrier
- DelayQueue:BlockingQueue,java/util/AbstractQueue
+ DelayQueue:BlockingQueue,java/util/AbstractQueue add(Ljava/util/concurrent/Delayed;) drainTo(Ljava/util/Collection;) drainTo(Ljava/util/Collection;I) offer(Ljava/util/concurrent/Delayed;) offer(Ljava/util/concurrent/Delayed;JLjava/util/concurrent/TimeUnit;) put(Ljava/util/concurrent/Delayed;) toArray([Ljava/lang/Object;)
  Delayed:java/lang/Comparable
- Exchanger
+ Exchanger exchange(Ljava/lang/Object;) exchange(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;)
  ExecutionException:java/lang/Exception
  Executor
- ExecutorCompletionService:CompletionService
- ExecutorService:Executor,java/lang/AutoCloseable
+ ExecutorCompletionService:CompletionService submit(Ljava/lang/Runnable;Ljava/lang/Object;) submit(Ljava/util/concurrent/Callable;)
+ ExecutorService:Executor,java/lang/AutoCloseable invokeAll(Ljava/util/Collection;) invokeAll(Ljava/util/Collection;JLjava/util/concurrent/TimeUnit;) invokeAny(Ljava/util/Collection;) invokeAny(Ljava/util/Collection;JLjava/util/concurrent/TimeUnit;) submit(Ljava/lang/Runnable;Ljava/lang/Object;) submit(Ljava/util/concurrent/Callable;)
  Executors
  Flow Processor Publisher Subscriber Subscription
  Flow$Processor:Flow$Publisher,Flow$Subscriber
- Flow$Publisher
- Flow$Subscriber
+ Flow$Publisher subscribe(Ljava/util/concurrent/Flow$Subscriber;)
+ Flow$Subscriber onNext(Ljava/lang/Object;)
  Flow$Subscription
  ForkJoinPool$ForkJoinWorkerThreadFactory
  ForkJoinPool$ManagedBlocker
- ForkJoinPool:AbstractExecutorService,ScheduledExecutorService ForkJoinWorkerThreadFactory ManagedBlocker defaultForkJoinWorkerThreadFactory
- ForkJoinTask:Future,java/io/Serializable
+ ForkJoinPool:AbstractExecutorService,ScheduledExecutorService ForkJoinWorkerThreadFactory ManagedBlocker defaultForkJoinWorkerThreadFactory externalSubmit(Ljava/util/concurrent/ForkJoinTask;) invoke(Ljava/util/concurrent/ForkJoinTask;) invokeAll(Ljava/util/Collection;) invokeAll(Ljava/util/Collection;JLjava/util/concurrent/TimeUnit;) invokeAllUninterruptibly(Ljava/util/Collection;) invokeAny(Ljava/util/Collection;) invokeAny(Ljava/util/Collection;JLjava/util/concurrent/TimeUnit;) lazySubmit(Ljava/util/concurrent/ForkJoinTask;) newTaskFor(Ljava/lang/Runnable;Ljava/lang/Object;) newTaskFor(Ljava/util/concurrent/Callable;) schedule(Ljava/util/concurrent/Callable;JLjava/util/concurrent/TimeUnit;) submit(Ljava/lang/Runnable;Ljava/lang/Object;) submit(Ljava/util/concurrent/Callable;) submit(Ljava/util/concurrent/ForkJoinTask;) submitWithTimeout(Ljava/util/concurrent/Callable;JLjava/util/concurrent/TimeUnit;Ljava/util/function/Consumer;)
+ ForkJoinTask:Future,java/io/Serializable complete(Ljava/lang/Object;) setRawResult(Ljava/lang/Object;)
  ForkJoinWorkerThread:java/lang/Thread
  Future State
  Future$State:java/lang/Enum CANCELLED FAILED RUNNING SUCCESS
- FutureTask:RunnableFuture
- LinkedBlockingDeque:BlockingDeque,java/io/Serializable,java/util/AbstractQueue
- LinkedBlockingQueue:BlockingQueue,java/io/Serializable,java/util/AbstractQueue
- LinkedTransferQueue:TransferQueue,java/io/Serializable,java/util/AbstractQueue
+ FutureTask:RunnableFuture set(Ljava/lang/Object;)
+ LinkedBlockingDeque:BlockingDeque,java/io/Serializable,java/util/AbstractQueue add(Ljava/lang/Object;) addAll(Ljava/util/Collection;) addFirst(Ljava/lang/Object;) addLast(Ljava/lang/Object;) drainTo(Ljava/util/Collection;) drainTo(Ljava/util/Collection;I) forEach(Ljava/util/function/Consumer;) offer(Ljava/lang/Object;) offer(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;) offerFirst(Ljava/lang/Object;) offerFirst(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;) offerLast(Ljava/lang/Object;) offerLast(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;) push(Ljava/lang/Object;) put(Ljava/lang/Object;) putFirst(Ljava/lang/Object;) putLast(Ljava/lang/Object;) removeIf(Ljava/util/function/Predicate;) toArray([Ljava/lang/Object;)
+ LinkedBlockingQueue:BlockingQueue,java/io/Serializable,java/util/AbstractQueue drainTo(Ljava/util/Collection;) drainTo(Ljava/util/Collection;I) forEach(Ljava/util/function/Consumer;) offer(Ljava/lang/Object;) offer(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;) put(Ljava/lang/Object;) removeIf(Ljava/util/function/Predicate;) toArray([Ljava/lang/Object;)
+ LinkedTransferQueue:TransferQueue,java/io/Serializable,java/util/AbstractQueue add(Ljava/lang/Object;) drainTo(Ljava/util/Collection;) drainTo(Ljava/util/Collection;I) forEach(Ljava/util/function/Consumer;) offer(Ljava/lang/Object;) offer(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;) put(Ljava/lang/Object;) removeIf(Ljava/util/function/Predicate;) toArray([Ljava/lang/Object;) transfer(Ljava/lang/Object;) tryTransfer(Ljava/lang/Object;) tryTransfer(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;)
  Phaser
- PriorityBlockingQueue:BlockingQueue,java/io/Serializable,java/util/AbstractQueue
+ PriorityBlockingQueue:BlockingQueue,java/io/Serializable,java/util/AbstractQueue add(Ljava/lang/Object;) drainTo(Ljava/util/Collection;) drainTo(Ljava/util/Collection;I) forEach(Ljava/util/function/Consumer;) offer(Ljava/lang/Object;) offer(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;) put(Ljava/lang/Object;) removeIf(Ljava/util/function/Predicate;) toArray([Ljava/lang/Object;)
  RecursiveAction:ForkJoinTask
- RecursiveTask:ForkJoinTask
+ RecursiveTask:ForkJoinTask setRawResult(Ljava/lang/Object;)
  RejectedExecutionException:java/lang/RuntimeException
  RejectedExecutionHandler
  RunnableFuture:Future,java/lang/Runnable
  RunnableScheduledFuture:RunnableFuture,ScheduledFuture
- ScheduledExecutorService:ExecutorService
+ ScheduledExecutorService:ExecutorService schedule(Ljava/util/concurrent/Callable;JLjava/util/concurrent/TimeUnit;)
  ScheduledFuture:Delayed,Future
- ScheduledThreadPoolExecutor:ScheduledExecutorService,ThreadPoolExecutor
+ ScheduledThreadPoolExecutor:ScheduledExecutorService,ThreadPoolExecutor decorateTask(Ljava/lang/Runnable;Ljava/util/concurrent/RunnableScheduledFuture;) decorateTask(Ljava/util/concurrent/Callable;Ljava/util/concurrent/RunnableScheduledFuture;) schedule(Ljava/util/concurrent/Callable;JLjava/util/concurrent/TimeUnit;) submit(Ljava/lang/Runnable;Ljava/lang/Object;) submit(Ljava/util/concurrent/Callable;)
  Semaphore:java/io/Serializable
  StructureViolationException:java/lang/RuntimeException
  StructuredTaskScope$Configuration
  StructuredTaskScope$FailedException:java/lang/RuntimeException
- StructuredTaskScope$Joiner
- StructuredTaskScope$ShutdownOnFailure:StructuredTaskScope
- StructuredTaskScope$ShutdownOnSuccess:StructuredTaskScope
+ StructuredTaskScope$Joiner onComplete(Ljava/util/concurrent/StructuredTaskScope$Subtask;) onFork(Ljava/util/concurrent/StructuredTaskScope$Subtask;)
+ StructuredTaskScope$ShutdownOnFailure:StructuredTaskScope throwIfFailed(Ljava/util/function/Function;)
+ StructuredTaskScope$ShutdownOnSuccess:StructuredTaskScope handleComplete(Ljava/util/concurrent/StructuredTaskScope$Subtask;) result(Ljava/util/function/Function;)
  StructuredTaskScope$Subtask$State:java/lang/Enum FAILED SUCCESS UNAVAILABLE
  StructuredTaskScope$Subtask:java/util/function/Supplier State
  StructuredTaskScope$TimeoutException:java/lang/RuntimeException
- StructuredTaskScope:java/lang/AutoCloseable Configuration FailedException Joiner ShutdownOnFailure ShutdownOnSuccess Subtask TimeoutException
- SubmissionPublisher:Flow$Publisher,java/lang/AutoCloseable
- SynchronousQueue:BlockingQueue,java/io/Serializable,java/util/AbstractQueue
+ StructuredTaskScope:java/lang/AutoCloseable Configuration FailedException Joiner ShutdownOnFailure ShutdownOnSuccess Subtask TimeoutException fork(Ljava/util/concurrent/Callable;) handleComplete(Ljava/util/concurrent/StructuredTaskScope$Subtask;)
+ SubmissionPublisher:Flow$Publisher,java/lang/AutoCloseable consume(Ljava/util/function/Consumer;) isSubscribed(Ljava/util/concurrent/Flow$Subscriber;) offer(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;Ljava/util/function/BiPredicate;) offer(Ljava/lang/Object;Ljava/util/function/BiPredicate;) submit(Ljava/lang/Object;) subscribe(Ljava/util/concurrent/Flow$Subscriber;)
+ SynchronousQueue:BlockingQueue,java/io/Serializable,java/util/AbstractQueue drainTo(Ljava/util/Collection;) drainTo(Ljava/util/Collection;I) offer(Ljava/lang/Object;) offer(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;) put(Ljava/lang/Object;) toArray([Ljava/lang/Object;)
  ThreadFactory
  ThreadLocalRandom:java/util/Random
  ThreadPoolExecutor$AbortPolicy:RejectedExecutionHandler
@@ -2086,20 +2086,20 @@ java/util/concurrent
  ThreadPoolExecutor:AbstractExecutorService AbortPolicy CallerRunsPolicy DiscardOldestPolicy DiscardPolicy
  TimeUnit:java/lang/Enum DAYS HOURS MICROSECONDS MILLISECONDS MINUTES NANOSECONDS SECONDS
  TimeoutException:java/lang/Exception
- TransferQueue:BlockingQueue
+ TransferQueue:BlockingQueue transfer(Ljava/lang/Object;) tryTransfer(Ljava/lang/Object;) tryTransfer(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;)
 java/util/concurrent/atomic
  AtomicBoolean:java/io/Serializable
  AtomicInteger:java/io/Serializable,java/lang/Number
  AtomicIntegerArray:java/io/Serializable
- AtomicIntegerFieldUpdater
+ AtomicIntegerFieldUpdater accumulateAndGet(Ljava/lang/Object;ILjava/util/function/IntBinaryOperator;) addAndGet(Ljava/lang/Object;I) compareAndSet(Ljava/lang/Object;II) decrementAndGet(Ljava/lang/Object;) get(Ljava/lang/Object;) getAndAccumulate(Ljava/lang/Object;ILjava/util/function/IntBinaryOperator;) getAndAdd(Ljava/lang/Object;I) getAndDecrement(Ljava/lang/Object;) getAndIncrement(Ljava/lang/Object;) getAndSet(Ljava/lang/Object;I) getAndUpdate(Ljava/lang/Object;Ljava/util/function/IntUnaryOperator;) incrementAndGet(Ljava/lang/Object;) lazySet(Ljava/lang/Object;I) set(Ljava/lang/Object;I) updateAndGet(Ljava/lang/Object;Ljava/util/function/IntUnaryOperator;) weakCompareAndSet(Ljava/lang/Object;II)
  AtomicLong:java/io/Serializable,java/lang/Number
  AtomicLongArray:java/io/Serializable
- AtomicLongFieldUpdater
- AtomicMarkableReference
- AtomicReference:java/io/Serializable
- AtomicReferenceArray:java/io/Serializable
- AtomicReferenceFieldUpdater
- AtomicStampedReference
+ AtomicLongFieldUpdater accumulateAndGet(Ljava/lang/Object;JLjava/util/function/LongBinaryOperator;) addAndGet(Ljava/lang/Object;J) compareAndSet(Ljava/lang/Object;JJ) decrementAndGet(Ljava/lang/Object;) get(Ljava/lang/Object;) getAndAccumulate(Ljava/lang/Object;JLjava/util/function/LongBinaryOperator;) getAndAdd(Ljava/lang/Object;J) getAndDecrement(Ljava/lang/Object;) getAndIncrement(Ljava/lang/Object;) getAndSet(Ljava/lang/Object;J) getAndUpdate(Ljava/lang/Object;Ljava/util/function/LongUnaryOperator;) incrementAndGet(Ljava/lang/Object;) lazySet(Ljava/lang/Object;J) set(Ljava/lang/Object;J) updateAndGet(Ljava/lang/Object;Ljava/util/function/LongUnaryOperator;) weakCompareAndSet(Ljava/lang/Object;JJ)
+ AtomicMarkableReference attemptMark(Ljava/lang/Object;Z) compareAndSet(Ljava/lang/Object;Ljava/lang/Object;ZZ) set(Ljava/lang/Object;Z) weakCompareAndSet(Ljava/lang/Object;Ljava/lang/Object;ZZ)
+ AtomicReference:java/io/Serializable accumulateAndGet(Ljava/lang/Object;Ljava/util/function/BinaryOperator;) compareAndExchange(Ljava/lang/Object;Ljava/lang/Object;) compareAndExchangeAcquire(Ljava/lang/Object;Ljava/lang/Object;) compareAndExchangeRelease(Ljava/lang/Object;Ljava/lang/Object;) compareAndSet(Ljava/lang/Object;Ljava/lang/Object;) getAndAccumulate(Ljava/lang/Object;Ljava/util/function/BinaryOperator;) getAndSet(Ljava/lang/Object;) getAndUpdate(Ljava/util/function/UnaryOperator;) lazySet(Ljava/lang/Object;) set(Ljava/lang/Object;) setOpaque(Ljava/lang/Object;) setPlain(Ljava/lang/Object;) setRelease(Ljava/lang/Object;) updateAndGet(Ljava/util/function/UnaryOperator;) weakCompareAndSet(Ljava/lang/Object;Ljava/lang/Object;) weakCompareAndSetAcquire(Ljava/lang/Object;Ljava/lang/Object;) weakCompareAndSetPlain(Ljava/lang/Object;Ljava/lang/Object;) weakCompareAndSetRelease(Ljava/lang/Object;Ljava/lang/Object;) weakCompareAndSetVolatile(Ljava/lang/Object;Ljava/lang/Object;)
+ AtomicReferenceArray:java/io/Serializable accumulateAndGet(ILjava/lang/Object;Ljava/util/function/BinaryOperator;) compareAndExchange(ILjava/lang/Object;Ljava/lang/Object;) compareAndExchangeAcquire(ILjava/lang/Object;Ljava/lang/Object;) compareAndExchangeRelease(ILjava/lang/Object;Ljava/lang/Object;) compareAndSet(ILjava/lang/Object;Ljava/lang/Object;) getAndAccumulate(ILjava/lang/Object;Ljava/util/function/BinaryOperator;) getAndSet(ILjava/lang/Object;) getAndUpdate(ILjava/util/function/UnaryOperator;) lazySet(ILjava/lang/Object;) set(ILjava/lang/Object;) setOpaque(ILjava/lang/Object;) setPlain(ILjava/lang/Object;) setRelease(ILjava/lang/Object;) updateAndGet(ILjava/util/function/UnaryOperator;) weakCompareAndSet(ILjava/lang/Object;Ljava/lang/Object;) weakCompareAndSetAcquire(ILjava/lang/Object;Ljava/lang/Object;) weakCompareAndSetPlain(ILjava/lang/Object;Ljava/lang/Object;) weakCompareAndSetRelease(ILjava/lang/Object;Ljava/lang/Object;) weakCompareAndSetVolatile(ILjava/lang/Object;Ljava/lang/Object;)
+ AtomicReferenceFieldUpdater accumulateAndGet(Ljava/lang/Object;Ljava/lang/Object;Ljava/util/function/BinaryOperator;) compareAndSet(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;) get(Ljava/lang/Object;) getAndAccumulate(Ljava/lang/Object;Ljava/lang/Object;Ljava/util/function/BinaryOperator;) getAndSet(Ljava/lang/Object;Ljava/lang/Object;) getAndUpdate(Ljava/lang/Object;Ljava/util/function/UnaryOperator;) lazySet(Ljava/lang/Object;Ljava/lang/Object;) set(Ljava/lang/Object;Ljava/lang/Object;) updateAndGet(Ljava/lang/Object;Ljava/util/function/UnaryOperator;) weakCompareAndSet(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)
+ AtomicStampedReference attemptStamp(Ljava/lang/Object;I) compareAndSet(Ljava/lang/Object;Ljava/lang/Object;II) set(Ljava/lang/Object;I) weakCompareAndSet(Ljava/lang/Object;Ljava/lang/Object;II)
  DoubleAccumulator:java/io/Serializable,java/lang/Number
  DoubleAdder:java/io/Serializable,java/lang/Number
  LongAccumulator:java/io/Serializable,java/lang/Number
@@ -2120,12 +2120,12 @@ java/util/concurrent/locks
  ReentrantReadWriteLock:ReadWriteLock,java/io/Serializable ReadLock WriteLock
  StampedLock:java/io/Serializable
 java/util/function
- BiConsumer
- BiFunction
- BiPredicate
+ BiConsumer accept(Ljava/lang/Object;Ljava/lang/Object;) andThen(Ljava/util/function/BiConsumer;)
+ BiFunction andThen(Ljava/util/function/Function;) apply(Ljava/lang/Object;Ljava/lang/Object;)
+ BiPredicate and(Ljava/util/function/BiPredicate;) or(Ljava/util/function/BiPredicate;) test(Ljava/lang/Object;Ljava/lang/Object;)
  BinaryOperator:BiFunction
  BooleanSupplier
- Consumer
+ Consumer accept(Ljava/lang/Object;) andThen(Ljava/util/function/Consumer;)
  DoubleBinaryOperator
  DoubleConsumer
  DoubleFunction
@@ -2134,7 +2134,7 @@ java/util/function
  DoubleToIntFunction
  DoubleToLongFunction
  DoubleUnaryOperator
- Function
+ Function andThen(Ljava/util/function/Function;) apply(Ljava/lang/Object;) compose(Ljava/util/function/Function;)
  IntBinaryOperator
  IntConsumer
  IntFunction
@@ -2151,17 +2151,17 @@ java/util/function
  LongToDoubleFunction
  LongToIntFunction
  LongUnaryOperator
- ObjDoubleConsumer
- ObjIntConsumer
- ObjLongConsumer
- Predicate
+ ObjDoubleConsumer accept(Ljava/lang/Object;D)
+ ObjIntConsumer accept(Ljava/lang/Object;I)
+ ObjLongConsumer accept(Ljava/lang/Object;J)
+ Predicate and(Ljava/util/function/Predicate;) or(Ljava/util/function/Predicate;) test(Ljava/lang/Object;)
  Supplier
- ToDoubleBiFunction
- ToDoubleFunction
- ToIntBiFunction
- ToIntFunction
- ToLongBiFunction
- ToLongFunction
+ ToDoubleBiFunction applyAsDouble(Ljava/lang/Object;Ljava/lang/Object;)
+ ToDoubleFunction applyAsDouble(Ljava/lang/Object;)
+ ToIntBiFunction applyAsInt(Ljava/lang/Object;Ljava/lang/Object;)
+ ToIntFunction applyAsInt(Ljava/lang/Object;)
+ ToLongBiFunction applyAsLong(Ljava/lang/Object;Ljava/lang/Object;)
+ ToLongFunction applyAsLong(Ljava/lang/Object;)
  UnaryOperator:Function
 java/util/jar
  Attributes$Name CLASS_PATH CONTENT_TYPE EXTENSION_INSTALLATION EXTENSION_LIST EXTENSION_NAME IMPLEMENTATION_TITLE IMPLEMENTATION_URL IMPLEMENTATION_VENDOR IMPLEMENTATION_VENDOR_ID IMPLEMENTATION_VERSION MAIN_CLASS MANIFEST_VERSION MULTI_RELEASE SEALED SIGNATURE_VERSION SPECIFICATION_TITLE SPECIFICATION_VENDOR SPECIFICATION_VERSION
@@ -2231,20 +2231,20 @@ java/util/stream
  Collectors
  DoubleStream$Builder:java/util/function/DoubleConsumer
  DoubleStream$DoubleMapMultiConsumer
- DoubleStream:BaseStream Builder DoubleMapMultiConsumer
- Gatherer Downstream Integrator
- Gatherer$Downstream
- Gatherer$Integrator Greedy
+ DoubleStream:BaseStream Builder DoubleMapMultiConsumer collect(Ljava/util/function/Supplier;Ljava/util/function/ObjDoubleConsumer;Ljava/util/function/BiConsumer;) mapToObj(Ljava/util/function/DoubleFunction;)
+ Gatherer Downstream Integrator andThen(Ljava/util/stream/Gatherer;)
+ Gatherer$Downstream push(Ljava/lang/Object;)
+ Gatherer$Integrator Greedy integrate(Ljava/lang/Object;Ljava/lang/Object;Ljava/util/stream/Gatherer$Downstream;)
  Gatherer$Integrator$Greedy:Gatherer$Integrator
  Gatherers
  IntStream$Builder:java/util/function/IntConsumer
  IntStream$IntMapMultiConsumer
- IntStream:BaseStream Builder IntMapMultiConsumer
+ IntStream:BaseStream Builder IntMapMultiConsumer collect(Ljava/util/function/Supplier;Ljava/util/function/ObjIntConsumer;Ljava/util/function/BiConsumer;) mapToObj(Ljava/util/function/IntFunction;)
  LongStream$Builder:java/util/function/LongConsumer
  LongStream$LongMapMultiConsumer
- LongStream:BaseStream Builder LongMapMultiConsumer
- Stream$Builder:java/util/function/Consumer
- Stream:BaseStream Builder
+ LongStream:BaseStream Builder LongMapMultiConsumer collect(Ljava/util/function/Supplier;Ljava/util/function/ObjLongConsumer;Ljava/util/function/BiConsumer;) mapToObj(Ljava/util/function/LongFunction;)
+ Stream$Builder:java/util/function/Consumer accept(Ljava/lang/Object;) add(Ljava/lang/Object;)
+ Stream:BaseStream Builder allMatch(Ljava/util/function/Predicate;) anyMatch(Ljava/util/function/Predicate;) collect(Ljava/util/function/Supplier;Ljava/util/function/BiConsumer;Ljava/util/function/BiConsumer;) collect(Ljava/util/stream/Collector;) dropWhile(Ljava/util/function/Predicate;) filter(Ljava/util/function/Predicate;) flatMap(Ljava/util/function/Function;) flatMapToDouble(Ljava/util/function/Function;) flatMapToInt(Ljava/util/function/Function;) flatMapToLong(Ljava/util/function/Function;) forEach(Ljava/util/function/Consumer;) forEachOrdered(Ljava/util/function/Consumer;) gather(Ljava/util/stream/Gatherer;) map(Ljava/util/function/Function;) mapMulti(Ljava/util/function/BiConsumer;) mapMultiToDouble(Ljava/util/function/BiConsumer;) mapMultiToInt(Ljava/util/function/BiConsumer;) mapMultiToLong(Ljava/util/function/BiConsumer;) mapToDouble(Ljava/util/function/ToDoubleFunction;) mapToInt(Ljava/util/function/ToIntFunction;) mapToLong(Ljava/util/function/ToLongFunction;) max(Ljava/util/Comparator;) min(Ljava/util/Comparator;) noneMatch(Ljava/util/function/Predicate;) peek(Ljava/util/function/Consumer;) reduce(Ljava/lang/Object;Ljava/util/function/BiFunction;Ljava/util/function/BinaryOperator;) reduce(Ljava/lang/Object;Ljava/util/function/BinaryOperator;) reduce(Ljava/util/function/BinaryOperator;) sorted(Ljava/util/Comparator;) takeWhile(Ljava/util/function/Predicate;) toArray(Ljava/util/function/IntFunction;)
  StreamSupport
 java/util/zip
  Adler32:Checksum
@@ -2398,7 +2398,7 @@ javax/imageio/metadata
  IIOMetadata controller defaultController extraMetadataFormatClassNames extraMetadataFormatNames nativeMetadataFormatClassName nativeMetadataFormatName standardFormatSupported
  IIOMetadataController
  IIOMetadataFormat CHILD_POLICY_ALL CHILD_POLICY_CHOICE CHILD_POLICY_EMPTY CHILD_POLICY_MAX CHILD_POLICY_REPEAT CHILD_POLICY_SEQUENCE CHILD_POLICY_SOME DATATYPE_BOOLEAN DATATYPE_DOUBLE DATATYPE_FLOAT DATATYPE_INTEGER DATATYPE_STRING VALUE_ARBITRARY VALUE_ENUMERATION VALUE_LIST VALUE_NONE VALUE_RANGE VALUE_RANGE_MAX_INCLUSIVE VALUE_RANGE_MAX_INCLUSIVE_MASK VALUE_RANGE_MIN_INCLUSIVE VALUE_RANGE_MIN_INCLUSIVE_MASK VALUE_RANGE_MIN_MAX_INCLUSIVE
- IIOMetadataFormatImpl:IIOMetadataFormat standardMetadataFormatName
+ IIOMetadataFormatImpl:IIOMetadataFormat standardMetadataFormatName addObjectValue(Ljava/lang/String;Ljava/lang/Class;Ljava/lang/Object;Ljava/lang/Comparable;Ljava/lang/Comparable;ZZ) addObjectValue(Ljava/lang/String;Ljava/lang/Class;ZLjava/lang/Object;) addObjectValue(Ljava/lang/String;Ljava/lang/Class;ZLjava/lang/Object;Ljava/util/List;)
  IIOMetadataNode:org/w3c/dom/Element,org/w3c/dom/NodeList ATTRIBUTE_NODE CDATA_SECTION_NODE COMMENT_NODE DOCUMENT_FRAGMENT_NODE DOCUMENT_NODE DOCUMENT_POSITION_CONTAINED_BY DOCUMENT_POSITION_CONTAINS DOCUMENT_POSITION_DISCONNECTED DOCUMENT_POSITION_FOLLOWING DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC DOCUMENT_POSITION_PRECEDING DOCUMENT_TYPE_NODE ELEMENT_NODE ENTITY_NODE ENTITY_REFERENCE_NODE NOTATION_NODE PROCESSING_INSTRUCTION_NODE TEXT_NODE
 javax/imageio/plugins/bmp
  BMPImageWriteParam:javax/imageio/ImageWriteParam
@@ -2430,7 +2430,7 @@ javax/imageio/spi
  ImageTranscoderSpi:IIOServiceProvider
  ImageWriterSpi:ImageReaderWriterSpi STANDARD_OUTPUT_TYPE outputTypes readerSpiNames
  RegisterableService
- ServiceRegistry Filter
+ ServiceRegistry Filter deregisterServiceProvider(Ljava/lang/Object;Ljava/lang/Class;) getServiceProviderByClass(Ljava/lang/Class;) getServiceProviders(Ljava/lang/Class;Ljavax/imageio/spi/ServiceRegistry$Filter;Z) getServiceProviders(Ljava/lang/Class;Z) registerServiceProvider(Ljava/lang/Object;Ljava/lang/Class;) setOrdering(Ljava/lang/Class;Ljava/lang/Object;Ljava/lang/Object;) unsetOrdering(Ljava/lang/Class;Ljava/lang/Object;Ljava/lang/Object;)
  ServiceRegistry$Filter
 javax/imageio/stream
  FileCacheImageInputStream:ImageInputStreamImpl
@@ -2445,21 +2445,21 @@ javax/imageio/stream
  MemoryCacheImageInputStream:ImageInputStreamImpl
  MemoryCacheImageOutputStream:ImageOutputStreamImpl
 javax/lang/model
- AnnotatedConstruct
+ AnnotatedConstruct getAnnotation(Ljava/lang/Class;) getAnnotationsByType(Ljava/lang/Class;)
  SourceVersion:java/lang/Enum RELEASE_0 RELEASE_1 RELEASE_10 RELEASE_11 RELEASE_12 RELEASE_13 RELEASE_14 RELEASE_15 RELEASE_16 RELEASE_17 RELEASE_18 RELEASE_19 RELEASE_2 RELEASE_20 RELEASE_21 RELEASE_22 RELEASE_23 RELEASE_24 RELEASE_25 RELEASE_3 RELEASE_4 RELEASE_5 RELEASE_6 RELEASE_7 RELEASE_8 RELEASE_9
  UnknownEntityException:java/lang/RuntimeException
 javax/lang/model/element
  AnnotationMirror
- AnnotationValue
- AnnotationValueVisitor
- Element:javax/lang/model/AnnotatedConstruct
+ AnnotationValue accept(Ljavax/lang/model/element/AnnotationValueVisitor;Ljava/lang/Object;)
+ AnnotationValueVisitor visit(Ljavax/lang/model/element/AnnotationValue;Ljava/lang/Object;) visitAnnotation(Ljavax/lang/model/element/AnnotationMirror;Ljava/lang/Object;) visitArray(Ljava/util/List;Ljava/lang/Object;) visitBoolean(ZLjava/lang/Object;) visitByte(BLjava/lang/Object;) visitChar(CLjava/lang/Object;) visitDouble(DLjava/lang/Object;) visitEnumConstant(Ljavax/lang/model/element/VariableElement;Ljava/lang/Object;) visitFloat(FLjava/lang/Object;) visitInt(ILjava/lang/Object;) visitLong(JLjava/lang/Object;) visitShort(SLjava/lang/Object;) visitString(Ljava/lang/String;Ljava/lang/Object;) visitType(Ljavax/lang/model/type/TypeMirror;Ljava/lang/Object;) visitUnknown(Ljavax/lang/model/element/AnnotationValue;Ljava/lang/Object;)
+ Element:javax/lang/model/AnnotatedConstruct accept(Ljavax/lang/model/element/ElementVisitor;Ljava/lang/Object;) getAnnotation(Ljava/lang/Class;) getAnnotationsByType(Ljava/lang/Class;)
  ElementKind:java/lang/Enum ANNOTATION_TYPE BINDING_VARIABLE CLASS CONSTRUCTOR ENUM ENUM_CONSTANT EXCEPTION_PARAMETER FIELD INSTANCE_INIT INTERFACE LOCAL_VARIABLE METHOD MODULE OTHER PACKAGE PARAMETER RECORD RECORD_COMPONENT RESOURCE_VARIABLE STATIC_INIT TYPE_PARAMETER
- ElementVisitor
+ ElementVisitor visit(Ljavax/lang/model/element/Element;Ljava/lang/Object;) visitExecutable(Ljavax/lang/model/element/ExecutableElement;Ljava/lang/Object;) visitModule(Ljavax/lang/model/element/ModuleElement;Ljava/lang/Object;) visitPackage(Ljavax/lang/model/element/PackageElement;Ljava/lang/Object;) visitRecordComponent(Ljavax/lang/model/element/RecordComponentElement;Ljava/lang/Object;) visitType(Ljavax/lang/model/element/TypeElement;Ljava/lang/Object;) visitTypeParameter(Ljavax/lang/model/element/TypeParameterElement;Ljava/lang/Object;) visitUnknown(Ljavax/lang/model/element/Element;Ljava/lang/Object;) visitVariable(Ljavax/lang/model/element/VariableElement;Ljava/lang/Object;)
  ExecutableElement:Element,Parameterizable
  Modifier:java/lang/Enum ABSTRACT DEFAULT FINAL NATIVE NON_SEALED PRIVATE PROTECTED PUBLIC SEALED STATIC STRICTFP SYNCHRONIZED TRANSIENT VOLATILE
- ModuleElement$Directive
+ ModuleElement$Directive accept(Ljavax/lang/model/element/ModuleElement$DirectiveVisitor;Ljava/lang/Object;)
  ModuleElement$DirectiveKind:java/lang/Enum EXPORTS OPENS PROVIDES REQUIRES USES
- ModuleElement$DirectiveVisitor
+ ModuleElement$DirectiveVisitor visit(Ljavax/lang/model/element/ModuleElement$Directive;Ljava/lang/Object;) visitExports(Ljavax/lang/model/element/ModuleElement$ExportsDirective;Ljava/lang/Object;) visitOpens(Ljavax/lang/model/element/ModuleElement$OpensDirective;Ljava/lang/Object;) visitProvides(Ljavax/lang/model/element/ModuleElement$ProvidesDirective;Ljava/lang/Object;) visitRequires(Ljavax/lang/model/element/ModuleElement$RequiresDirective;Ljava/lang/Object;) visitUnknown(Ljavax/lang/model/element/ModuleElement$Directive;Ljava/lang/Object;) visitUses(Ljavax/lang/model/element/ModuleElement$UsesDirective;Ljava/lang/Object;)
  ModuleElement$ExportsDirective:ModuleElement$Directive
  ModuleElement$OpensDirective:ModuleElement$Directive
  ModuleElement$ProvidesDirective:ModuleElement$Directive
@@ -2491,72 +2491,72 @@ javax/lang/model/type
  PrimitiveType:TypeMirror
  ReferenceType:TypeMirror
  TypeKind:java/lang/Enum ARRAY BOOLEAN BYTE CHAR DECLARED DOUBLE ERROR EXECUTABLE FLOAT INT INTERSECTION LONG MODULE NONE NULL OTHER PACKAGE SHORT TYPEVAR UNION VOID WILDCARD
- TypeMirror:javax/lang/model/AnnotatedConstruct
+ TypeMirror:javax/lang/model/AnnotatedConstruct accept(Ljavax/lang/model/type/TypeVisitor;Ljava/lang/Object;) getAnnotation(Ljava/lang/Class;) getAnnotationsByType(Ljava/lang/Class;)
  TypeVariable:ReferenceType
- TypeVisitor
+ TypeVisitor visit(Ljavax/lang/model/type/TypeMirror;Ljava/lang/Object;) visitArray(Ljavax/lang/model/type/ArrayType;Ljava/lang/Object;) visitDeclared(Ljavax/lang/model/type/DeclaredType;Ljava/lang/Object;) visitError(Ljavax/lang/model/type/ErrorType;Ljava/lang/Object;) visitExecutable(Ljavax/lang/model/type/ExecutableType;Ljava/lang/Object;) visitIntersection(Ljavax/lang/model/type/IntersectionType;Ljava/lang/Object;) visitNoType(Ljavax/lang/model/type/NoType;Ljava/lang/Object;) visitNull(Ljavax/lang/model/type/NullType;Ljava/lang/Object;) visitPrimitive(Ljavax/lang/model/type/PrimitiveType;Ljava/lang/Object;) visitTypeVariable(Ljavax/lang/model/type/TypeVariable;Ljava/lang/Object;) visitUnion(Ljavax/lang/model/type/UnionType;Ljava/lang/Object;) visitUnknown(Ljavax/lang/model/type/TypeMirror;Ljava/lang/Object;) visitWildcard(Ljavax/lang/model/type/WildcardType;Ljava/lang/Object;)
  UnionType:TypeMirror
  UnknownTypeException:javax/lang/model/UnknownEntityException
  WildcardType:TypeMirror
 javax/lang/model/util
  AbstractAnnotationValueVisitor14:AbstractAnnotationValueVisitor9
- AbstractAnnotationValueVisitor6:javax/lang/model/element/AnnotationValueVisitor
+ AbstractAnnotationValueVisitor6:javax/lang/model/element/AnnotationValueVisitor visit(Ljavax/lang/model/element/AnnotationValue;Ljava/lang/Object;) visitUnknown(Ljavax/lang/model/element/AnnotationValue;Ljava/lang/Object;)
  AbstractAnnotationValueVisitor7:AbstractAnnotationValueVisitor6
  AbstractAnnotationValueVisitor8:AbstractAnnotationValueVisitor7
  AbstractAnnotationValueVisitor9:AbstractAnnotationValueVisitor8
  AbstractAnnotationValueVisitorPreview:AbstractAnnotationValueVisitor14
- AbstractElementVisitor14:AbstractElementVisitor9
- AbstractElementVisitor6:javax/lang/model/element/ElementVisitor
+ AbstractElementVisitor14:AbstractElementVisitor9 visitRecordComponent(Ljavax/lang/model/element/RecordComponentElement;Ljava/lang/Object;)
+ AbstractElementVisitor6:javax/lang/model/element/ElementVisitor visit(Ljavax/lang/model/element/Element;Ljava/lang/Object;) visitModule(Ljavax/lang/model/element/ModuleElement;Ljava/lang/Object;) visitRecordComponent(Ljavax/lang/model/element/RecordComponentElement;Ljava/lang/Object;) visitUnknown(Ljavax/lang/model/element/Element;Ljava/lang/Object;)
  AbstractElementVisitor7:AbstractElementVisitor6
  AbstractElementVisitor8:AbstractElementVisitor7
- AbstractElementVisitor9:AbstractElementVisitor8
+ AbstractElementVisitor9:AbstractElementVisitor8 visitModule(Ljavax/lang/model/element/ModuleElement;Ljava/lang/Object;)
  AbstractElementVisitorPreview:AbstractElementVisitor14
  AbstractTypeVisitor14:AbstractTypeVisitor9
- AbstractTypeVisitor6:javax/lang/model/type/TypeVisitor
- AbstractTypeVisitor7:AbstractTypeVisitor6
- AbstractTypeVisitor8:AbstractTypeVisitor7
+ AbstractTypeVisitor6:javax/lang/model/type/TypeVisitor visit(Ljavax/lang/model/type/TypeMirror;Ljava/lang/Object;) visitIntersection(Ljavax/lang/model/type/IntersectionType;Ljava/lang/Object;) visitUnion(Ljavax/lang/model/type/UnionType;Ljava/lang/Object;) visitUnknown(Ljavax/lang/model/type/TypeMirror;Ljava/lang/Object;)
+ AbstractTypeVisitor7:AbstractTypeVisitor6 visitUnion(Ljavax/lang/model/type/UnionType;Ljava/lang/Object;)
+ AbstractTypeVisitor8:AbstractTypeVisitor7 visitIntersection(Ljavax/lang/model/type/IntersectionType;Ljava/lang/Object;)
  AbstractTypeVisitor9:AbstractTypeVisitor8
  AbstractTypeVisitorPreview:AbstractTypeVisitor14
  ElementFilter
- ElementKindVisitor14:ElementKindVisitor9
- ElementKindVisitor6:SimpleElementVisitor6
- ElementKindVisitor7:ElementKindVisitor6
+ ElementKindVisitor14:ElementKindVisitor9 visitRecordComponent(Ljavax/lang/model/element/RecordComponentElement;Ljava/lang/Object;) visitTypeAsRecord(Ljavax/lang/model/element/TypeElement;Ljava/lang/Object;) visitVariableAsBindingVariable(Ljavax/lang/model/element/VariableElement;Ljava/lang/Object;)
+ ElementKindVisitor6:SimpleElementVisitor6 visitExecutable(Ljavax/lang/model/element/ExecutableElement;Ljava/lang/Object;) visitExecutableAsConstructor(Ljavax/lang/model/element/ExecutableElement;Ljava/lang/Object;) visitExecutableAsInstanceInit(Ljavax/lang/model/element/ExecutableElement;Ljava/lang/Object;) visitExecutableAsMethod(Ljavax/lang/model/element/ExecutableElement;Ljava/lang/Object;) visitExecutableAsStaticInit(Ljavax/lang/model/element/ExecutableElement;Ljava/lang/Object;) visitPackage(Ljavax/lang/model/element/PackageElement;Ljava/lang/Object;) visitType(Ljavax/lang/model/element/TypeElement;Ljava/lang/Object;) visitTypeAsAnnotationType(Ljavax/lang/model/element/TypeElement;Ljava/lang/Object;) visitTypeAsClass(Ljavax/lang/model/element/TypeElement;Ljava/lang/Object;) visitTypeAsEnum(Ljavax/lang/model/element/TypeElement;Ljava/lang/Object;) visitTypeAsInterface(Ljavax/lang/model/element/TypeElement;Ljava/lang/Object;) visitTypeAsRecord(Ljavax/lang/model/element/TypeElement;Ljava/lang/Object;) visitTypeParameter(Ljavax/lang/model/element/TypeParameterElement;Ljava/lang/Object;) visitVariable(Ljavax/lang/model/element/VariableElement;Ljava/lang/Object;) visitVariableAsBindingVariable(Ljavax/lang/model/element/VariableElement;Ljava/lang/Object;) visitVariableAsEnumConstant(Ljavax/lang/model/element/VariableElement;Ljava/lang/Object;) visitVariableAsExceptionParameter(Ljavax/lang/model/element/VariableElement;Ljava/lang/Object;) visitVariableAsField(Ljavax/lang/model/element/VariableElement;Ljava/lang/Object;) visitVariableAsLocalVariable(Ljavax/lang/model/element/VariableElement;Ljava/lang/Object;) visitVariableAsParameter(Ljavax/lang/model/element/VariableElement;Ljava/lang/Object;) visitVariableAsResourceVariable(Ljavax/lang/model/element/VariableElement;Ljava/lang/Object;)
+ ElementKindVisitor7:ElementKindVisitor6 visitVariableAsResourceVariable(Ljavax/lang/model/element/VariableElement;Ljava/lang/Object;)
  ElementKindVisitor8:ElementKindVisitor7
- ElementKindVisitor9:ElementKindVisitor8
+ ElementKindVisitor9:ElementKindVisitor8 visitModule(Ljavax/lang/model/element/ModuleElement;Ljava/lang/Object;)
  ElementKindVisitorPreview:ElementKindVisitor14
- ElementScanner14:ElementScanner9
- ElementScanner6:AbstractElementVisitor6 DEFAULT_VALUE
- ElementScanner7:ElementScanner6
+ ElementScanner14:ElementScanner9 visitExecutable(Ljavax/lang/model/element/ExecutableElement;Ljava/lang/Object;) visitRecordComponent(Ljavax/lang/model/element/RecordComponentElement;Ljava/lang/Object;) visitType(Ljavax/lang/model/element/TypeElement;Ljava/lang/Object;)
+ ElementScanner6:AbstractElementVisitor6 DEFAULT_VALUE scan(Ljava/lang/Iterable;Ljava/lang/Object;) scan(Ljavax/lang/model/element/Element;Ljava/lang/Object;) visitExecutable(Ljavax/lang/model/element/ExecutableElement;Ljava/lang/Object;) visitPackage(Ljavax/lang/model/element/PackageElement;Ljava/lang/Object;) visitRecordComponent(Ljavax/lang/model/element/RecordComponentElement;Ljava/lang/Object;) visitType(Ljavax/lang/model/element/TypeElement;Ljava/lang/Object;) visitTypeParameter(Ljavax/lang/model/element/TypeParameterElement;Ljava/lang/Object;) visitVariable(Ljavax/lang/model/element/VariableElement;Ljava/lang/Object;)
+ ElementScanner7:ElementScanner6 visitVariable(Ljavax/lang/model/element/VariableElement;Ljava/lang/Object;)
  ElementScanner8:ElementScanner7
- ElementScanner9:ElementScanner8
+ ElementScanner9:ElementScanner8 visitModule(Ljavax/lang/model/element/ModuleElement;Ljava/lang/Object;)
  ElementScannerPreview:ElementScanner14
  Elements DocCommentKind Origin
  Elements$DocCommentKind:java/lang/Enum END_OF_LINE TRADITIONAL
  Elements$Origin:java/lang/Enum EXPLICIT MANDATED SYNTHETIC
  SimpleAnnotationValueVisitor14:SimpleAnnotationValueVisitor9
- SimpleAnnotationValueVisitor6:AbstractAnnotationValueVisitor6 DEFAULT_VALUE
+ SimpleAnnotationValueVisitor6:AbstractAnnotationValueVisitor6 DEFAULT_VALUE defaultAction(Ljava/lang/Object;Ljava/lang/Object;) visitAnnotation(Ljavax/lang/model/element/AnnotationMirror;Ljava/lang/Object;) visitArray(Ljava/util/List;Ljava/lang/Object;) visitBoolean(ZLjava/lang/Object;) visitByte(BLjava/lang/Object;) visitChar(CLjava/lang/Object;) visitDouble(DLjava/lang/Object;) visitEnumConstant(Ljavax/lang/model/element/VariableElement;Ljava/lang/Object;) visitFloat(FLjava/lang/Object;) visitInt(ILjava/lang/Object;) visitLong(JLjava/lang/Object;) visitShort(SLjava/lang/Object;) visitString(Ljava/lang/String;Ljava/lang/Object;) visitType(Ljavax/lang/model/type/TypeMirror;Ljava/lang/Object;)
  SimpleAnnotationValueVisitor7:SimpleAnnotationValueVisitor6
  SimpleAnnotationValueVisitor8:SimpleAnnotationValueVisitor7
  SimpleAnnotationValueVisitor9:SimpleAnnotationValueVisitor8
  SimpleAnnotationValueVisitorPreview:SimpleAnnotationValueVisitor14
- SimpleElementVisitor14:SimpleElementVisitor9
- SimpleElementVisitor6:AbstractElementVisitor6 DEFAULT_VALUE
- SimpleElementVisitor7:SimpleElementVisitor6
+ SimpleElementVisitor14:SimpleElementVisitor9 visitRecordComponent(Ljavax/lang/model/element/RecordComponentElement;Ljava/lang/Object;)
+ SimpleElementVisitor6:AbstractElementVisitor6 DEFAULT_VALUE defaultAction(Ljavax/lang/model/element/Element;Ljava/lang/Object;) visitExecutable(Ljavax/lang/model/element/ExecutableElement;Ljava/lang/Object;) visitPackage(Ljavax/lang/model/element/PackageElement;Ljava/lang/Object;) visitType(Ljavax/lang/model/element/TypeElement;Ljava/lang/Object;) visitTypeParameter(Ljavax/lang/model/element/TypeParameterElement;Ljava/lang/Object;) visitVariable(Ljavax/lang/model/element/VariableElement;Ljava/lang/Object;)
+ SimpleElementVisitor7:SimpleElementVisitor6 visitVariable(Ljavax/lang/model/element/VariableElement;Ljava/lang/Object;)
  SimpleElementVisitor8:SimpleElementVisitor7
- SimpleElementVisitor9:SimpleElementVisitor8
+ SimpleElementVisitor9:SimpleElementVisitor8 visitModule(Ljavax/lang/model/element/ModuleElement;Ljava/lang/Object;)
  SimpleElementVisitorPreview:SimpleElementVisitor14
  SimpleTypeVisitor14:SimpleTypeVisitor9
- SimpleTypeVisitor6:AbstractTypeVisitor6 DEFAULT_VALUE
- SimpleTypeVisitor7:SimpleTypeVisitor6
- SimpleTypeVisitor8:SimpleTypeVisitor7
+ SimpleTypeVisitor6:AbstractTypeVisitor6 DEFAULT_VALUE defaultAction(Ljavax/lang/model/type/TypeMirror;Ljava/lang/Object;) visitArray(Ljavax/lang/model/type/ArrayType;Ljava/lang/Object;) visitDeclared(Ljavax/lang/model/type/DeclaredType;Ljava/lang/Object;) visitError(Ljavax/lang/model/type/ErrorType;Ljava/lang/Object;) visitExecutable(Ljavax/lang/model/type/ExecutableType;Ljava/lang/Object;) visitNoType(Ljavax/lang/model/type/NoType;Ljava/lang/Object;) visitNull(Ljavax/lang/model/type/NullType;Ljava/lang/Object;) visitPrimitive(Ljavax/lang/model/type/PrimitiveType;Ljava/lang/Object;) visitTypeVariable(Ljavax/lang/model/type/TypeVariable;Ljava/lang/Object;) visitWildcard(Ljavax/lang/model/type/WildcardType;Ljava/lang/Object;)
+ SimpleTypeVisitor7:SimpleTypeVisitor6 visitUnion(Ljavax/lang/model/type/UnionType;Ljava/lang/Object;)
+ SimpleTypeVisitor8:SimpleTypeVisitor7 visitIntersection(Ljavax/lang/model/type/IntersectionType;Ljava/lang/Object;)
  SimpleTypeVisitor9:SimpleTypeVisitor8
  SimpleTypeVisitorPreview:SimpleTypeVisitor14
  TypeKindVisitor14:TypeKindVisitor9
- TypeKindVisitor6:SimpleTypeVisitor6
- TypeKindVisitor7:TypeKindVisitor6
- TypeKindVisitor8:TypeKindVisitor7
- TypeKindVisitor9:TypeKindVisitor8
+ TypeKindVisitor6:SimpleTypeVisitor6 visitNoType(Ljavax/lang/model/type/NoType;Ljava/lang/Object;) visitNoTypeAsModule(Ljavax/lang/model/type/NoType;Ljava/lang/Object;) visitNoTypeAsNone(Ljavax/lang/model/type/NoType;Ljava/lang/Object;) visitNoTypeAsPackage(Ljavax/lang/model/type/NoType;Ljava/lang/Object;) visitNoTypeAsVoid(Ljavax/lang/model/type/NoType;Ljava/lang/Object;) visitPrimitive(Ljavax/lang/model/type/PrimitiveType;Ljava/lang/Object;) visitPrimitiveAsBoolean(Ljavax/lang/model/type/PrimitiveType;Ljava/lang/Object;) visitPrimitiveAsByte(Ljavax/lang/model/type/PrimitiveType;Ljava/lang/Object;) visitPrimitiveAsChar(Ljavax/lang/model/type/PrimitiveType;Ljava/lang/Object;) visitPrimitiveAsDouble(Ljavax/lang/model/type/PrimitiveType;Ljava/lang/Object;) visitPrimitiveAsFloat(Ljavax/lang/model/type/PrimitiveType;Ljava/lang/Object;) visitPrimitiveAsInt(Ljavax/lang/model/type/PrimitiveType;Ljava/lang/Object;) visitPrimitiveAsLong(Ljavax/lang/model/type/PrimitiveType;Ljava/lang/Object;) visitPrimitiveAsShort(Ljavax/lang/model/type/PrimitiveType;Ljava/lang/Object;)
+ TypeKindVisitor7:TypeKindVisitor6 visitUnion(Ljavax/lang/model/type/UnionType;Ljava/lang/Object;)
+ TypeKindVisitor8:TypeKindVisitor7 visitIntersection(Ljavax/lang/model/type/IntersectionType;Ljava/lang/Object;)
+ TypeKindVisitor9:TypeKindVisitor8 visitNoTypeAsModule(Ljavax/lang/model/type/NoType;Ljava/lang/Object;)
  TypeKindVisitorPreview:TypeKindVisitor14
- Types
+ Types stripAnnotations(Ljavax/lang/model/type/TypeMirror;)
 javax/management
  Attribute:java/io/Serializable
  AttributeChangeNotification:Notification ATTRIBUTE_CHANGE
@@ -2924,7 +2924,7 @@ javax/print
  MultiDocPrintJob:DocPrintJob
  MultiDocPrintService:PrintService
  PrintException:java/lang/Exception
- PrintService
+ PrintService getAttribute(Ljava/lang/Class;)
  PrintServiceLookup
  ServiceUI
  ServiceUIFactory ABOUT_UIROLE ADMIN_UIROLE DIALOG_UI JCOMPONENT_UI JDIALOG_UI MAIN_UIROLE PANEL_UI RESERVED_UIROLE
@@ -3054,7 +3054,7 @@ javax/script
  Bindings:java/util/Map
  Compilable
  CompiledScript
- Invocable
+ Invocable getInterface(Ljava/lang/Class;) getInterface(Ljava/lang/Object;Ljava/lang/Class;)
  ScriptContext ENGINE_SCOPE GLOBAL_SCOPE
  ScriptEngine ARGV ENGINE ENGINE_VERSION FILENAME LANGUAGE LANGUAGE_VERSION NAME
  ScriptEngineFactory
@@ -3069,7 +3069,7 @@ javax/security/auth
  PrivateCredentialPermission:java/security/Permission
  RefreshFailedException:java/lang/Exception
  Refreshable
- Subject:java/io/Serializable
+ Subject:java/io/Serializable getPrincipals(Ljava/lang/Class;) getPrivateCredentials(Ljava/lang/Class;) getPublicCredentials(Ljava/lang/Class;)
  SubjectDomainCombiner:java/security/DomainCombiner
 javax/security/auth/callback
  Callback
@@ -3250,7 +3250,7 @@ javax/sql/rowset
  Joinable
  Predicate
  RowSetFactory
- RowSetMetaDataImpl:java/io/Serializable,javax/sql/RowSetMetaData
+ RowSetMetaDataImpl:java/io/Serializable,javax/sql/RowSetMetaData unwrap(Ljava/lang/Class;)
  RowSetProvider
  RowSetWarning:java/sql/SQLException
  WebRowSet:CachedRowSet PUBLIC_XML_SCHEMA SCHEMA_SYSTEM_ID
@@ -3280,8 +3280,8 @@ javax/swing
  AbstractButton$ButtonChangeListener:java/io/Serializable,javax/swing/event/ChangeListener
  AbstractButton:JComponent,SwingConstants,java/awt/ItemSelectable AccessibleAbstractButton BORDER_PAINTED_CHANGED_PROPERTY ButtonChangeListener CONTENT_AREA_FILLED_CHANGED_PROPERTY DISABLED_ICON_CHANGED_PROPERTY DISABLED_SELECTED_ICON_CHANGED_PROPERTY FOCUS_PAINTED_CHANGED_PROPERTY HORIZONTAL_ALIGNMENT_CHANGED_PROPERTY HORIZONTAL_TEXT_POSITION_CHANGED_PROPERTY ICON_CHANGED_PROPERTY MARGIN_CHANGED_PROPERTY MNEMONIC_CHANGED_PROPERTY MODEL_CHANGED_PROPERTY PRESSED_ICON_CHANGED_PROPERTY ROLLOVER_ENABLED_CHANGED_PROPERTY ROLLOVER_ICON_CHANGED_PROPERTY ROLLOVER_SELECTED_ICON_CHANGED_PROPERTY SELECTED_ICON_CHANGED_PROPERTY TEXT_CHANGED_PROPERTY VERTICAL_ALIGNMENT_CHANGED_PROPERTY VERTICAL_TEXT_POSITION_CHANGED_PROPERTY actionListener changeEvent changeListener itemListener model
  AbstractCellEditor:CellEditor,java/io/Serializable changeEvent listenerList
- AbstractListModel:ListModel,java/io/Serializable listenerList
- AbstractSpinnerModel:SpinnerModel,java/io/Serializable listenerList
+ AbstractListModel:ListModel,java/io/Serializable listenerList getListeners(Ljava/lang/Class;)
+ AbstractSpinnerModel:SpinnerModel,java/io/Serializable listenerList getListeners(Ljava/lang/Class;)
  Action:java/awt/event/ActionListener ACCELERATOR_KEY ACTION_COMMAND_KEY DEFAULT DISPLAYED_MNEMONIC_INDEX_KEY LARGE_ICON_KEY LONG_DESCRIPTION MNEMONIC_KEY NAME SELECTED_KEY SHORT_DESCRIPTION SMALL_ICON
  ActionMap:java/io/Serializable
  BorderFactory
@@ -3300,20 +3300,20 @@ javax/swing
  ComboBoxModel:ListModel
  ComponentInputMap:InputMap
  DebugGraphics:java/awt/Graphics BUFFERED_OPTION FLASH_OPTION LOG_OPTION NONE_OPTION
- DefaultBoundedRangeModel:BoundedRangeModel,java/io/Serializable changeEvent listenerList
- DefaultButtonModel:ButtonModel,java/io/Serializable ARMED ENABLED PRESSED ROLLOVER SELECTED actionCommand changeEvent group listenerList mnemonic stateMask
+ DefaultBoundedRangeModel:BoundedRangeModel,java/io/Serializable changeEvent listenerList getListeners(Ljava/lang/Class;)
+ DefaultButtonModel:ButtonModel,java/io/Serializable ARMED ENABLED PRESSED ROLLOVER SELECTED actionCommand changeEvent group listenerList mnemonic stateMask getListeners(Ljava/lang/Class;)
  DefaultCellEditor$EditorDelegate:java/awt/event/ActionListener,java/awt/event/ItemListener,java/io/Serializable value
  DefaultCellEditor:AbstractCellEditor,javax/swing/table/TableCellEditor,javax/swing/tree/TreeCellEditor EditorDelegate clickCountToStart delegate editorComponent
- DefaultComboBoxModel:AbstractListModel,MutableComboBoxModel,java/io/Serializable
+ DefaultComboBoxModel:AbstractListModel,MutableComboBoxModel,java/io/Serializable addAll(ILjava/util/Collection;) addAll(Ljava/util/Collection;) addElement(Ljava/lang/Object;) insertElementAt(Ljava/lang/Object;I)
  DefaultDesktopManager:DesktopManager,java/io/Serializable
  DefaultFocusManager:FocusManager
  DefaultListCellRenderer$UIResource:DefaultListCellRenderer,javax/swing/plaf/UIResource
  DefaultListCellRenderer:JLabel,ListCellRenderer,java/io/Serializable UIResource noFocusBorder
- DefaultListModel:AbstractListModel
- DefaultListSelectionModel:ListSelectionModel,java/io/Serializable,java/lang/Cloneable leadAnchorNotificationEnabled listenerList
+ DefaultListModel:AbstractListModel add(ILjava/lang/Object;) addAll(ILjava/util/Collection;) addAll(Ljava/util/Collection;) addElement(Ljava/lang/Object;) insertElementAt(Ljava/lang/Object;I) set(ILjava/lang/Object;) setElementAt(Ljava/lang/Object;I)
+ DefaultListSelectionModel:ListSelectionModel,java/io/Serializable,java/lang/Cloneable leadAnchorNotificationEnabled listenerList getListeners(Ljava/lang/Class;)
  DefaultRowSorter$ModelWrapper
- DefaultRowSorter:RowSorter ModelWrapper
- DefaultSingleSelectionModel:SingleSelectionModel,java/io/Serializable changeEvent listenerList
+ DefaultRowSorter:RowSorter ModelWrapper setModelWrapper(Ljavax/swing/DefaultRowSorter$ModelWrapper;) setRowFilter(Ljavax/swing/RowFilter;)
+ DefaultSingleSelectionModel:SingleSelectionModel,java/io/Serializable changeEvent listenerList getListeners(Ljava/lang/Class;)
  DesktopManager
  DropMode:java/lang/Enum INSERT INSERT_COLS INSERT_ROWS ON ON_OR_INSERT ON_OR_INSERT_COLS ON_OR_INSERT_ROWS USE_SELECTION
  FocusManager:java/awt/DefaultKeyboardFocusManager FOCUS_MANAGER_CLASS_PROPERTY
@@ -3341,11 +3341,11 @@ javax/swing
  JColorChooser:JComponent,javax/accessibility/Accessible AccessibleJColorChooser CHOOSER_PANELS_PROPERTY PREVIEW_PANEL_PROPERTY SELECTION_MODEL_PROPERTY accessibleContext
  JComboBox$AccessibleJComboBox:JComponent$AccessibleJComponent,javax/accessibility/AccessibleAction,javax/accessibility/AccessibleSelection
  JComboBox$KeySelectionManager
- JComboBox:JComponent,java/awt/ItemSelectable,java/awt/event/ActionListener,javax/accessibility/Accessible,javax/swing/event/ListDataListener AccessibleJComboBox KeySelectionManager actionCommand dataModel editor isEditable keySelectionManager lightWeightPopupEnabled maximumRowCount renderer selectedItemReminder
+ JComboBox:JComponent,java/awt/ItemSelectable,java/awt/event/ActionListener,javax/accessibility/Accessible,javax/swing/event/ListDataListener AccessibleJComboBox KeySelectionManager actionCommand dataModel editor isEditable keySelectionManager lightWeightPopupEnabled maximumRowCount renderer selectedItemReminder addItem(Ljava/lang/Object;) insertItemAt(Ljava/lang/Object;I) setModel(Ljavax/swing/ComboBoxModel;) setPrototypeDisplayValue(Ljava/lang/Object;) setRenderer(Ljavax/swing/ListCellRenderer;)
  JComponent$AccessibleJComponent$AccessibleContainerHandler:java/awt/event/ContainerListener
  JComponent$AccessibleJComponent$AccessibleFocusHandler:java/awt/event/FocusListener
  JComponent$AccessibleJComponent:java/awt/Container$AccessibleAWTContainer,javax/accessibility/AccessibleExtendedComponent AccessibleContainerHandler AccessibleFocusHandler accessibleFocusHandler
- JComponent:java/awt/Container,java/io/Serializable AccessibleJComponent TOOL_TIP_TEXT_KEY UNDEFINED_CONDITION WHEN_ANCESTOR_OF_FOCUSED_COMPONENT WHEN_FOCUSED WHEN_IN_FOCUSED_WINDOW listenerList ui
+ JComponent:java/awt/Container,java/io/Serializable AccessibleJComponent TOOL_TIP_TEXT_KEY UNDEFINED_CONDITION WHEN_ANCESTOR_OF_FOCUSED_COMPONENT WHEN_FOCUSED WHEN_IN_FOCUSED_WINDOW listenerList ui getListeners(Ljava/lang/Class;)
  JDesktopPane$AccessibleJDesktopPane:JComponent$AccessibleJComponent
  JDesktopPane:JLayeredPane,javax/accessibility/Accessible AccessibleJDesktopPane LIVE_DRAG_MODE OUTLINE_DRAG_MODE
  JDialog$AccessibleJDialog:java/awt/Dialog$AccessibleAWTDialog
@@ -3368,13 +3368,13 @@ javax/swing
  JInternalFrame:JComponent,RootPaneContainer,WindowConstants,javax/accessibility/Accessible AccessibleJInternalFrame CONTENT_PANE_PROPERTY FRAME_ICON_PROPERTY GLASS_PANE_PROPERTY IS_CLOSED_PROPERTY IS_ICON_PROPERTY IS_MAXIMUM_PROPERTY IS_SELECTED_PROPERTY JDesktopIcon LAYERED_PANE_PROPERTY MENU_BAR_PROPERTY ROOT_PANE_PROPERTY TITLE_PROPERTY closable desktopIcon frameIcon iconable isClosed isIcon isMaximum isSelected maximizable resizable rootPane rootPaneCheckingEnabled title
  JLabel$AccessibleJLabel:JComponent$AccessibleJComponent,javax/accessibility/AccessibleExtendedComponent,javax/accessibility/AccessibleText
  JLabel:JComponent,SwingConstants,javax/accessibility/Accessible AccessibleJLabel labelFor
- JLayer:JComponent,Scrollable,java/beans/PropertyChangeListener,javax/accessibility/Accessible
+ JLayer:JComponent,Scrollable,java/beans/PropertyChangeListener,javax/accessibility/Accessible setUI(Ljavax/swing/plaf/LayerUI;) setView(Ljava/awt/Component;)
  JLayeredPane$AccessibleJLayeredPane:JComponent$AccessibleJComponent
  JLayeredPane:JComponent,javax/accessibility/Accessible AccessibleJLayeredPane DEFAULT_LAYER DRAG_LAYER FRAME_CONTENT_LAYER LAYER_PROPERTY MODAL_LAYER PALETTE_LAYER POPUP_LAYER
  JList$AccessibleJList$AccessibleJListChild:javax/accessibility/Accessible,javax/accessibility/AccessibleAction,javax/accessibility/AccessibleComponent,javax/accessibility/AccessibleContext
  JList$AccessibleJList:JComponent$AccessibleJComponent,java/beans/PropertyChangeListener,javax/accessibility/AccessibleSelection,javax/swing/event/ListDataListener,javax/swing/event/ListSelectionListener AccessibleJListChild
  JList$DropLocation:TransferHandler$DropLocation
- JList:JComponent,Scrollable,javax/accessibility/Accessible AccessibleJList DropLocation HORIZONTAL_WRAP VERTICAL VERTICAL_WRAP
+ JList:JComponent,Scrollable,javax/accessibility/Accessible AccessibleJList DropLocation HORIZONTAL_WRAP VERTICAL VERTICAL_WRAP setCellRenderer(Ljavax/swing/ListCellRenderer;) setListData(Ljava/util/Vector;) setListData([Ljava/lang/Object;) setModel(Ljavax/swing/ListModel;) setPrototypeCellValue(Ljava/lang/Object;)
  JMenu$AccessibleJMenu:JMenuItem$AccessibleJMenuItem,javax/accessibility/AccessibleSelection
  JMenu$WinListener:java/awt/event/WindowAdapter,java/io/Serializable
  JMenu:JMenuItem,MenuElement,javax/accessibility/Accessible AccessibleJMenu WinListener popupListener
@@ -3456,15 +3456,15 @@ javax/swing
  LayoutFocusTraversalPolicy:SortingFocusTraversalPolicy,java/io/Serializable
  LayoutStyle ComponentPlacement
  LayoutStyle$ComponentPlacement:java/lang/Enum INDENT RELATED UNRELATED
- ListCellRenderer
+ ListCellRenderer getListCellRendererComponent(Ljavax/swing/JList;Ljava/lang/Object;IZZ)
  ListModel
  ListSelectionModel MULTIPLE_INTERVAL_SELECTION SINGLE_INTERVAL_SELECTION SINGLE_SELECTION
  LookAndFeel
  MenuElement
  MenuSelectionManager changeEvent listenerList
- MutableComboBoxModel:ComboBoxModel
+ MutableComboBoxModel:ComboBoxModel addElement(Ljava/lang/Object;) insertElementAt(Ljava/lang/Object;I)
  OverlayLayout:java/awt/LayoutManager2,java/io/Serializable
- Painter
+ Painter paint(Ljava/awt/Graphics2D;Ljava/lang/Object;II)
  Popup
  PopupFactory
  ProgressMonitor$AccessibleProgressMonitor:java/beans/PropertyChangeListener,javax/accessibility/AccessibleContext,javax/accessibility/AccessibleText,javax/swing/event/ChangeListener
@@ -3473,7 +3473,7 @@ javax/swing
  Renderer
  RepaintManager
  RootPaneContainer
- RowFilter ComparisonType Entry
+ RowFilter ComparisonType Entry include(Ljavax/swing/RowFilter$Entry;)
  RowFilter$ComparisonType:java/lang/Enum AFTER BEFORE EQUAL NOT_EQUAL
  RowFilter$Entry
  RowSorter SortKey
@@ -3498,8 +3498,8 @@ javax/swing
  SwingContainer:java/lang/annotation/Annotation
  SwingUtilities:SwingConstants
  SwingWorker$StateValue:java/lang/Enum DONE PENDING STARTED
- SwingWorker:java/util/concurrent/RunnableFuture StateValue
- Timer:java/io/Serializable listenerList
+ SwingWorker:java/util/concurrent/RunnableFuture StateValue process(Ljava/util/List;) publish([Ljava/lang/Object;)
+ Timer:java/io/Serializable listenerList getListeners(Ljava/lang/Class;)
  ToolTipManager$insideTimerAction:java/awt/event/ActionListener
  ToolTipManager$outsideTimerAction:java/awt/event/ActionListener
  ToolTipManager$stillInsideTimerAction:java/awt/event/ActionListener
@@ -3547,7 +3547,7 @@ javax/swing/event
  DocumentEvent$ElementChange
  DocumentEvent$EventType CHANGE INSERT REMOVE
  DocumentListener:java/util/EventListener
- EventListenerList:java/io/Serializable listenerList
+ EventListenerList:java/io/Serializable listenerList add(Ljava/lang/Class;Ljava/util/EventListener;) getListeners(Ljava/lang/Class;) remove(Ljava/lang/Class;Ljava/util/EventListener;)
  HyperlinkEvent$EventType ACTIVATED ENTERED EXITED
  HyperlinkEvent:java/util/EventObject EventType
  HyperlinkListener:java/util/EventListener
@@ -3616,7 +3616,7 @@ javax/swing/plaf
  InsetsUIResource:UIResource,java/awt/Insets
  InternalFrameUI:ComponentUI
  LabelUI:ComponentUI
- LayerUI:ComponentUI,java/io/Serializable
+ LayerUI:ComponentUI,java/io/Serializable applyPropertyChange(Ljava/beans/PropertyChangeEvent;Ljavax/swing/JLayer;) doLayout(Ljavax/swing/JLayer;) eventDispatched(Ljava/awt/AWTEvent;Ljavax/swing/JLayer;) imageUpdate(Ljava/awt/Image;IIIIILjavax/swing/JLayer;) paintImmediately(IIIILjavax/swing/JLayer;) processComponentEvent(Ljava/awt/event/ComponentEvent;Ljavax/swing/JLayer;) processFocusEvent(Ljava/awt/event/FocusEvent;Ljavax/swing/JLayer;) processHierarchyBoundsEvent(Ljava/awt/event/HierarchyEvent;Ljavax/swing/JLayer;) processHierarchyEvent(Ljava/awt/event/HierarchyEvent;Ljavax/swing/JLayer;) processInputMethodEvent(Ljava/awt/event/InputMethodEvent;Ljavax/swing/JLayer;) processKeyEvent(Ljava/awt/event/KeyEvent;Ljavax/swing/JLayer;) processMouseEvent(Ljava/awt/event/MouseEvent;Ljavax/swing/JLayer;) processMouseMotionEvent(Ljava/awt/event/MouseEvent;Ljavax/swing/JLayer;) processMouseWheelEvent(Ljava/awt/event/MouseWheelEvent;Ljavax/swing/JLayer;) updateUI(Ljavax/swing/JLayer;)
  ListUI:ComponentUI
  MenuBarUI:ComponentUI
  MenuItemUI:ButtonUI
@@ -3943,7 +3943,7 @@ javax/swing/plaf/nimbus
  AbstractRegionPainter:javax/swing/Painter PaintContext
  NimbusLookAndFeel:javax/swing/plaf/synth/SynthLookAndFeel
  NimbusStyle:javax/swing/plaf/synth/SynthStyle LARGE_KEY LARGE_SCALE MINI_KEY MINI_SCALE SMALL_KEY SMALL_SCALE
- State
+ State isInState(Ljavax/swing/JComponent;)
 javax/swing/plaf/synth
  ColorType BACKGROUND FOCUS FOREGROUND MAX_COUNT TEXT_BACKGROUND TEXT_FOREGROUND
  Region ARROW_BUTTON BUTTON CHECK_BOX CHECK_BOX_MENU_ITEM COLOR_CHOOSER COMBO_BOX DESKTOP_ICON DESKTOP_PANE EDITOR_PANE FILE_CHOOSER FORMATTED_TEXT_FIELD INTERNAL_FRAME INTERNAL_FRAME_TITLE_PANE LABEL LIST MENU MENU_BAR MENU_ITEM MENU_ITEM_ACCELERATOR OPTION_PANE PANEL PASSWORD_FIELD POPUP_MENU POPUP_MENU_SEPARATOR PROGRESS_BAR RADIO_BUTTON RADIO_BUTTON_MENU_ITEM ROOT_PANE SCROLL_BAR SCROLL_BAR_THUMB SCROLL_BAR_TRACK SCROLL_PANE SEPARATOR SLIDER SLIDER_THUMB SLIDER_TRACK SPINNER SPLIT_PANE SPLIT_PANE_DIVIDER TABBED_PANE TABBED_PANE_CONTENT TABBED_PANE_TAB TABBED_PANE_TAB_AREA TABLE TABLE_HEADER TEXT_AREA TEXT_FIELD TEXT_PANE TOGGLE_BUTTON TOOL_BAR TOOL_BAR_CONTENT TOOL_BAR_DRAG_WINDOW TOOL_BAR_SEPARATOR TOOL_TIP TREE TREE_CELL VIEWPORT
@@ -3997,10 +3997,10 @@ javax/swing/plaf/synth
  SynthUI:SynthConstants
  SynthViewportUI:SynthUI,java/beans/PropertyChangeListener,javax/swing/plaf/ViewportUI
 javax/swing/table
- AbstractTableModel:TableModel,java/io/Serializable listenerList
+ AbstractTableModel:TableModel,java/io/Serializable listenerList getListeners(Ljava/lang/Class;)
  DefaultTableCellRenderer$UIResource:DefaultTableCellRenderer,javax/swing/plaf/UIResource
  DefaultTableCellRenderer:TableCellRenderer,java/io/Serializable,javax/swing/JLabel UIResource noFocusBorder
- DefaultTableColumnModel:TableColumnModel,java/beans/PropertyChangeListener,java/io/Serializable,javax/swing/event/ListSelectionListener changeEvent columnMargin columnSelectionAllowed listenerList selectionModel tableColumns totalColumnWidth
+ DefaultTableColumnModel:TableColumnModel,java/beans/PropertyChangeListener,java/io/Serializable,javax/swing/event/ListSelectionListener changeEvent columnMargin columnSelectionAllowed listenerList selectionModel tableColumns totalColumnWidth getListeners(Ljava/lang/Class;)
  DefaultTableModel:AbstractTableModel,java/io/Serializable columnIdentifiers dataVector
  JTableHeader$AccessibleJTableHeader$AccessibleJTableHeaderEntry:javax/accessibility/Accessible,javax/accessibility/AccessibleComponent,javax/accessibility/AccessibleContext
  JTableHeader$AccessibleJTableHeader:javax/swing/JComponent$AccessibleJComponent AccessibleJTableHeaderEntry
@@ -4010,7 +4010,7 @@ javax/swing/table
  TableColumn:java/io/Serializable CELL_RENDERER_PROPERTY COLUMN_WIDTH_PROPERTY HEADER_RENDERER_PROPERTY HEADER_VALUE_PROPERTY cellEditor cellRenderer headerRenderer headerValue identifier isResizable maxWidth minWidth modelIndex resizedPostingDisableCount width
  TableColumnModel
  TableModel
- TableRowSorter:javax/swing/DefaultRowSorter
+ TableRowSorter:javax/swing/DefaultRowSorter setModel(Ljavax/swing/table/TableModel;)
  TableStringConverter
 javax/swing/text
  AbstractDocument$AbstractElement:Element,MutableAttributeSet,java/io/Serializable,javax/swing/tree/TreeNode
@@ -4020,7 +4020,7 @@ javax/swing/text
  AbstractDocument$DefaultDocumentEvent:javax/swing/event/DocumentEvent,javax/swing/undo/CompoundEdit
  AbstractDocument$ElementEdit:javax/swing/event/DocumentEvent$ElementChange,javax/swing/undo/AbstractUndoableEdit
  AbstractDocument$LeafElement:AbstractDocument$AbstractElement
- AbstractDocument:Document,java/io/Serializable AbstractElement AttributeContext BAD_LOCATION BidiElementName BranchElement Content ContentElementName DefaultDocumentEvent ElementEdit ElementNameAttribute LeafElement ParagraphElementName SectionElementName listenerList
+ AbstractDocument:Document,java/io/Serializable AbstractElement AttributeContext BAD_LOCATION BidiElementName BranchElement Content ContentElementName DefaultDocumentEvent ElementEdit ElementNameAttribute LeafElement ParagraphElementName SectionElementName listenerList getListeners(Ljava/lang/Class;)
  AbstractWriter NEWLINE
  AsyncBoxView$ChildLocator childAlloc lastAlloc lastValidOffset
  AsyncBoxView$ChildState:java/lang/Runnable
@@ -4037,7 +4037,7 @@ javax/swing/text
  ComponentView:View
  CompositeView:View
  DateFormatter:InternationalFormatter
- DefaultCaret:Caret,java/awt/Rectangle,java/awt/event/FocusListener,java/awt/event/MouseListener,java/awt/event/MouseMotionListener ALWAYS_UPDATE NEVER_UPDATE UPDATE_WHEN_ON_EDT changeEvent listenerList
+ DefaultCaret:Caret,java/awt/Rectangle,java/awt/event/FocusListener,java/awt/event/MouseListener,java/awt/event/MouseMotionListener ALWAYS_UPDATE NEVER_UPDATE UPDATE_WHEN_ON_EDT changeEvent listenerList getListeners(Ljava/lang/Class;)
  DefaultEditorKit$BeepAction:TextAction
  DefaultEditorKit$CopyAction:TextAction
  DefaultEditorKit$CutAction:TextAction
@@ -4103,7 +4103,7 @@ javax/swing/text
  StyleConstants$ColorConstants:AttributeSet$CharacterAttribute,AttributeSet$ColorAttribute,StyleConstants
  StyleConstants$FontConstants:AttributeSet$CharacterAttribute,AttributeSet$FontAttribute,StyleConstants
  StyleConstants$ParagraphConstants:AttributeSet$ParagraphAttribute,StyleConstants
- StyleContext$NamedStyle:Style,java/io/Serializable changeEvent listenerList
+ StyleContext$NamedStyle:Style,java/io/Serializable changeEvent listenerList getListeners(Ljava/lang/Class;)
  StyleContext$SmallAttributeSet:AttributeSet
  StyleContext:AbstractDocument$AttributeContext,java/io/Serializable DEFAULT_STYLE NamedStyle SmallAttributeSet
  StyledDocument:Document
@@ -4195,8 +4195,8 @@ javax/swing/tree
  DefaultTreeCellEditor$EditorContainer:java/awt/Container
  DefaultTreeCellEditor:TreeCellEditor,java/awt/event/ActionListener,javax/swing/event/TreeSelectionListener DefaultTextField EditorContainer borderSelectionColor canEdit editingComponent editingContainer editingIcon font lastPath lastRow offset realEditor renderer timer tree
  DefaultTreeCellRenderer:TreeCellRenderer,javax/swing/JLabel backgroundNonSelectionColor backgroundSelectionColor borderSelectionColor closedIcon hasFocus leafIcon openIcon selected textNonSelectionColor textSelectionColor
- DefaultTreeModel:TreeModel,java/io/Serializable asksAllowsChildren listenerList root
- DefaultTreeSelectionModel:TreeSelectionModel,java/io/Serializable,java/lang/Cloneable SELECTION_MODE_PROPERTY changeSupport leadIndex leadPath leadRow listSelectionModel listenerList rowMapper selection selectionMode
+ DefaultTreeModel:TreeModel,java/io/Serializable asksAllowsChildren listenerList root getListeners(Ljava/lang/Class;)
+ DefaultTreeSelectionModel:TreeSelectionModel,java/io/Serializable,java/lang/Cloneable SELECTION_MODE_PROPERTY changeSupport leadIndex leadPath leadRow listSelectionModel listenerList rowMapper selection selectionMode getListeners(Ljava/lang/Class;)
  ExpandVetoException:java/lang/Exception event
  FixedHeightLayoutCache:AbstractLayoutCache
  MutableTreeNode:TreeNode
@@ -4221,19 +4221,19 @@ javax/swing/undo
 javax/tools
  Diagnostic Kind NOPOS
  Diagnostic$Kind:java/lang/Enum ERROR MANDATORY_WARNING NOTE OTHER WARNING
- DiagnosticCollector:DiagnosticListener
- DiagnosticListener
+ DiagnosticCollector:DiagnosticListener report(Ljavax/tools/Diagnostic;)
+ DiagnosticListener report(Ljavax/tools/Diagnostic;)
  DocumentationTool$DocumentationTask:java/util/concurrent/Callable
  DocumentationTool$Location:JavaFileManager$Location,java/lang/Enum DOCLET_PATH DOCUMENTATION_OUTPUT SNIPPET_PATH TAGLET_PATH
  DocumentationTool:OptionChecker,Tool DocumentationTask Location
  FileObject
  ForwardingFileObject:FileObject fileObject
- ForwardingJavaFileManager:JavaFileManager fileManager
+ ForwardingJavaFileManager:JavaFileManager fileManager getServiceLoader(Ljavax/tools/JavaFileManager$Location;Ljava/lang/Class;)
  ForwardingJavaFileObject:ForwardingFileObject,JavaFileObject
  JavaCompiler$CompilationTask:java/util/concurrent/Callable
  JavaCompiler:OptionChecker,Tool CompilationTask
  JavaFileManager$Location
- JavaFileManager:OptionChecker,java/io/Closeable,java/io/Flushable Location
+ JavaFileManager:OptionChecker,java/io/Closeable,java/io/Flushable Location getServiceLoader(Ljavax/tools/JavaFileManager$Location;Ljava/lang/Class;)
  JavaFileObject$Kind:java/lang/Enum CLASS HTML OTHER SOURCE extension
  JavaFileObject:FileObject Kind
  OptionChecker
@@ -4413,12 +4413,12 @@ javax/xml/validation
  Validator
  ValidatorHandler:org/xml/sax/ContentHandler
 javax/xml/xpath
- XPath
+ XPath evaluateExpression(Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Class;) evaluateExpression(Ljava/lang/String;Lorg/xml/sax/InputSource;Ljava/lang/Class;)
  XPathConstants BOOLEAN DOM_OBJECT_MODEL NODE NODESET NUMBER STRING
  XPathEvaluationResult XPathResultType
  XPathEvaluationResult$XPathResultType:java/lang/Enum ANY BOOLEAN NODE NODESET NUMBER STRING
  XPathException:java/lang/Exception
- XPathExpression
+ XPathExpression evaluateExpression(Ljava/lang/Object;Ljava/lang/Class;) evaluateExpression(Lorg/xml/sax/InputSource;Ljava/lang/Class;)
  XPathExpressionException:XPathException
  XPathFactory DEFAULT_OBJECT_MODEL_URI DEFAULT_PROPERTY_NAME
  XPathFactoryConfigurationException:XPathException

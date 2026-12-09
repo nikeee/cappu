@@ -9594,8 +9594,8 @@ func supertypeSignatures(classFile *ClassFile) ([]string, bool) {
 // above it declares a method of that name and parameters a subclass inherits,
 // as far as the siblings read them. Of a type of the JDK's, its supertypes
 // are known (jdkNames), not their type arguments: it reaches the method where
-// it or one of them is a generic type that declares a method of the name and
-// erased parameters (genericJDKMethods), `Comparable` above `Calendar` for
+// it or one of them declares a method of the name and erased parameters that
+// takes a type variable (jdknames.txt lists them), `Comparable` above `Calendar` for
 // `compareTo(Calendar)`, `Comparator<Order>` for `compare(Order, Order)`;
 // `Number` and `RuntimeException` reach nothing, nor does `Supplier<String>`
 // a `handle(String)`. A library's type is taken to reach it where it or its
@@ -9685,28 +9685,9 @@ func takesTypeVariable(signature string) bool {
 	return false
 }
 
-// genericJDKMethods names generic types of the JDK's, with the methods of
-// theirs that take a type variable, by name and erased parameters: a list of
-// those met, not of all (`Map.putIfAbsent` is not).
-var genericJDKMethods = map[string][]string{
-	"java/lang/Comparable":              {"compareTo(Ljava/lang/Object;)"},
-	"java/util/Comparator":              {"compare(Ljava/lang/Object;Ljava/lang/Object;)"},
-	"java/util/PrimitiveIterator":       {"forEachRemaining(Ljava/lang/Object;)"},
-	"java/util/Spliterator$OfPrimitive": {"tryAdvance(Ljava/lang/Object;)", "forEachRemaining(Ljava/lang/Object;)"},
-	"java/util/function/Function":       {"apply(Ljava/lang/Object;)"},
-	"java/util/function/BiFunction":     {"apply(Ljava/lang/Object;Ljava/lang/Object;)"},
-	"java/util/function/Consumer":       {"accept(Ljava/lang/Object;)"},
-	"java/util/function/BiConsumer":     {"accept(Ljava/lang/Object;Ljava/lang/Object;)"},
-	"java/util/function/Predicate":      {"test(Ljava/lang/Object;)"},
-	"java/util/function/BiPredicate":    {"test(Ljava/lang/Object;Ljava/lang/Object;)"},
-	"java/util/Collection":              {"add(Ljava/lang/Object;)"},
-	"java/util/List":                    {"add(ILjava/lang/Object;)", "set(ILjava/lang/Object;)"},
-	"java/util/Map":                     {"put(Ljava/lang/Object;Ljava/lang/Object;)"},
-}
-
 // reachesGenericJDK reports whether class, of the JDK's, or a type above it
-// is one of genericJDKMethods with a method of that name and parameters
-// (`compareTo(Ljava/lang/Object;)`).
+// declares a method of that name and parameters that takes a type variable
+// (`compareTo(Ljava/lang/Object;)`), as jdknames.txt lists them.
 func reachesGenericJDK(class, method string) bool {
 	seen, next := map[string]bool{}, []string{class}
 	for len(next) > 0 {
@@ -9716,7 +9697,7 @@ func reachesGenericJDK(class, method string) bool {
 			continue
 		}
 		seen[one] = true
-		if slices.Contains(genericJDKMethods[one], method) {
+		if slices.Contains(jdkNames()[one].methods, method) {
 			return true
 		}
 		next = append(next, jdkNames()[one].supers...)

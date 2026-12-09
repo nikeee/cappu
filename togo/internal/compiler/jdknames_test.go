@@ -57,7 +57,7 @@ func jdkNamesFrom(t *testing.T, home string) map[string]jdkClassNames {
 	listed := func(name string) bool {
 		return (strings.HasPrefix(name, "java/") || strings.HasPrefix(name, "javax/") || strings.HasPrefix(name, "org/")) && accessible(name)
 	}
-	own := func(read *ClassFile, into map[string]bool) {
+	own := func(read *ClassFile, into, methods map[string]bool) {
 		for _, field := range read.Fields {
 			if field.Flags&reachable != 0 {
 				into[field.Name] = true
@@ -68,11 +68,17 @@ func jdkNamesFrom(t *testing.T, home string) map[string]jdkClassNames {
 				into[simple] = true
 			}
 		}
+		for _, method := range read.Methods {
+			if method.Flags&reachable != 0 && method.Flags&(accStatic|accBridge|accSynthetic) == 0 && method.Name != "<init>" &&
+				takesTypeVariable(SignatureOf(method.Attributes, read.Pool)) {
+				methods[method.Name+method.Descriptor[:strings.IndexByte(method.Descriptor, ')')+1]] = true
+			}
+		}
 	}
 	// A supertype that is not listed hands its names, and the listed classes
 	// above it, to the class that is.
-	var above func(read *ClassFile, supers, names map[string]bool)
-	above = func(read *ClassFile, supers, names map[string]bool) {
+	var above func(read *ClassFile, supers, names, methods map[string]bool)
+	above = func(read *ClassFile, supers, names, methods map[string]bool) {
 		for _, super := range append([]string{read.SuperClass}, read.Interfaces...) {
 			switch {
 			case super == "" || super == "java/lang/Object":
@@ -81,8 +87,8 @@ func jdkNamesFrom(t *testing.T, home string) map[string]jdkClassNames {
 			case classes[super] == nil:
 				t.Fatalf("%s extends %s, which no jmod holds", read.ThisClass, super)
 			default:
-				own(classes[super], names)
-				above(classes[super], supers, names)
+				own(classes[super], names, methods)
+				above(classes[super], supers, names, methods)
 			}
 		}
 	}
@@ -92,10 +98,10 @@ func jdkNamesFrom(t *testing.T, home string) map[string]jdkClassNames {
 		if !listed(name) {
 			continue
 		}
-		supers, names := map[string]bool{}, map[string]bool{}
-		own(read, names)
-		above(read, supers, names)
-		table[name] = jdkClassNames{supers: sorted(supers), names: sorted(names)}
+		supers, names, methods := map[string]bool{}, map[string]bool{}, map[string]bool{}
+		own(read, names, methods)
+		above(read, supers, names, methods)
+		table[name] = jdkClassNames{supers: sorted(supers), names: sorted(names), methods: sorted(methods)}
 	}
 	return table
 }
@@ -117,7 +123,7 @@ func jdkNamesFile(releases []int, table map[string]jdkClassNames) string {
 			sort.Strings(short)
 			line += ":" + strings.Join(short, ",")
 		}
-		for _, one := range entry.names {
+		for _, one := range append(slices.Clone(entry.names), entry.methods...) {
 			line += " " + one
 		}
 		byPackage[pkg] = append(byPackage[pkg], line)
@@ -166,7 +172,8 @@ func TestJdkNamesAreTheJdks(t *testing.T) {
 		}
 		merged := maps.Clone(jdkNames())
 		for name, entry := range got {
-			merged[name] = jdkClassNames{supers: both(merged[name].supers, entry.supers), names: both(merged[name].names, entry.names)}
+			merged[name] = jdkClassNames{supers: both(merged[name].supers, entry.supers), names: both(merged[name].names, entry.names),
+				methods: both(merged[name].methods, entry.methods)}
 		}
 		if !slices.Contains(releases, release) {
 			releases = append(releases, release)
@@ -187,8 +194,8 @@ func TestJdkNamesAreTheJdks(t *testing.T) {
 				t.Fatalf("jdknames.txt: %s does not extend %s as in JDK %d; run with UPDATE_BASELINES=1", name, one, release)
 			}
 		}
-		for _, one := range entry.names {
-			if !slices.Contains(had.names, one) {
+		for _, one := range append(slices.Clone(entry.names), entry.methods...) {
+			if !slices.Contains(had.names, one) && !slices.Contains(had.methods, one) {
 				t.Fatalf("jdknames.txt: %s does not hand down %s as in JDK %d; run with UPDATE_BASELINES=1", name, one, release)
 			}
 		}
