@@ -1432,9 +1432,10 @@ javax/ or com/sun/ as well), unless it is the class's own: the JDK seldom ends
 the program but through the three above, and where the siblings read it (the
 sweep, a debugger's JDK sources) its call chains would only run into the bound
 and refuse more. That holds for an abstract method of the JDK's as well,
-though a class implementing it may exit. Which classes count is decided before
-the read ones are looked up, so the order of the calls does not change the
-answer. `caughtAround` sees only the method itself: a caller
+though a class implementing it may exit. Which classes count depends on the
+caller, so it is decided before the read ones are looked up, and what is
+followed once is the method a call reaches, not the call: the order of the
+calls does not change the answer. `caughtAround` sees only the method itself: a caller
 that catches RuntimeException around a call of a body refused whole or in part
 swallows the throw just the same, so there the refusal is silent too. When the
 answer is no, the refusal is raised again for

@@ -323,7 +323,7 @@ public class Caught {
 // class's own method in front of an interface's default that exits and a
 // chain as deep into a package of the JDK's, whose calls are taken to return.
 // A class of the JDK's follows the calls into its own nested classes, also
-// after a call into another class has named them.
+// after a call from another class has named them, and the very method it calls.
 func TestDecompileCutsTheWholeTryWhoseFinallyExitsThroughACall(t *testing.T) {
 	shapes := []struct {
 		name, finally string
@@ -335,6 +335,7 @@ func TestDecompileCutsTheWholeTryWhoseFinallyExitsThroughACall(t *testing.T) {
 		{"bySuperDefault", "new ExitsImpl2().bye(code);", true},
 		{"bySpecific", "new ExitsSpecC().m(code);", true},
 		{"byOwn", "new ExitsOwn().bye(code);", false},
+		{"byStatic", "new ExitsR().m(code);", false},
 		{"byAbstract", "closer.close(code);", true},
 		{"nested", "Helper.down(code);", true},
 		{"deep", "l1(code);", true},
@@ -429,6 +430,20 @@ class ExitsSpecBase implements ExitsSpecB {}
 
 class ExitsSpecC extends ExitsSpecBase implements ExitsSpecA {}
 
+interface ExitsP {
+  static void m(int c) {
+    System.exit(c);
+  }
+}
+
+interface ExitsQ {
+  default void m(int c) {
+    System.out.println("q " + c);
+  }
+}
+
+class ExitsR implements ExitsP, ExitsQ {}
+
 abstract class ExitsCloser {
   abstract void close(int c);
 }
@@ -445,7 +460,7 @@ public class Own {
   static int code = 3;
   public static class Inner {
     public static void x(int c) { System.out.println("x " + c); }
-    static void y(int c) { System.out.println("y " + c); System.exit(c); }
+    public static void y(int c) { System.out.println("y " + c); System.exit(c); }
   }
   public static void run(int k) {
     if (k < 0) return;
@@ -467,7 +482,10 @@ public class Own {
 `,
 		"Helper.java": `package acme;
 public class Helper {
-  public static void h(int c) { sun.cappu.Own.Inner.x(c); }
+  public static void h(int c) {
+    sun.cappu.Own.Inner.x(c);
+    if (c > 100) sun.cappu.Own.Inner.y(c);
+  }
 }
 `,
 		"Deep.java": `package sun.cappu;
@@ -525,5 +543,26 @@ func TestDecompileCutsOnlyTheInnerOfTwoTriesAtOnePc(t *testing.T) {
 	wantText(t, source, "-200;", "part not decompiled")
 	if strings.Contains(source, "-100;") {
 		t.Errorf("the handler that catches the part is written:\n%s", source)
+	}
+}
+
+// The JDK's classes are those of java/, jdk/ and sun/, and of the packages of
+// its table; a library may live under javax/ or com/sun/ as well (#96).
+func TestJdkClassIsTheJdksPackages(t *testing.T) {
+	for name, want := range map[string]bool{
+		"java/lang/String":                 true,
+		"jdk/internal/misc/Unsafe":         true,
+		"sun/nio/ch/Net":                   true,
+		"javax/swing/JFrame":               true,
+		"org/w3c/dom/Node":                 true,
+		"javax/servlet/Servlet":            false,
+		"javax/annotation/Nullable":        false,
+		"com/sun/jna/Native":               false,
+		"Foo":                              false,
+		"javax/annotation/processing/Junk": true,
+	} {
+		if got := jdkClass(name); got != want {
+			t.Errorf("jdkClass(%q) = %v, want %v", name, got, want)
+		}
 	}
 }

@@ -324,7 +324,7 @@ func (d *bodyDecompiler) exitsTheProgram(instructions []Instruction) bool {
 const exitCalls = 4
 
 // exits is exitsTheProgram for the instructions of a method of classFile.
-// seen are the calls already followed, read the classes the siblings were
+// seen are the methods already followed, read the classes the siblings were
 // asked for, nil for one they do not have.
 func exits(classFile *ClassFile, instructions []Instruction, depth int, seen map[MemberRef]bool, read map[string]*ClassFile) bool {
 	for _, one := range instructions {
@@ -339,11 +339,14 @@ func exits(classFile *ClassFile, instructions []Instruction, depth int, seen map
 			target.Owner == "java/lang/Runtime" && (target.Name == "exit" || target.Name == "halt") {
 			return true
 		}
-		if seen[target] {
-			continue
-		}
-		seen[target] = true
 		for _, called := range calledMethods(classFile, target, read) {
+			// Which methods a call reaches depends on the caller (followedClass),
+			// so what is followed once is the method, not the call.
+			method := MemberRef{Owner: called.declaring.ThisClass, Name: called.method.Name, Descriptor: called.method.Descriptor}
+			if seen[method] {
+				continue
+			}
+			seen[method] = true
 			if depth == 0 || called.method.Flags&accAbstract != 0 {
 				return true
 			}
