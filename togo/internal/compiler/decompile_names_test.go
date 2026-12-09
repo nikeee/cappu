@@ -699,3 +699,41 @@ func TestDecompileQualifiesAStaticFieldALocalOfItsNameShadows(t *testing.T) {
 	wantNoText(t, source, "Shadow$1.count")
 	wantText(t, sources["Made$1"], "factory = Made$1.factory;")
 }
+
+// An inner class reads the instance the class around it was created against
+// through that class's own field: `this.this$1.this$0`, which source wrote
+// `Chain.this` - or left out, as for `v` here. Written nested, that is what it
+// reads as, in a class nested twice and in an anonymous class inside one, and
+// outwards through as many classes as there are.
+func TestDecompileReadsTheInstanceOfTheClassAroundTheClassAround(t *testing.T) {
+	source := roundTrip(t, "Chain", `public class Chain {
+  int v = 7;
+  class Mid {
+    int w = 2;
+    class In {
+      int get() { return v + w; }
+    }
+    Runnable run() {
+      return new Runnable() {
+        public void run() { System.out.println(v * w); }
+      };
+    }
+    class Deep {
+      int d = 3;
+      Runnable run() {
+        return new Runnable() {
+          public void run() { System.out.println(v * 100 + w * 10 + d); }
+        };
+      }
+    }
+  }
+  public static void main(String[] args) {
+    Chain.Mid mid = new Chain().new Mid();
+    System.out.println(mid.new In().get());
+    mid.run().run();
+    mid.new Deep().run().run();
+  }
+}
+`)
+	wantNoText(t, source, "this$", "cappu:")
+}

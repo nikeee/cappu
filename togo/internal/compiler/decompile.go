@@ -5489,6 +5489,40 @@ func (d *bodyDecompiler) anonymousBody(
 		}
 		return match
 	})
+	// Read through the instance of the class around, the instance that class
+	// was created against is the one of the class around it in turn:
+	// `Chain.Mid.this.this$0` is `Chain.this`, outwards as far as the classes
+	// have names.
+	for field, name := range names {
+		if !strings.HasPrefix(field, "this$") {
+			continue
+		}
+		for from := d.classFile; ; {
+			cut := strings.LastIndex(from.ThisClass, "$")
+			if cut < 0 {
+				break
+			}
+			around := from.ThisClass[:cut]
+			enclosing, ok := enclosingField(from)
+			if !ok || namedForAMethod.MatchString(around[strings.LastIndexAny(around, "/$")+1:]) {
+				break
+			}
+			read, written := name+"."+enclosing.Name, typeName(around, d.scope())+".this"
+			through := standaloneName(read)
+			if !through.MatchString(body) {
+				break
+			}
+			for through.MatchString(body) {
+				body = through.ReplaceAllStringFunc(body, func(match string) string {
+					return strings.Replace(match, read, written, 1)
+				})
+			}
+			if from, ok = SiblingClass(d.classFile.Siblings, around); !ok {
+				break
+			}
+			name = written
+		}
+	}
 	// A field left over is one the constructor did not explain - except a
 	// capture this class passed on to one inside it, which still reads as this
 	// class's own field and which the pass around this one rewrites, and one
@@ -10902,6 +10936,22 @@ func (d *bodyDecompiler) step(
 			outer := typeName(d.classFile.ThisClass[:strings.LastIndex(d.classFile.ThisClass, "$")], d.scope())
 			d.push(expr{Text: outer + ".this", Prec: precPrimary, Type: outer})
 			return nil
+		}
+		// Read through the instance of a class around this one, the instance
+		// that class was created against is the one of the class around it:
+		// `Outer.Inner.this.this$0` is `Outer.this`, which a class named for
+		// the method it sits in has no name for.
+		if cut := strings.LastIndex(field.Owner, "$"); cut > 0 && strings.HasPrefix(field.Name, "this$") &&
+			target.Text == typeName(field.Owner, d.scope())+".this" {
+			name := field.Owner[:cut]
+			if owner, ok := SiblingClass(d.classFile.Siblings, field.Owner); ok &&
+				!namedForAMethod.MatchString(name[strings.LastIndexAny(name, "/$")+1:]) {
+				if enclosing, ok := enclosingField(owner); ok && field.Name == enclosing.Name {
+					outer := typeName(name, d.scope())
+					d.push(expr{Text: outer + ".this", Prec: precPrimary, Type: outer})
+					return nil
+				}
+			}
 		}
 		// A variable whose type is still open is of the class the field read
 		// from it belongs to.
