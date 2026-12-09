@@ -311,266 +311,6 @@ public class Caught {
 	}
 }
 
-// javac refuses a clause for a checked exception the body of its `try` cannot
-// throw, and the throw a part is written as is unchecked: a cut that takes
-// the last call that throws it takes the whole `try` (#96). Cut are the
-// `try` whose body is the part alone, whose rest calls only what throws
-// nothing, or something else, the one whose two parts are its only throwers,
-// the one whose rest throws only into a `try` of its own that catches it, or
-// calls a method two interfaces declare and only one of them with the
-// exception, the one with a thrower only in front of it, and a multi-catch
-// one of whose classes nothing else throws. A part stays where a call outside
-// it throws a subclass or a superclass of the clause's class, or calls what
-// the siblings do not read, where a `throw new` throws it, and in a `try`
-// that catches only an unchecked exception, an error, or a class neither the
-// siblings nor the JDK's table know.
-func TestDecompileCutsTheWholeTryThatNoLongerThrowsWhatItCatches(t *testing.T) {
-	source := roundTrip(t, "Thrown", `import java.io.FileReader;
-import java.io.IOException;
-public class Thrown {
-  static class Base extends Exception {}
-  static class Sub extends Base {}
-  static class Other extends Exception {}
-  static class Bad extends IllegalStateException {}
-  static class Fatal extends Error {}
-  interface Throws { int m() throws Base; }
-  interface Quiet { int m(); }
-  static abstract class Both implements Throws, Quiet {}
-  static int plain(int v) { return v + 1; }
-  static int base(int v) throws Base { if (v < 0) throw new Base(); return v; }
-  static int sub(int v) throws Sub { if (v < 0) throw new Sub(); return v; }
-  static int other(int v) throws Other { if (v < 0) throw new Other(); return v; }
-  static int only(String p) {
-    if (p == null) return -1;
-    int r = 0;
-    try {
-      if (p.length() > 2) {
-        class R { int r(String s) throws IOException { if (s.isEmpty()) throw new IOException(); return 5; } }
-        r = new R().r(p);
-      }
-    } catch (IOException e) {
-      r = -201;
-    }
-    return r;
-  }
-  static int quiet(int v) {
-    if (v < -100) return -1;
-    int r = 0;
-    try {
-      if (v > 2) {
-        class Q { int q(int x) throws Base { return base(x); } }
-        r = new Q().q(v);
-      }
-      r = plain(r);
-    } catch (Base e) {
-      r = -202;
-    }
-    return r;
-  }
-  static int unrelated(int v) {
-    if (v < -100) return -1;
-    int r = 0;
-    try {
-      if (v > 2) {
-        class U { int u(int x) throws Base { return base(x); } }
-        r = new U().u(v);
-      }
-      r = other(r);
-    } catch (Base e) {
-      r = -203;
-    } catch (Other e) {
-      r = 1;
-    }
-    return r;
-  }
-  static int subclass(int v) {
-    if (v < -100) return -1;
-    int r = 0;
-    try {
-      if (v > 2) {
-        class S { int s(int x) throws Base { return base(x); } }
-        r = new S().s(v);
-      }
-      r = sub(r);
-    } catch (Base e) {
-      r = -204;
-    }
-    return r;
-  }
-  static int superclass(int v) {
-    if (v < -100) return -1;
-    int r = 0;
-    try {
-      if (v > 2) {
-        class P { int p(int x) throws Sub { return sub(x); } }
-        r = new P().p(v);
-      }
-      r = base(r);
-    } catch (Sub e) {
-      r = -205;
-    } catch (Base e) {
-      r = 2;
-    }
-    return r;
-  }
-  static int unread(String p) {
-    if (p == null) return -1;
-    int r = 0;
-    try {
-      if (p.length() > 2) {
-        class F { int f(String s) throws IOException { if (s.isEmpty()) throw new IOException(); return 6; } }
-        r = new F().f(p);
-      }
-      new FileReader(p).close();
-    } catch (IOException e) {
-      r = -206;
-    }
-    return r;
-  }
-  static int unchecked(int v) {
-    if (v < -100) return -1;
-    int r = 0;
-    try {
-      if (v > 2) {
-        class B { int b(int x) { if (x > 9) throw new Bad(); return x; } }
-        r = new B().b(v);
-      }
-    } catch (Bad e) {
-      r = -207;
-    }
-    return r;
-  }
-  static int error(int v) {
-    if (v < -100) return -1;
-    int r = 0;
-    try {
-      if (v > 2) {
-        class E { int e(int x) { if (x > 9) throw new Fatal(); return x; } }
-        r = new E().e(v);
-      }
-    } catch (Fatal e) {
-      r = -209;
-    }
-    return r;
-  }
-  static int twice(int v) {
-    if (v < -100) return -1;
-    int r = 0;
-    try {
-      if (v > 2) {
-        class T1 { int t(int x) throws Base { return base(x); } }
-        r = new T1().t(v);
-      }
-      if (v > 3) {
-        class T2 { int t(int x) throws Base { return base(x); } }
-        r = new T2().t(v);
-      }
-    } catch (Base e) {
-      r = -208;
-    }
-    return r;
-  }
-  static int inner(int v) {
-    if (v < -100) return -1;
-    int r = 0;
-    try {
-      try {
-        r = base(v + r);
-      } catch (Base e) {
-        r = 5;
-      }
-      if (v > 2) {
-        class I { int i(int x) throws Base { return base(x); } }
-        r = new I().i(v);
-      }
-    } catch (Base e) {
-      r = -210;
-    }
-    return r;
-  }
-  static int both(Both b, int v) {
-    if (v < -100) return -1;
-    int r = 0;
-    try {
-      if (v > 2) {
-        class M { int m(int x) throws Base { return base(x); } }
-        r = new M().m(v);
-      }
-      r += b.m();
-    } catch (Base e) {
-      r = -211;
-    }
-    return r;
-  }
-  static int before(int v) throws Base {
-    if (v < -100) return -1;
-    int r = base(v);
-    try {
-      if (v > 2) {
-        class O { int o(int x) throws Base { return base(x); } }
-        r = new O().o(v);
-      }
-    } catch (Base e) {
-      r = -212;
-    }
-    return r;
-  }
-  static int multi(int v) {
-    if (v < -100) return -1;
-    int r = 0;
-    try {
-      if (v > 2) {
-        class U { int u(int x) throws Base { return base(x); } }
-        r = new U().u(v);
-      }
-      r = other(r);
-    } catch (Base | Other e) {
-      r = -213;
-    }
-    return r;
-  }
-  static int thrownNew(int v) {
-    if (v < -100) return -1;
-    int r = 0;
-    try {
-      if (v < -50) throw new Base();
-      if (v > 2) {
-        class N { int n(int x) throws Base { return base(x); } }
-        r = new N().n(v);
-      }
-    } catch (Base e) {
-      r = -214;
-    }
-    return r;
-  }
-  static int unknown(int v) {
-    if (v < -100) return -1;
-    int r = 0;
-    try {
-      if (v > 2) {
-        class K { int k(int x) { return x + 1; } }
-        r = new K().k(v);
-      }
-    } catch (com.sun.jdi.VMDisconnectedException e) {
-      r = -215;
-    }
-    return r;
-  }
-  public static void main(String[] args) throws Exception {
-    System.out.println(only(null) + quiet(-200) + unrelated(-200) + subclass(-200) + superclass(-200)
-        + unread(null) + unchecked(-200) + twice(-200) + error(-200) + inner(-200) + both(null, -200)
-        + before(-200) + multi(-200) + thrownNew(-200) + unknown(-200));
-  }
-}
-`)
-	for _, caught := range []string{"-201;", "-202;", "-203;", "-208;", "-210;", "-211;", "-212;", "-213;"} {
-		if strings.Contains(source, caught) {
-			t.Errorf("a clause nothing written throws for is written (%s):\n%s", caught, source)
-		}
-	}
-	wantText(t, source, "-204;", "-205;", "-206;", "-207;", "-209;", "-214;", "-215;")
-}
-
 // A `finally` that ends the program through a method of another class would
 // let no throw out, the same as one that calls System.exit itself (#96). Each
 // shape sits in a `finally` of its own, so that each check is the only one that
@@ -838,4 +578,106 @@ func TestJdkClassIsTheJdksPackages(t *testing.T) {
 			t.Errorf("jdkClass(%q) = %v, want %v", name, got, want)
 		}
 	}
+}
+
+// javac refuses a clause for a checked exception the body of its `try` cannot
+// throw, and the throw a part is written as is unchecked: where the part held
+// the only call that throws it (#96), the part throws each class the tries
+// around it catch in an `if (false)` as well, which javac counts and compiles
+// to nothing. The try stays, with every clause: around the part alone, around
+// it and a call that throws nothing or something else, a multi-catch, a
+// clause an inner try's rethrow reaches, and nested tries both catching it.
+func TestDecompileKeepsTheClausesOfATryAroundAPart(t *testing.T) {
+	source := roundTrip(t, "Thrown", `import java.io.IOException;
+public class Thrown {
+  static class Base extends Exception {}
+  static class Other extends Exception {}
+  static int plain(int v) { return v + 1; }
+  static int base(int v) throws Base { if (v < 0) throw new Base(); return v; }
+  static int other(int v) throws Other { if (v < 0) throw new Other(); return v; }
+  static int only(String p) {
+    if (p == null) return -1;
+    int r = 0;
+    try {
+      if (p.length() > 2) {
+        class R { int r(String s) throws IOException { if (s.isEmpty()) throw new IOException(); return 5; } }
+        r = new R().r(p);
+      }
+    } catch (IOException e) {
+      r = -201;
+    }
+    return r;
+  }
+  static int quiet(int v) {
+    if (v < -100) return -1;
+    int r = 0;
+    try {
+      if (v > 2) {
+        class Q { int q(int x) throws Base { return base(x); } }
+        r = new Q().q(v);
+      }
+      r = plain(r);
+    } catch (Base e) {
+      r = -202;
+    }
+    return r;
+  }
+  static int multi(int v) {
+    if (v < -100) return -1;
+    int r = 0;
+    try {
+      if (v > 2) {
+        class U { int u(int x) throws Base { return base(x); } }
+        r = new U().u(v);
+      }
+      r = other(r);
+    } catch (Other | Base e) {
+      r = -203;
+    }
+    return r;
+  }
+  static int rethrown(int v) {
+    if (v < -100) return -1;
+    int r = 0;
+    try {
+      try {
+        r = base(v + r);
+      } catch (Base e) {
+        r = 5;
+        throw e;
+      }
+      if (v > 2) {
+        class I { int i(int x) throws Base { return base(x); } }
+        r = new I().i(v);
+      }
+    } catch (Base e) {
+      r = -204;
+    }
+    return r;
+  }
+  static int nested(int v) {
+    if (v < -100) return -1;
+    int r = 0;
+    try {
+      try {
+        if (v > 2) {
+          class N { int n(int x) throws Base { return base(x); } }
+          r = new N().n(v);
+        }
+      } catch (Base e) {
+        r = -205;
+      }
+      r = base(r);
+    } catch (Base e) {
+      r = -206;
+    }
+    return r;
+  }
+  public static void main(String[] args) {
+    System.out.println(only(null) + quiet(-200) + multi(-200) + rethrown(-200) + nested(-200));
+  }
+}
+`)
+	wantText(t, source, "if (false) throw (IOException) null;", "if (false) throw (Thrown.Base) null;",
+		"if (false) throw (Thrown.Other) null;", "-201;", "-202;", "-203;", "-204;", "-205;", "-206;")
 }
