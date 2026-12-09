@@ -465,6 +465,54 @@ public class S7 extends Mid7 implements java.util.function.Supplier<String> {
   String m(String s) { return "s7"; }
   public String get() { return "s"; }
 }
+`, "W.java": `interface Named extends java.util.function.Supplier<String> {}
+interface Handler<T> { void handle(T t); }
+public class W implements Named, Handler<String> {
+  public String get() { return "w"; }
+  public void handle(String s) {}
+}
+`, "MidX.java": `package q;
+public class MidX extends p.PVC<String> {}
+`, "PX.java": `package p;
+interface GX<T> { String m(T t); }
+public class PX extends q.MidX implements GX<String> { public String m(String s) { return "x" + s; } }
+`, "Base8.java": `package p;
+public abstract class Base8<T> { protected abstract String m(T t); }
+`, "Mid8.java": `package q;
+public class Mid8 extends p.Base8<String> { protected String m(String s) { return "mid"; } }
+`, "S8.java": `public class S8 extends q.Mid8 implements java.util.function.Supplier<String> {
+  protected String m(String s) { return "s8"; }
+  public String get() { return "s"; }
+}
+`, "LibF.java": `public interface LibF<T> { int run(T t); }
+`, "LibUser.java": `interface LP extends LibF<LibUser> {}
+public class LibUser implements LP, java.util.function.Supplier<String> {
+  public int run(LibUser u) { return 1; }
+  public String get() { return "u"; }
+}
+`, "LibArr.java": `interface LQ extends LibF<String[][]> {}
+public class LibArr implements LQ, java.util.function.Supplier<String> {
+  public int run(String[][] s) { return 2; }
+  public String get() { return "a"; }
+}
+`, "PI.java": `public class PI implements java.util.PrimitiveIterator.OfInt, java.util.function.Supplier<String> {
+  public int nextInt() { return 0; }
+  public boolean hasNext() { return false; }
+  public void forEachRemaining(java.util.function.IntConsumer c) {}
+  public String get() { return "p"; }
+}
+`, "SpInt2.java": `import java.util.Spliterator;
+import java.util.function.*;
+public class SpInt2 extends java.util.Spliterators.AbstractIntSpliterator implements Supplier<String> {
+  SpInt2() { super(0, 0); }
+  public boolean tryAdvance(IntConsumer c) { return false; }
+  public void forEachRemaining(IntConsumer c) {}
+  public String get() { return "s"; }
+}
+`, "MyB.java": `public class MyB extends javax.script.SimpleBindings implements java.util.function.Supplier<String> {
+  public Object put(String k, Object v) { return v; }
+  public String get() { return "b"; }
+}
 `, "PVC.java": `package p;
 public class PVC<C> { String m(C c) { return "pvc"; } }
 `, "PVY.java": `package q;
@@ -509,10 +557,14 @@ public class PVY extends Mid implements G<String> { public String m(String s) { 
 	// (javac writes the bridge), also behind a sibling without a signature,
 	// and Number has none. A type argument a sibling hands on names the class
 	// the bridge narrows to, or an array of it, by its whole name (Leo, not
-	// eo). A plain interface's `m(String)` is not generic: it asks for the
-	// bridge to PVB's raw m(Object). Calendar's compareTo takes one parameter,
-	// not Cmp's two, and of another package a package-private m(C) is not
-	// inherited: neither keeps the bridge out. Of the same package it is.
+	// eo) - of a library's type, LibF read nowhere; one of the JDK's reaches
+	// a method of its name and parameters only, Supplier<String> no
+	// handle(String). A plain interface's `m(String)` is not generic: it asks
+	// for the bridge to PVB's raw m(Object). Calendar's compareTo takes one
+	// parameter, not Cmp's two, and a package-private m(C) is not inherited
+	// from another package, also through a class of another package between
+	// (PX): neither keeps the bridge out. Of the same package it is, and a
+	// protected one of any.
 	for _, one := range []struct {
 		name    string
 		written bool
@@ -522,10 +574,19 @@ public class PVY extends Mid implements G<String> { public String m(String s) { 
 		{"MyNumber", true, "compareTo(Object"}, {"Arr", false, "apply(Object"}, {"Ord", false, "compare(Object"},
 		{"D6", false, "compareTo(Object"}, {"PVX", true, "m(String"}, {"Leo", false, "apply(Object"},
 		{"Two", true, "compareTo(Object arg0, Object"}, {"q/PVY", true, "m(Object"},
-		{"S7", false, "m(Object"},
+		{"S7", false, "m(Object"}, {"W", true, "handle(Object"}, {"p/PX", true, "m(Object"}, {"S8", false, "m(Object"},
+		{"LibUser", false, "run(Object"}, {"LibArr", false, "run(Object"}, {"PI", false, "forEachRemaining(Object"},
+		{"SpInt2", false, "forEachRemaining(Object"}, {"MyB", false, "put(Object"},
 	} {
 		at = filepath.Join(classes, filepath.FromSlash(one.name)+".class")
-		if text, err = DecompileWith(readFile(t, at), SiblingsBeside(at, one.name)); err != nil {
+		beside := SiblingsBeside(at, one.name)
+		library := func(binary string) ([]byte, bool) {
+			if binary == "LibF" {
+				return nil, false
+			}
+			return beside(binary)
+		}
+		if text, err = DecompileWith(readFile(t, at), library); err != nil {
 			t.Fatal(err)
 		}
 		if strings.Contains(text, one.bridge) != one.written {

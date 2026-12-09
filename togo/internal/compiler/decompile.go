@@ -9480,34 +9480,43 @@ func supertypeSignatures(classFile *ClassFile) ([]string, bool) {
 
 // declaresAbove reports whether supertype, a class type signature, or a type
 // above it declares a method of that name and parameters a subclass inherits,
-// as far as the siblings read them. A type they do not read is taken to reach
-// it where its type arguments name a class the bridge narrows a parameter to
-// (an element's class for an array): what a type extends with type arguments
-// is mostly about itself, `Comparator<Order>` for `compare(Order, Order)`. So
-// is a library's type where it names that class itself. Of a plain type of
-// the JDK's, its supertypes are known (jdkNames), not their type arguments:
-// it reaches the method where one of them is a generic type that declares a
-// method of the name and erased parameters (genericJDKMethods), `Comparable`
-// above `Calendar` for `compareTo(Calendar)`, `Spliterator.OfPrimitive` above
-// `Spliterator.OfInt` for `tryAdvance(IntConsumer)`; `Number` and
-// `RuntimeException` reach nothing. A package-private method of a class in
-// another package is not inherited and reaches nothing either.
+// as far as the siblings read them. Of a type of the JDK's, its supertypes
+// are known (jdkNames), not their type arguments: it reaches the method where
+// it or one of them is a generic type that declares a method of the name and
+// erased parameters (genericJDKMethods), `Comparable` above `Calendar` for
+// `compareTo(Calendar)`, `Comparator<Order>` for `compare(Order, Order)`;
+// `Number` and `RuntimeException` reach nothing, nor does `Supplier<String>`
+// a `handle(String)`. A library's type is taken to reach it where it or its
+// type arguments name a class the bridge narrows a parameter to (an element's
+// class for an array): what a type extends with type arguments is mostly
+// about itself. A package-private method is inherited only through classes
+// of the class's own package, all the way up to the one declaring it.
 func declaresAbove(classFile *ClassFile, supertype, name, parameters string, narrowed map[string]bool) bool {
-	seen, next := map[string]bool{}, []string{supertype}
+	type step struct {
+		signature string
+		inPackage bool
+	}
+	pkg := packageOf(classFile.ThisClass)
+	inPackage := func(signature string) bool {
+		erased, ok := classSignatureErasure(signature)
+		return ok && packageOf(erased) == pkg
+	}
+	seen, next := map[string]bool{}, []step{{supertype, inPackage(supertype)}}
 	for len(next) > 0 {
 		one := next[0]
 		next = next[1:]
-		erased, ok := classSignatureErasure(one)
-		if !ok || seen[one] {
+		erased, ok := classSignatureErasure(one.signature)
+		if !ok || seen[one.signature] {
 			continue
 		}
-		seen[one] = true
+		seen[one.signature] = true
 		read, ok := SiblingClass(classFile.Siblings, erased)
 		if !ok {
-			_, jdk := jdkNames()[erased]
-			if (!jdk || strings.Contains(one, "<")) &&
-				slices.ContainsFunc(signatureClasses(one), func(class string) bool { return narrowed[class] }) ||
-				jdk && reachesGenericJDK(erased, name+parameters) {
+			if _, jdk := jdkNames()[erased]; jdk {
+				if reachesGenericJDK(erased, name+parameters) {
+					return true
+				}
+			} else if slices.ContainsFunc(signatureClasses(one.signature), func(class string) bool { return narrowed[class] }) {
 				return true
 			}
 			continue
@@ -9515,7 +9524,7 @@ func declaresAbove(classFile *ClassFile, supertype, name, parameters string, nar
 		if slices.ContainsFunc(read.Methods, func(m Member) bool {
 			return m.Flags&(accPrivate|accStatic) == 0 && m.Name == name && strings.HasPrefix(m.Descriptor, parameters) &&
 				takesTypeVariable(SignatureOf(m.Attributes, read.Pool)) &&
-				(m.Flags&(accPublic|accProtected) != 0 || packageOf(erased) == packageOf(classFile.ThisClass))
+				(m.Flags&(accPublic|accProtected) != 0 || one.inPackage)
 		}) {
 			return true
 		}
@@ -9523,7 +9532,9 @@ func declaresAbove(classFile *ClassFile, supertype, name, parameters string, nar
 		if !ok {
 			return true
 		}
-		next = append(next, above...)
+		for _, signature := range above {
+			next = append(next, step{signature, one.inPackage && inPackage(signature)})
+		}
 	}
 	return false
 }
@@ -9563,14 +9574,22 @@ func takesTypeVariable(signature string) bool {
 }
 
 // genericJDKMethods names generic types of the JDK's, with the methods of
-// theirs that take a type variable, by name and erased parameters, which a
-// plain type of the JDK's extends with type arguments: a list of those met,
-// not of all (`Map.put` is not).
+// theirs that take a type variable, by name and erased parameters: a list of
+// those met, not of all (`Map.putIfAbsent` is not).
 var genericJDKMethods = map[string][]string{
 	"java/lang/Comparable":              {"compareTo(Ljava/lang/Object;)"},
 	"java/util/Comparator":              {"compare(Ljava/lang/Object;Ljava/lang/Object;)"},
 	"java/util/PrimitiveIterator":       {"forEachRemaining(Ljava/lang/Object;)"},
 	"java/util/Spliterator$OfPrimitive": {"tryAdvance(Ljava/lang/Object;)", "forEachRemaining(Ljava/lang/Object;)"},
+	"java/util/function/Function":       {"apply(Ljava/lang/Object;)"},
+	"java/util/function/BiFunction":     {"apply(Ljava/lang/Object;Ljava/lang/Object;)"},
+	"java/util/function/Consumer":       {"accept(Ljava/lang/Object;)"},
+	"java/util/function/BiConsumer":     {"accept(Ljava/lang/Object;Ljava/lang/Object;)"},
+	"java/util/function/Predicate":      {"test(Ljava/lang/Object;)"},
+	"java/util/function/BiPredicate":    {"test(Ljava/lang/Object;Ljava/lang/Object;)"},
+	"java/util/Collection":              {"add(Ljava/lang/Object;)"},
+	"java/util/List":                    {"add(ILjava/lang/Object;)", "set(ILjava/lang/Object;)"},
+	"java/util/Map":                     {"put(Ljava/lang/Object;Ljava/lang/Object;)"},
 }
 
 // reachesGenericJDK reports whether class, of the JDK's, or a type above it
