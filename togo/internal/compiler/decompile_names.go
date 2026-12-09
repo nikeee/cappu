@@ -27,7 +27,7 @@ import (
 // writes records that the text of the file holds the body of other too, so
 // that what is in scope there is looked at as well.
 func (classFile *ClassFile) writes(other *ClassFile) {
-	other.written = classFile.written
+	other.written, other.around = classFile.written, classFile
 	if classFile.written != nil {
 		*classFile.written = append(*classFile.written, other)
 	}

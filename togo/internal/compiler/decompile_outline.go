@@ -200,7 +200,7 @@ func DecompileMember(b []byte, siblings Siblings, member string) (string, error)
 	if err != nil {
 		return "", err
 	}
-	classFile.written = &[]*ClassFile{classFile}
+	classFile.written, classFile.around = &[]*ClassFile{classFile}, nil
 	var lines []string
 	if slash := strings.LastIndex(classFile.ThisClass, "/"); slash > 0 {
 		lines = append(lines, "package "+internalToJava(classFile.ThisClass[:slash])+";", "")

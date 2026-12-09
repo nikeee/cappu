@@ -760,9 +760,10 @@ func TestDecompileReadsTheInstanceOfTheClassAroundTheClassAround(t *testing.T) {
 
 // `Outer.this` names the instance only where the text is written inside
 // Outer: a class decompiled on its own is inside nothing, and keeps reading
-// through the field it declares. A top-level class with a `$` in its name has
-// a name to be written inside by, and a field source named like javac's is
-// read as it is.
+// through the field it declares, and the classes written in it are inside it
+// alone, whatever their names say. A top-level class with a `$` in its name,
+// `$$` too, has a name to be written inside by, and a field source named like
+// javac's is read as it is.
 func TestDecompileReadsTheInstanceOfTheClassAroundOnlyInsideIt(t *testing.T) {
 	if !hasTool("javac") {
 		t.Skip("no JDK (javac)")
@@ -782,9 +783,32 @@ func TestDecompileReadsTheInstanceOfTheClassAroundOnlyInsideIt(t *testing.T) {
 	}
 	wantNoText(t, got, "Loc.this")
 	compileWithJavacOn(t, filepath.Join(t.TempDir(), "again"), "Loc$1Local", got, classes)
+	classes, _ = decompileProgram(t, map[string]string{"Chain.java": `public class Chain {
+  int v = 7;
+  class Mid {
+    Runnable mid() { return new Runnable() { public void run() { System.out.println(v); } }; }
+    class Deep {
+      Runnable run() { return new Runnable() { public void run() { System.out.println(v); } }; }
+    }
+  }
+}
+`})
+	at = filepath.Join(classes, "Chain$Mid.class")
+	if got, err = DecompileWith(readFile(t, at), SiblingsBeside(at, "Chain$Mid")); err != nil {
+		t.Fatal(err)
+	}
+	wantNoText(t, got, "Chain.this")
+	compileWithJavacOn(t, filepath.Join(t.TempDir(), "again"), "Chain$Mid", got, classes)
 	sources := roundTripWith(t, "Run", map[string]string{"Top$1.java": `public class Top$1 {
   int f = 3;
   public class In { public class Deep { public int g() { return f * 2; } } }
+}
+`, "A$$B.java": `public class A$$B {
+  int f = 5;
+  public class C {
+    public class D { public int g() { return f + 1; } }
+    public Runnable r() { return new Runnable() { public void run() { System.out.println(f * 3); } }; }
+  }
 }
 `, "Src.java": `public class Src {
   int v = 9;
@@ -797,10 +821,13 @@ func TestDecompileReadsTheInstanceOfTheClassAroundOnlyInsideIt(t *testing.T) {
   public static void main(String[] args) {
     System.out.println(new Top$1().new In().new Deep().g());
     System.out.println(new Src().new Mid().new In().g());
+    System.out.println(new A$$B().new C().new D().g());
+    new A$$B().new C().r().run();
   }
 }
-`}, "Top$1")
+`}, "Top$1", "A$$B")
 	wantText(t, sources["Top$1"], "Top$1.this.f")
+	wantText(t, sources["A$$B"], "A$$B.this.f + 1", "A$$B.this.f * 3")
 }
 
 // A nested class reaches what only the class around it may - a protected

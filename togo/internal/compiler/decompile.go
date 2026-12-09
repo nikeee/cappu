@@ -5566,12 +5566,17 @@ func (d *bodyDecompiler) anonymousBody(
 }
 
 // writtenInside reports whether the text of this class is written inside the
-// class binary, so that `Name.this` names its instance: the class is nested
-// in it in the file, which a class decompiled on its own - `Chain$Mid.class`
-// - is in nothing.
+// class binary, so that `Name.this` names its instance: one of the classes
+// whose texts hold it, going out, is binary. A class decompiled on its own -
+// `Chain$Mid.class` - is inside none, and a class written in it only inside
+// it, whatever the names say.
 func (d *bodyDecompiler) writtenInside(binary string) bool {
-	around := sourceTypeText(strings.ReplaceAll(binary, "/", "."), nestingScope(d.classFile))
-	return strings.HasPrefix(selfOf(d.classFile)+".", around+".")
+	for around := d.classFile.around; around != nil; around = around.around {
+		if around.ThisClass == binary {
+			return true
+		}
+	}
+	return false
 }
 
 // accessorName matches the static method javac writes so that a nested class
@@ -13036,7 +13041,7 @@ func classHead(classFile *ClassFile, components []decompiledRecordComponent, not
 
 // DecompileClass renders one class as (unformatted) Java source.
 func DecompileClass(classFile *ClassFile) (string, error) {
-	classFile.written = &[]*ClassFile{classFile}
+	classFile.written, classFile.around = &[]*ClassFile{classFile}, nil
 	text, _, err := decompileClassAt(classFile, 0)
 	if err != nil {
 		return "", err

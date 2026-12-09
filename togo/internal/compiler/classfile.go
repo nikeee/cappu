@@ -145,6 +145,10 @@ type ClassFile struct {
 	// class at its top, the ones it declares and the anonymous ones read back
 	// where they were created. All of them share the list.
 	written *[]*ClassFile
+	// around is the class whose text holds this one's, set with written: the
+	// class that declares it, or the one whose body creates it. The class at
+	// the top of the file has none.
+	around *ClassFile
 	// roots is what qualifiers read, kept.
 	roots map[string]bool
 	// widened are the private classes of the file being written that are

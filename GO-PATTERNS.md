@@ -1480,6 +1480,13 @@ method's parameters and its overloads, and a `super` call is
 `Outer.super.m()` where the instance handed over is `Outer.this`. Anything
 else, an increment (`access$008`), stays a call.
 
+Where a class's text sits is what `writes` records (`around`: the class
+that declares it, or the one whose body creates it), not what its names say:
+a class decompiled on its own (`Chain$Mid.class`) is inside nothing, the
+classes written in it inside it alone, and a top-level `A$$B` has no
+nesting to read off its name. `Outer.this` is written only inside Outer
+(`writtenInside`).
+
 The same bar holds for any rule that writes what used to be refused, since
 the bodies it lets through bring every gap they hold into the sweep. A null
 argument to a method of a call's result is written with the receiver cast to
