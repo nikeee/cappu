@@ -3069,6 +3069,49 @@ func TestDecompileCastsASignaturePolymorphicCall(t *testing.T) {
 	}
 }
 
+// MethodHandle's linkTo methods are signature-polymorphic too (JVMS 2.9.3: of
+// MethodHandle, native, variable arity over one Object[]), though only
+// java.lang.invoke may call them; without the cast javac takes the call for
+// one that returns Object.
+func TestDecompileCastsALinkToCall(t *testing.T) {
+	if !hasTool("javac") {
+		t.Skip("no JDK (javac)")
+	}
+	compile := func(dir, source string) string {
+		t.Helper()
+		at := filepath.Join(dir, "src", "java", "lang", "invoke")
+		if err := os.MkdirAll(at, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(at, "Linker.java"), []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out := filepath.Join(dir, "classes")
+		args := []string{"--patch-module", "java.base=" + filepath.Join(dir, "src"), "-d", out, filepath.Join(at, "Linker.java")}
+		if text, err := exec.Command("javac", args...).CombinedOutput(); err != nil {
+			t.Fatalf("javac: %v\n%s\n%s", err, text, source)
+		}
+		return filepath.Join(out, "java", "lang", "invoke", "Linker.class")
+	}
+	dir := t.TempDir()
+	classFile := compile(filepath.Join(dir, "first"), `package java.lang.invoke;
+final class Linker {
+  static boolean linked(Object a, MemberName m) throws Throwable {
+    return (boolean) MethodHandle.linkToStatic(a, m);
+  }
+  static long virtual(Object a, int i, MemberName m) throws Throwable {
+    return (long) MethodHandle.linkToVirtual(a, i, m);
+  }
+}
+`)
+	source, err := Decompile(readFile(t, classFile))
+	if err != nil {
+		t.Fatalf("decompile: %v", err)
+	}
+	wantText(t, source, "return (boolean) MethodHandle.linkToStatic(", "return (long) MethodHandle.linkToVirtual(")
+	compile(filepath.Join(dir, "again"), source)
+}
+
 // A parameter is defined on entry, on every path: reassigned in a branch and
 // read after it, the read is as unambiguous as any other, and not "written in
 // more than one branch".
