@@ -275,9 +275,10 @@ public class Fields {
 // what it extends with type arguments of its own is written too. Not one a
 // supertype written as it is reaches, also beside one written raw: a File's
 // or a Delayed's compareTo is generic still, and so is an enum's interface,
-// and javac writes the bridge. A type the siblings do not read reaches it
-// where it names the type the bridge narrows to (`Delayed`), not otherwise
-// (`Runnable`, `RuntimeException`), and a private method reaches nothing. A
+// and javac writes the bridge. A type of the JDK's the siblings do not read
+// reaches it where a generic type above it declares the method (`Delayed`
+// below Comparable), not otherwise (`Runnable`, `RuntimeException`), and a
+// private method reaches nothing. A
 // bridge to an inherited method calls it virtually, as javac's own bridge in
 // a subclass that overrides it would, and leaves the annotations javac copied
 // onto it. One that hands a parameter on to a wider one of the superclass
@@ -409,6 +410,45 @@ public enum Order implements Pick {
 class Mid2 extends Base2<String> {}
 interface I2<T extends String> { String m(T t); }
 public class Rec extends Mid2 implements I2<String> {}
+`, "SpInt.java": `import java.util.Spliterator;
+import java.util.function.*;
+public class SpInt implements Spliterator.OfInt, Supplier<String> {
+  public boolean tryAdvance(IntConsumer c) { return false; }
+  public Spliterator.OfInt trySplit() { return null; }
+  public long estimateSize() { return 0; }
+  public int characteristics() { return 0; }
+  public String get() { return "s"; }
+}
+`, "MyCal.java": `public class MyCal extends java.util.GregorianCalendar implements java.util.function.Supplier<String> {
+  public int compareTo(java.util.Calendar c) { return 7; }
+  public String get() { return "c"; }
+}
+`, "MyNumber.java": `public class MyNumber extends Number implements Comparable<Number> {
+  public int compareTo(Number o) { return 1; }
+  public int intValue() { return 0; }
+  public long longValue() { return 0; }
+  public float floatValue() { return 0; }
+  public double doubleValue() { return 0; }
+}
+`, "Arr.java": `interface P extends java.util.function.Function<String[], Integer> {}
+public class Arr implements P, java.util.function.Supplier<String> {
+  public Integer apply(String[] s) { return s.length; }
+  public String get() { return "a"; }
+}
+`, "Ord.java": `interface Q<T> extends java.util.Comparator<T> {}
+interface R extends Q<Ord> {}
+public class Ord implements R, java.util.function.Supplier<String> {
+  public int compare(Ord a, Ord b) { return 0; }
+  public String get() { return "o"; }
+}
+`, "D6.java": `class Mid6 extends java.util.Date {}
+public class D6 extends Mid6 implements java.util.function.Supplier<String> {
+  public int compareTo(java.util.Date d) { return 6; }
+  public String get() { return "d"; }
+}
+`, "PVX.java": `class PVB<C> { public String m(C c) { return "pvb" + c; } }
+interface PV { String m(String s); }
+public class PVX extends PVB<String> implements PV {}
 `})
 	at := filepath.Join(classes, "Order.class")
 	text, err := DecompileWith(readFile(t, at), SiblingsBeside(at, "Order"))
@@ -442,4 +482,28 @@ public class Rec extends Mid2 implements I2<String> {}
 		t.Fatal(err)
 	}
 	wantNoText(t, text, "m(String")
+	// Of the JDK's plain types the supertypes are known: Spliterator.OfInt's
+	// tryAdvance and GregorianCalendar's compareTo are generic above them
+	// (javac writes the bridge), also behind a sibling without a signature,
+	// and Number has none. A type argument a sibling hands on names the class
+	// the bridge narrows to, or an array of it. A plain interface's `m(String)`
+	// is not generic: it asks for the bridge to PVB's raw m(Object).
+	for _, one := range []struct {
+		name    string
+		written bool
+		bridge  string
+	}{
+		{"SpInt", false, "tryAdvance(Object"}, {"MyCal", false, "compareTo(Object"},
+		{"MyNumber", true, "compareTo(Object"}, {"Arr", false, "apply(Object"}, {"Ord", false, "compare(Object"},
+		{"D6", false, "compareTo(Object"}, {"PVX", true, "m(String"},
+	} {
+		at = filepath.Join(classes, one.name+".class")
+		if text, err = DecompileWith(readFile(t, at), SiblingsBeside(at, one.name)); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(text, one.bridge) != one.written {
+			t.Errorf("%s: want the bridge %s written %v:\n%s", one.name, one.bridge, one.written, text)
+		}
+		compileWithJavacOn(t, filepath.Join(t.TempDir(), "again"), one.name, text, classes)
+	}
 }

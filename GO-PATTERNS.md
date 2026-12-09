@@ -1599,23 +1599,38 @@ arguments is written as a method of its own (`writtenBridge`); a raw type is
 raw all the way up, so that is any bridge but one a supertype written as it
 is (`File`, `Delayed`, an enum's interface) reaches: that one stays generic,
 javac writes its bridges itself, and a written one would clash with them.
-What reaches it is read through the siblings (`declaresAbove`), a method a
-subclass inherits; a type they do not read, the JDK's or a library's, is
-taken to reach it where it or its type arguments name the type the bridge
-narrows a parameter to (`Delayed`, `Comparator<Order>`), which is what a plain
-type extends a generic one for, and not otherwise (`Runnable`,
-`RuntimeException`). That is the class compiled against the classes it was
-read beside: a whole program decompiled at once writes those supertypes raw
-too, where the bridges are then missing (an enum implementing an interface
-that extends `Comparator<Order>`). Not a bridge that only narrows the return
-type, which source overrides as it is. One that hands a parameter on uncast,
-to a wider one, calls a method of the superclass: where the head writes that
-superclass raw, the argument is cast to it (`tryAdvance((Object) c)` behind
-`tryAdvance(Consumer)`), as it is the virtual call would take the bridge
-itself; where it writes it as it is, the method is generic (`m(String)` of a
-`Base<String>` behind an interface's `m(String)`), and javac writes the
-bridge. The written bridge calls the
-method virtually (javac's calls an inherited one with invokespecial, and a
+What reaches it is read through the siblings (`declaresAbove`): a method a
+subclass inherits whose signature gives a parameter a type variable
+(`takesTypeVariable`), as only such a one makes javac write a bridge; a
+plain interface's `m(String)` asks for one instead. Of a type they do not
+read, the JDK's plain ones have their supertypes in `jdkNames`, though not
+their type arguments: one reaches the method where a generic type above it
+declares one of the name (`genericJDKMethods`, a list of those met:
+`Comparable` above `Calendar`, `Spliterator.OfPrimitive` above
+`Spliterator.OfInt`), and not otherwise (`Runnable`, `RuntimeException`,
+`Number`). Any other, and one with type arguments, is taken to reach it
+where its type arguments name the type the bridge narrows a parameter to, or
+an array of it (`Comparator<Order>`), and a library's plain type where it
+names that type itself, which is what a plain type extends a generic one
+for. Gaps: a library's type variable handed on through a sibling
+(`Q<T> extends Lib<T>`) is not substituted, and a library's plain type that
+names the narrowed type without being generic (`Animal` behind
+`compareTo(Animal)`) keeps the bridge out. That is the class compiled against
+the classes it was read beside: a whole program decompiled at once writes
+those supertypes raw too, where the bridges are then missing (an enum
+implementing an interface that extends `Comparator<Order>`). Not a bridge
+that only narrows the return type, which source overrides as it is. One that
+hands a parameter on uncast, to a wider one, calls a method of the
+superclass: where the head writes that superclass raw, the argument is cast
+to it (`tryAdvance((Object) c)` behind `tryAdvance(Consumer)`), as it is the
+virtual call would take the bridge itself; where it writes it as it is, the
+method is generic (`m(String)` of a `Base<String>` behind an interface's
+`m(String)`), and javac writes the bridge - unless the type argument is not
+the erasure of the interface's parameter (`Base<List<String>>` behind
+`m(List<T>)`), and a bridge that casts to such a method's erased parameter
+(`m((CharSequence) o)` for `Base<String>`'s `m(T extends CharSequence)`)
+still takes the bridge itself: gaps too. The written bridge calls the method
+virtually (javac's calls an inherited one with invokespecial, and a
 subclass that overrides it has a bridge of its own, which the text does not
 write), has none of the annotations javac copied onto it, its parameters'
 neither, and is no bridge to reflection any more.

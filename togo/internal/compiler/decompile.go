@@ -9237,7 +9237,7 @@ func writtenBridge(method Member, classFile *ClassFile) bool {
 			}
 			switch {
 			case cast[name]:
-				narrowed[name] = true
+				narrowed[strings.TrimSuffix(strings.TrimPrefix(strings.TrimLeft(name, "["), "L"), ";")] = true
 			case !rawOwner:
 				return false
 			}
@@ -9313,11 +9313,17 @@ func supertypeSignatures(classFile *ClassFile) ([]string, bool) {
 
 // declaresAbove reports whether supertype, a class type signature, or a type
 // above it declares a method of that name and parameters a subclass inherits,
-// as far as the siblings read them. A type they do not read, the JDK's or a
-// library's, is taken to reach it where it or its type arguments name a class
-// the bridge narrows a parameter to: what a type extends with type arguments
-// is mostly about itself, `Comparable<Delayed>` above `Delayed` for
-// `compareTo(Delayed)`, `Comparator<Order>` for `compare(Order, Order)`.
+// as far as the siblings read them. A type they do not read is taken to reach
+// it where its type arguments name a class the bridge narrows a parameter to
+// (an element's class for an array): what a type extends with type arguments
+// is mostly about itself, `Comparator<Order>` for `compare(Order, Order)`. So
+// is a library's type where it names that class itself. Of a plain type of
+// the JDK's, its supertypes are known (jdkNames), not their type arguments:
+// it reaches the method where one of them is a generic type that declares a
+// method of the name (genericJDKMethods), `Comparable` above `Calendar` for
+// `compareTo(Calendar)`, `Spliterator.OfPrimitive` above `Spliterator.OfInt`
+// for `tryAdvance(IntConsumer)`; `Number` and `RuntimeException` reach
+// nothing.
 func declaresAbove(classFile *ClassFile, supertype, name, parameters string, narrowed map[string]bool) bool {
 	seen, next := map[string]bool{}, []string{supertype}
 	for len(next) > 0 {
@@ -9330,13 +9336,17 @@ func declaresAbove(classFile *ClassFile, supertype, name, parameters string, nar
 		seen[one] = true
 		read, ok := SiblingClass(classFile.Siblings, erased)
 		if !ok {
-			if slices.ContainsFunc(signatureClasses(one), func(class string) bool { return narrowed[class] }) {
+			_, jdk := jdkNames()[erased]
+			if (!jdk || strings.Contains(one, "<")) &&
+				slices.ContainsFunc(signatureClasses(one), func(class string) bool { return narrowed[class] }) ||
+				jdk && reachesGenericJDK(erased, name) {
 				return true
 			}
 			continue
 		}
 		if slices.ContainsFunc(read.Methods, func(m Member) bool {
-			return m.Flags&(accPrivate|accStatic) == 0 && m.Name == name && strings.HasPrefix(m.Descriptor, parameters)
+			return m.Flags&(accPrivate|accStatic) == 0 && m.Name == name && strings.HasPrefix(m.Descriptor, parameters) &&
+				takesTypeVariable(SignatureOf(m.Attributes, read.Pool))
 		}) {
 			return true
 		}
@@ -9345,6 +9355,64 @@ func declaresAbove(classFile *ClassFile, supertype, name, parameters string, nar
 			return true
 		}
 		next = append(next, above...)
+	}
+	return false
+}
+
+// takesTypeVariable reports whether a method's generic signature gives a
+// parameter a type variable (`m(T)`, `m(List<T>)`): only such a method takes
+// another type erased than with a subclass's type arguments, which is what
+// javac writes a bridge for. One declared as it is (`m(String)` of a plain
+// interface) asks for the bridge, and a package-private one of another
+// package is not inherited at all.
+func takesTypeVariable(signature string) bool {
+	open, closing := strings.IndexByte(signature, '('), strings.IndexByte(signature, ')')
+	if open < 0 || closing < open {
+		return false
+	}
+	parameters := signature[open+1 : closing]
+	for at := 0; at < len(parameters); {
+		switch parameters[at] {
+		case 'T':
+			return true
+		case 'L', '.':
+			end := strings.IndexAny(parameters[at+1:], ";<")
+			if end < 0 {
+				return false
+			}
+			at += end + 1
+		default:
+			at++
+		}
+	}
+	return false
+}
+
+// genericJDKMethods names generic types of the JDK's, with the methods of
+// theirs that take a type variable, which a plain type of the JDK's extends
+// with type arguments: a list of those met, not of all.
+var genericJDKMethods = map[string][]string{
+	"java/lang/Comparable":              {"compareTo"},
+	"java/util/Comparator":              {"compare"},
+	"java/util/PrimitiveIterator":       {"forEachRemaining"},
+	"java/util/Spliterator$OfPrimitive": {"tryAdvance", "forEachRemaining"},
+}
+
+// reachesGenericJDK reports whether class, of the JDK's, or a type above it
+// is one of genericJDKMethods with a method of that name.
+func reachesGenericJDK(class, name string) bool {
+	seen, next := map[string]bool{}, []string{class}
+	for len(next) > 0 {
+		one := next[0]
+		next = next[1:]
+		if seen[one] {
+			continue
+		}
+		seen[one] = true
+		if slices.Contains(genericJDKMethods[one], name) {
+			return true
+		}
+		next = append(next, jdkNames()[one].supers...)
 	}
 	return false
 }
