@@ -768,7 +768,7 @@ func methodAnnotations(method Member, classFile *ClassFile) *annotationSet {
 		}
 	}
 	for _, name := range []string{"RuntimeVisibleParameterAnnotations", "RuntimeInvisibleParameterAnnotations"} {
-		attribute, ok := FindAttribute(method.Attributes, name)
+		attribute, ok := FindAttribute(attributes, name)
 		if !ok {
 			continue
 		}

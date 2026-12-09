@@ -267,9 +267,15 @@ public class Fields {
 // what it extends with type arguments of its own is written too. Not one a
 // supertype written as it is reaches, also beside one written raw: a File's
 // or a Delayed's compareTo is generic still, and so is an enum's interface,
-// and javac writes the bridge. A bridge to an
-// inherited method calls it virtually, as javac's own bridge in a subclass
-// that overrides it would, and leaves the annotations javac copied onto it.
+// and javac writes the bridge. A type the siblings do not read reaches it
+// where it names the type the bridge narrows to (`Delayed`), not otherwise
+// (`Runnable`, `RuntimeException`), and a private method reaches nothing. A
+// bridge to an inherited method calls it virtually, as javac's own bridge in
+// a subclass that overrides it would, and leaves the annotations javac copied
+// onto it. One that hands a parameter on to a wider one of the superclass
+// casts it, where the head writes that superclass raw (as it is, the call
+// would take the bridge itself), and is not written where it does not:
+// that superclass's method is generic, and javac writes the bridge.
 func TestDecompileWritesTheBridgeARawSupertypeNeeds(t *testing.T) {
 	source := roundTrip(t, "Ver", `import java.util.*;
 import java.util.function.*;
@@ -323,6 +329,18 @@ public class Ver implements Comparable<Ver> {
     public String run() { return "w"; }
   }
   record Pt(int x) implements Comparable<Pt> { public int compareTo(Pt o) { return x - o.x; } }
+  static class Task implements Runnable, Comparable<Task> {
+    public void run() {}
+    public int compareTo(Task o) { return 10; }
+  }
+  static class Ex extends RuntimeException implements Function<String, Integer> {
+    public Integer apply(String s) { return 11; }
+  }
+  static class Base3<C> { public boolean go(C c) { return c != null; } }
+  interface Go<T> { boolean go(Consumer<? super T> c); }
+  static class Of3<T> extends Base3<Consumer<? super T>> implements Go<T> {}
+  static class PB { private Object apply(Object o) { return o; } }
+  static class PC extends PB implements Function<String, Object> { public Object apply(String s) { return "pc"; } }
   interface Spread<T> { String m(T... ts); }
   static class Lists implements Spread<List<String>> {
     @SafeVarargs public final String m(List<String>... s) { return "lists" + s.length; }
@@ -347,13 +365,21 @@ public class Ver implements Comparable<Ver> {
     Comparable<Timed> work = new Work();
     Comparable<Pt> pt = new Pt(5);
     System.out.println(work.compareTo(new Work()) + "" + pt.compareTo(new Pt(1)) + new Work().run());
+    Comparable<Task> task = new Task();
+    Function<String, Integer> ex = new Ex();
+    Function<String, Object> pc = new PC();
+    System.out.println(task.compareTo(new Task()) + "" + ex.apply("e") + pc.apply("p"));
+    Go<String> go = new Of3<>();
+    Consumer<Object> ignore = x -> {};
+    System.out.println(go.go(ignore));
     pass(new Over());
     pass(new Passed());
     System.out.println();
   }
 }
 `)
-	wantText(t, source, "public int compareTo(Object", "String set(Object", "public Object apply(Object")
+	wantText(t, source, "public int compareTo(Object", "String set(Object", "public Object apply(Object",
+		"this.go((Object) ")
 	wantNoText(t, source, "Object clone()", "Object get()", "Number get()", "super.accept", "Object call()")
 	// Decompiled on its own, against the classes it was compiled with, an enum
 	// names its interface as it is - `Enum<Order>` is in its signature, not in
@@ -366,6 +392,15 @@ public enum Order implements Pick {
   public int compare(Order x, Order y) { return 0; }
 }
 `, "Lone.java": `public class Lone implements Comparable<Lone> { public int compareTo(Lone o) { return 0; } }
+`, "Task.java": `public class Task implements Runnable, Comparable<Task> {
+  public void run() {}
+  public int compareTo(@Tag Task o) { return 0; }
+}
+`, "Tag.java": `@java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) public @interface Tag {}
+`, "Rec.java": `class Base2<T extends CharSequence> { public String m(T t) { return "base"; } }
+class Mid2 extends Base2<String> {}
+interface I2<T extends String> { String m(T t); }
+public class Rec extends Mid2 implements I2<String> {}
 `})
 	at := filepath.Join(classes, "Order.class")
 	text, err := DecompileWith(readFile(t, at), SiblingsBeside(at, "Order"))
@@ -380,4 +415,23 @@ public enum Order implements Pick {
 	}
 	wantText(t, text, "compareTo(Lone")
 	wantNoText(t, text, "compareTo(Object")
+	// Runnable, which the siblings do not read, does not keep Task's bridge
+	// out, and the bridge has none of the method's annotations, its
+	// parameters' neither.
+	at = filepath.Join(classes, "Task.class")
+	if text, err = DecompileWith(readFile(t, at), SiblingsBeside(at, "Task")); err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, text, "compareTo(Object")
+	if n := strings.Count(text, "@Tag"); n != 1 {
+		t.Errorf("want @Tag once, on compareTo(Task):\n%s", text)
+	}
+	compileWithJavacOn(t, filepath.Join(t.TempDir(), "again"), "Task", text, classes)
+	// Rec's bridge m(String) calls the m(CharSequence) it inherits: as a
+	// method of its own, `this.m(arg0)` would call itself.
+	at = filepath.Join(classes, "Rec.class")
+	if text, err = DecompileWith(readFile(t, at), SiblingsBeside(at, "Rec")); err != nil {
+		t.Fatal(err)
+	}
+	wantNoText(t, text, "m(String")
 }

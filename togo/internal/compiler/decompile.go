@@ -3539,7 +3539,8 @@ type bodyDecompiler struct {
 	throws []string
 	// bridge is set on the body of a bridge the text writes (writtenBridge):
 	// its call of the method it bridges to is virtual, which javac's is not
-	// where that method is inherited.
+	// where that method is inherited, and a parameter it hands on to a wider
+	// one is cast to that.
 	bridge bool
 	// sharedIDs numbers the copies a compound assignment's dup made.
 	sharedIDs int
@@ -4557,6 +4558,14 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 				}
 				text = "(" + typ + ") " + operand
 			}
+		}
+		// A bridge hands a parameter on to a wider one where it calls a
+		// method of the raw superclass (`tryAdvance(Object)` behind
+		// `tryAdvance(Consumer)`): as it is, the call would take the bridge
+		// itself.
+		if d.bridge && text == value.Text && !value.Cast && !primitiveTypeNames[target] &&
+			value.Type != sourceTypeText(target, d.scope()) {
+			text = "(" + sourceTypeText(target, d.scope()) + ") " + at(value, precUnary)
 		}
 		if value.Lambda && text == value.Text && lambdaOverloaded[owner+"."+name] {
 			text = namedLambda(value).Text
@@ -8961,7 +8970,14 @@ func takesAnEnclosingInstance(anonymous *ClassFile, innerFlags map[string]uint16
 // Written, it is what javac would have written for it. Not where a supertype
 // written as it is, `File` or `Delayed`, reaches the method it overrides
 // (declaresAbove): that one is generic still, and javac writes the bridge
-// itself, which then clashes. And not a bridge that calls a method of the same
+// itself, which then clashes. One that hands a parameter on uncast, to a
+// wider one of the method it calls, calls a method of the superclass it
+// inherits, and is written only where the head writes that superclass raw
+// (`tryAdvance(Object)` behind `tryAdvance(Consumer)`), its argument cast:
+// called virtually as it is, the call would take the bridge itself. Of a
+// superclass written as it is, the method is generic, `m(String)` of a
+// `Base<String>` behind `m(String)` of an interface, and javac writes the
+// bridge. And not a bridge that calls a method of the same
 // parameters, which differs only in the return type: that cannot be written,
 // and needs not be, as source overrides with a narrower return type as it is.
 func writtenBridge(method Member, classFile *ClassFile) bool {
@@ -8981,7 +8997,11 @@ func writtenBridge(method Member, classFile *ClassFile) bool {
 		return false
 	}
 	parameters := method.Descriptor[:strings.IndexByte(method.Descriptor, ')')+1]
+	cast := map[string]bool{}
 	for _, one := range instructions {
+		if one.Mnemonic == "checkcast" {
+			cast[orDefault(PoolClassName(classFile.Pool, uint16(one.Arg)))] = true
+		}
 		if !invokes[one.Mnemonic] {
 			continue
 		}
@@ -8989,8 +9009,29 @@ func writtenBridge(method Member, classFile *ClassFile) bool {
 		if !ok || target.Name != method.Name || strings.HasPrefix(target.Descriptor, parameters) {
 			return false
 		}
+		all, _ := supertypeSignatures(classFile)
+		rawOwner := slices.ContainsFunc(all, func(one string) bool {
+			name, ok := classSignatureErasure(one)
+			return ok && name == target.Owner && strings.Contains(one, "<")
+		})
+		own, narrowed := descriptorParameters(method.Descriptor), map[string]bool{}
+		for i, wanted := range descriptorParameters(target.Descriptor) {
+			if i >= len(own) || wanted == own[i] || wanted[0] != 'L' && wanted[0] != '[' {
+				continue
+			}
+			name := strings.TrimSuffix(strings.TrimPrefix(wanted, "L"), ";")
+			if wanted[0] == '[' {
+				name = wanted
+			}
+			switch {
+			case cast[name]:
+				narrowed[name] = true
+			case !rawOwner:
+				return false
+			}
+		}
 		return !slices.ContainsFunc(plain, func(supertype string) bool {
-			return declaresAbove(classFile, supertype, method.Name, parameters)
+			return declaresAbove(classFile, "L"+supertype+";", method.Name, parameters, narrowed)
 		})
 	}
 	return false
@@ -9001,7 +9042,38 @@ func writtenBridge(method Member, classFile *ClassFile) bool {
 // that have none, which it writes as they are. Not an enum's `Enum<E>`, which
 // its head does not name. Without a signature no supertype is generic.
 func supertypesAsWritten(classFile *ClassFile) (raw bool, plain []string, ok bool) {
+	all, ok := supertypeSignatures(classFile)
+	if !ok {
+		return false, nil, false
+	}
+	for i, supertype := range all {
+		switch name, ok := classSignatureErasure(supertype); {
+		case !ok:
+			return false, nil, false
+		case i == 0 && isEnumDeclaration(classFile):
+		case strings.Contains(supertype, "<"):
+			raw = true
+		default:
+			plain = append(plain, name)
+		}
+	}
+	return raw, plain, true
+}
+
+// supertypeSignatures is the class type signature of each supertype of the
+// class, with the type arguments its signature gives it; without a
+// signature, each as it is erased.
+func supertypeSignatures(classFile *ClassFile) ([]string, bool) {
 	signature := SignatureOf(classFile.Attributes, classFile.Pool)
+	if signature == "" {
+		var all []string
+		for _, one := range append([]string{classFile.SuperClass}, classFile.Interfaces...) {
+			if one != "" {
+				all = append(all, "L"+one+";")
+			}
+		}
+		return all, true
+	}
 	at := 0
 	if strings.HasPrefix(signature, "<") {
 		for depth := 0; at < len(signature); at++ {
@@ -9015,57 +9087,76 @@ func supertypesAsWritten(classFile *ClassFile) (raw bool, plain []string, ok boo
 			}
 		}
 	}
-	for first := true; at < len(signature); first = false {
+	var all []string
+	for at < len(signature) {
 		end, ok := skipFieldType(signature, at)
 		if !ok {
-			return false, nil, false
+			return nil, false
 		}
-		supertype := signature[at:end]
+		all = append(all, signature[at:end])
 		at = end
-		switch name, ok := classSignatureErasure(supertype); {
-		case !ok:
-			return false, nil, false
-		case first && isEnumDeclaration(classFile):
-		case strings.Contains(supertype, "<"):
-			raw = true
-		default:
-			plain = append(plain, name)
-		}
 	}
-	return raw, plain, true
+	return all, true
 }
 
-// declaresAbove reports whether supertype or a type above it declares a
-// method of that name and parameters, as far as the siblings read them. A
-// type they do not read might, but for the JDK's few that are known to
-// declare nothing generic.
-func declaresAbove(classFile *ClassFile, supertype, name, parameters string) bool {
+// declaresAbove reports whether supertype, a class type signature, or a type
+// above it declares a method of that name and parameters a subclass inherits,
+// as far as the siblings read them. A type they do not read, the JDK's or a
+// library's, is taken to reach it where it or its type arguments name a class
+// the bridge narrows a parameter to: what a type extends with type arguments
+// is mostly about itself, `Comparable<Delayed>` above `Delayed` for
+// `compareTo(Delayed)`, `Comparator<Order>` for `compare(Order, Order)`.
+func declaresAbove(classFile *ClassFile, supertype, name, parameters string, narrowed map[string]bool) bool {
 	seen, next := map[string]bool{}, []string{supertype}
 	for len(next) > 0 {
 		one := next[0]
 		next = next[1:]
-		if one == "" || seen[one] || plainJDKTypes[one] {
+		erased, ok := classSignatureErasure(one)
+		if !ok || seen[one] {
 			continue
 		}
 		seen[one] = true
-		read, ok := SiblingClass(classFile.Siblings, one)
+		read, ok := SiblingClass(classFile.Siblings, erased)
 		if !ok {
-			return true
+			if slices.ContainsFunc(signatureClasses(one), func(class string) bool { return narrowed[class] }) {
+				return true
+			}
+			continue
 		}
 		if slices.ContainsFunc(read.Methods, func(m Member) bool {
-			return m.Name == name && strings.HasPrefix(m.Descriptor, parameters)
+			return m.Flags&(accPrivate|accStatic) == 0 && m.Name == name && strings.HasPrefix(m.Descriptor, parameters)
 		}) {
 			return true
 		}
-		next = append(append(next, read.SuperClass), read.Interfaces...)
+		above, ok := supertypeSignatures(read)
+		if !ok {
+			return true
+		}
+		next = append(next, above...)
 	}
 	return false
 }
 
-// plainJDKTypes are supertypes of the JDK's that declare no method a bridge
-// overrides and extend nothing generic.
-var plainJDKTypes = map[string]bool{
-	"java/lang/Object": true, "java/lang/Record": true, "java/io/Serializable": true, "java/lang/Cloneable": true,
+// signatureClasses is every class a class type signature names, its type
+// arguments' too.
+func signatureClasses(signature string) []string {
+	var all []string
+	for at := 0; at < len(signature); {
+		switch signature[at] {
+		case 'L', 'T', '.':
+			end := strings.IndexAny(signature[at:], ";<")
+			if end < 0 {
+				return all
+			}
+			if signature[at] == 'L' {
+				all = append(all, signature[at+1:at+end])
+			}
+			at += end + 1
+		default:
+			at++
+		}
+	}
+	return all
 }
 
 // hasBridge reports a class javac gave a bridge method: the body implements a

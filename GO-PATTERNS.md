@@ -1561,20 +1561,31 @@ arguments is written as a method of its own (`writtenBridge`); a raw type is
 raw all the way up, so that is any bridge but one a supertype written as it
 is (`File`, `Delayed`, an enum's interface) reaches: that one stays generic,
 javac writes its bridges itself, and a written one would clash with them.
-What reaches it is read through the siblings (`declaresAbove`); a type they
-do not read might, but for a few of the JDK's known to extend nothing
-generic. Not one that only narrows the return type, which source overrides
-as it is. Left out too, and a gap: a bridge to a method inherited from a raw
-superclass, of the wider parameters (`tryAdvance(Object)` behind
-`tryAdvance(DoubleConsumer)` of `Spliterator.OfDouble`), whose virtual call
-would call the bridge itself. The written bridge calls the method virtually (javac's
-calls an inherited one with invokespecial, and a subclass that overrides it
-has a bridge of its own, which the text does not write), leaves the
-annotations javac copied onto it, and is no bridge to reflection any more.
+What reaches it is read through the siblings (`declaresAbove`), a method a
+subclass inherits; a type they do not read, the JDK's or a library's, is
+taken to reach it where it or its type arguments name the type the bridge
+narrows a parameter to (`Delayed`, `Comparator<Order>`), which is what a plain
+type extends a generic one for, and not otherwise (`Runnable`,
+`RuntimeException`). That is the class compiled against the classes it was
+read beside: a whole program decompiled at once writes those supertypes raw
+too, where the bridges are then missing (an enum implementing an interface
+that extends `Comparator<Order>`). Not a bridge that only narrows the return
+type, which source overrides as it is. One that hands a parameter on uncast,
+to a wider one, calls a method of the superclass: where the head writes that
+superclass raw, the argument is cast to it (`tryAdvance((Object) c)` behind
+`tryAdvance(Consumer)`), as it is the virtual call would take the bridge
+itself; where it writes it as it is, the method is generic (`m(String)` of a
+`Base<String>` behind an interface's `m(String)`), and javac writes the
+bridge. The written bridge calls the
+method virtually (javac's calls an inherited one with invokespecial, and a
+subclass that overrides it has a bridge of its own, which the text does not
+write), has none of the annotations javac copied onto it, its parameters'
+neither, and is no bridge to reflection any more.
 Written, it maps the line javac gave it, the class's. A method the text
 leaves out (any other bridge, one of an anonymous class too, `values`, a
-record accessor, an implicit constructor) has no lines rather than a guess - except an anonymous class's constructor, whose lines
-are the statement that creates it (`classLines`, which skips the bridges and
+record accessor, an implicit constructor) has no lines rather than a guess -
+except an anonymous class's constructor, whose lines are the statement that
+creates it (`classLines`, which skips the bridges and
 the other methods javac made up, but not a lambda's).
 
 The formatter counts a comment where it wraps a line, so formatting the marked
