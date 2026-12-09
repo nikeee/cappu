@@ -4484,7 +4484,7 @@ func descriptorParameters(descriptor string) []string {
 // inherits counts when the class or interface it is inherited from is one of
 // those too; a constructor is never inherited.
 func (d *bodyDecompiler) declaredInThisFile(owner, name, descriptor string) bool {
-	return d.inThisFile(owner, name == "<init>", func(one Member, _ *ClassFile) bool {
+	return d.inThisFile(owner, name == "<init>", func(one Member) bool {
 		return one.Name == name && one.Descriptor == descriptor
 	})
 }
@@ -4494,83 +4494,125 @@ func (d *bodyDecompiler) declaredInThisFile(owner, name, descriptor string) bool
 // reference type at the parameter at, which takes the argument: a call may
 // bind that one instead where the argument is of a narrower type than the
 // parameter. Not javac's bridges, which source does not declare. takes is
-// told the overload's parameter and whether its signature gives it a type
-// variable, which a receiver's type arguments may make narrower than its
-// erasure.
+// told the overload's parameter, and never that a type variable may make it
+// narrower: this file writes its classes' members erased and their
+// receivers raw.
 func (d *bodyDecompiler) overloadedInThisFile(owner, name, descriptor string, at int, takes func(string, bool) bool) bool {
 	params := descriptorParameters(descriptor)
-	return d.inThisFile(owner, name == "<init>", func(one Member, declaring *ClassFile) bool {
+	return d.inThisFile(owner, name == "<init>", func(one Member) bool {
 		if one.Name != name || one.Descriptor == descriptor || one.Flags&(accBridge|accSynthetic) != 0 {
 			return false
 		}
 		other := descriptorParameters(one.Descriptor)
 		return len(other) == len(params) && other[at] != params[at] && strings.IndexByte("L[", other[at][0]) >= 0 &&
-			takes(other[at], parameterTakesTypeVariable(SignatureOf(one.Attributes, declaring.Pool), at))
+			takes(other[at], false)
 	})
 }
 
 // parameterTakesTypeVariable reports whether a method's generic signature
-// gives its parameter at a type variable, also in a type argument.
-func parameterTakesTypeVariable(signature string, at int) bool {
-	open := strings.IndexByte(signature, '(')
-	if open < 0 {
-		return false
-	}
-	for i, from := 0, open+1; from < len(signature) && signature[from] != ')'; i++ {
-		end := from
-		for end < len(signature) && signature[end] == '[' {
-			end++
-		}
-		if end < len(signature) && (signature[end] == 'L' || signature[end] == 'T') {
-			for depth := 0; end < len(signature) && (signature[end] != ';' || depth > 0); end++ {
-				switch signature[end] {
-				case '<':
-					depth++
-				case '>':
-					depth--
+// gives the descriptor's parameter at, of count, a type variable of its
+// class, which the receiver's type arguments may make narrower than its
+// erasure. A type variable the method declares is inferred from the
+// argument, and one in a type argument never makes the parameter narrower.
+// (An array is cast to anyway: no argument is known to fit one.)
+func parameterTakesTypeVariable(signature string, at, count int) bool {
+	param, declared := signatureParameter(signature, at, count)
+	return strings.HasPrefix(param, "T") && !slices.Contains(declared, strings.TrimSuffix(param[1:], ";"))
+}
+
+// signatureParameter is the parameter of a method's generic signature that
+// the descriptor's parameter at, of count, stands for, with the type
+// variables the method declares. javac's signature leaves out what it adds
+// in front: an inner class's outer instance, an enum's name and ordinal.
+func signatureParameter(signature string, at, count int) (string, []string) {
+	var declared []string
+	from := 0
+	if strings.HasPrefix(signature, "<") {
+		for from = 1; from < len(signature) && signature[from] != '>'; {
+			colon := strings.IndexByte(signature[from:], ':')
+			if colon < 0 {
+				return "", nil
+			}
+			declared = append(declared, signature[from:from+colon])
+			for from += colon; from < len(signature) && signature[from] == ':'; {
+				if from++; from < len(signature) && strings.IndexByte("LT[", signature[from]) >= 0 {
+					from = skipSignatureType(signature, from)
 				}
 			}
 		}
-		end++
-		if i == at {
-			return takesTypeVariable("(" + signature[from:min(end, len(signature))] + ")V")
-		}
+	}
+	open := strings.IndexByte(signature[min(from, len(signature)):], '(')
+	if open < 0 {
+		return "", declared
+	}
+	var params []string
+	for from += open + 1; from < len(signature) && signature[from] != ')'; {
+		end := skipSignatureType(signature, from)
+		params = append(params, signature[from:min(end, len(signature))])
 		from = end
 	}
-	return false
+	if at -= count - len(params); at < 0 || at >= len(params) {
+		return "", declared
+	}
+	return params[at], declared
+}
+
+// skipSignatureType is where the type in a generic signature at at ends.
+func skipSignatureType(signature string, at int) int {
+	for at < len(signature) && signature[at] == '[' {
+		at++
+	}
+	if at < len(signature) && (signature[at] == 'L' || signature[at] == 'T') {
+		for depth := 0; at < len(signature) && (signature[at] != ';' || depth > 0); at++ {
+			switch signature[at] {
+			case '<':
+				depth++
+			case '>':
+				depth--
+			}
+		}
+	}
+	return at + 1
 }
 
 // overloadedBeside reports a method or constructor of a class read beside
 // this one, not one this file writes, that has an overload of as many
 // parameters declared there too, like overloadedInThisFile; not a private
 // one, which this class does not see. Only one whose signature gives no
-// parameter a type variable, whose parameter types are the ones its
-// descriptor names, erased: a cast to one of those compiles against the
-// class itself as well as decompiled.
-func (d *bodyDecompiler) overloadedBeside(owner, name, descriptor string, at int, takes func(string, bool) bool) bool {
+// parameter a type variable. The cast names the parameter's type arguments
+// where it has some (generic), which this class may name: cast to a raw
+// `List`, the argument would take the method by unchecked conversion only,
+// whose result javac then erases, and overloads of the result bind another
+// way (`m((List) l).put(sb)`).
+func (d *bodyDecompiler) overloadedBeside(owner, name, descriptor string, at int, takes func(string, bool) bool) (overloaded bool, generic string) {
 	if strings.SplitN(owner, "$", 2)[0] == strings.SplitN(d.classFile.ThisClass, "$", 2)[0] {
-		return false
+		return false, ""
 	}
 	declaring, ok := SiblingClass(d.classFile.Siblings, owner)
 	if !ok {
-		return false
+		return false, ""
 	}
 	params := descriptorParameters(descriptor)
-	called, overloaded := false, false
+	called := false
 	for _, one := range declaring.Methods {
 		if one.Name != name || one.Flags&(accBridge|accSynthetic|accPrivate) != 0 {
 			continue
 		}
+		signature := SignatureOf(one.Attributes, declaring.Pool)
 		if one.Descriptor == descriptor {
-			called = !takesTypeVariable(SignatureOf(one.Attributes, declaring.Pool))
+			called = !takesTypeVariable(signature)
+			if param, _ := signatureParameter(signature, at, len(params)); strings.Contains(param, "<") &&
+				!slices.ContainsFunc(signatureClasses(param), func(class string) bool { return !d.accessible(class) }) {
+				generic, _, _ = fieldTypeSignature(param, 0, d.scope())
+			}
 			continue
 		}
 		other := descriptorParameters(one.Descriptor)
 		overloaded = overloaded || len(other) == len(params) && other[at] != params[at] &&
 			strings.IndexByte("L[", other[at][0]) >= 0 &&
-			takes(other[at], parameterTakesTypeVariable(SignatureOf(one.Attributes, declaring.Pool), at))
+			takes(other[at], parameterTakesTypeVariable(signature, at, len(other)))
 	}
-	return called && overloaded
+	return called && overloaded, generic
 }
 
 // mayTake reports whether a value of typ, as the text names it, may be
@@ -4607,7 +4649,8 @@ func (d *bodyDecompiler) wider(param, other string) bool {
 
 // accessible reports whether this class may name the class, as far as the
 // siblings read it: one of another package only where it is public or
-// protected, a private nested one only in the same top-level class, and the
+// protected, a protected nested one there only in a subclass of the class
+// around it, a private nested one only in the same top-level class, and the
 // classes around a nested one too. A class they do not read is taken to be.
 func (d *bodyDecompiler) accessible(class string) bool {
 	top := func(binary string) string { return strings.SplitN(binary, "$", 2)[0] }
@@ -4623,13 +4666,18 @@ func (d *bodyDecompiler) accessible(class string) bool {
 		if inner, nested := InnerClassFlags(read)[class]; nested {
 			flags = inner
 		}
+		outer := innerClasses(read)[class].outer
 		switch {
 		case flags&accPrivate != 0 && top(class) != top(d.classFile.ThisClass):
 			return false
 		case flags&(accPublic|accProtected|accPrivate) == 0 && packageOf(class) != packageOf(d.classFile.ThisClass):
 			return false
+		case flags&accProtected != 0 && packageOf(class) != packageOf(d.classFile.ThisClass):
+			if subclass, _ := d.reaches(d.classFile.ThisClass, outer); !subclass {
+				return false
+			}
 		}
-		class = innerClasses(read)[class].outer
+		class = outer
 	}
 	return true
 }
@@ -4700,7 +4748,7 @@ func (d *bodyDecompiler) internalOf(dotted string) string {
 // inThisFile reports whether owner, a class this file writes but an
 // anonymous or local one, declares a member that matches, or inherits one
 // from such a class; a constructor is never inherited.
-func (d *bodyDecompiler) inThisFile(owner string, constructor bool, matches func(Member, *ClassFile) bool) bool {
+func (d *bodyDecompiler) inThisFile(owner string, constructor bool, matches func(Member) bool) bool {
 	top := func(binary string) string {
 		if cut := strings.IndexByte(binary, '$'); cut >= 0 {
 			return binary[:cut]
@@ -4725,7 +4773,7 @@ func (d *bodyDecompiler) inThisFile(owner string, constructor bool, matches func
 			}
 			declaring = read
 		}
-		if slices.ContainsFunc(declaring.Methods, func(one Member) bool { return matches(one, declaring) }) {
+		if slices.ContainsFunc(declaring.Methods, matches) {
 			return true
 		}
 		if constructor {
@@ -4744,15 +4792,16 @@ func (d *bodyDecompiler) inThisFile(owner string, constructor bool, matches func
 // the cast would not compile; without it another overload may be taken. That
 // is a refusal, unless the pass casts such a receiver to the raw class the
 // call names (ClassFile.rawReceivers), whose members are erased as the
-// descriptor is. A `new` is no such receiver: the allocation names its type
-// arguments itself.
+// descriptor is. A `new` of a class is no such receiver, written raw, unless
+// of an anonymous one, which names its type arguments (`new ArrayList<String>()
+// { .. }`); a call on a `new` is.
 func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiver bool) ([]string, error) {
 	params := parameterSlots(descriptor, true)
 	receiverIsCall := false
 	receiverAt := len(d.stack) - len(params) - 1
 	if hasReceiver && receiverAt >= 0 {
 		receiver := d.stack[receiverAt]
-		receiverIsCall = receiver.Effects && receiver.Pending == 0 && !strings.HasPrefix(receiver.Text, "new ")
+		receiverIsCall = receiver.Effects && receiver.Pending == 0 && (!receiver.Allocated || strings.Contains(receiver.Type, "<"))
 	}
 	rawReceiver := false
 	args := make([]string, len(params))
@@ -4863,10 +4912,18 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 			// Nor is it cast to a type this class may not name, which source
 			// could not have written either.
 			element := strings.TrimLeft(param, "[")
-			if writable && valueType != typ && (element[0] != 'L' || d.accessible(element[1:len(element)-1])) &&
-				(d.declaredInThisFile(owner, name, descriptor) && d.overloadedInThisFile(owner, name, descriptor, i, takes) ||
-					d.overloadedBeside(owner, name, descriptor, i, takes)) {
-				text = "(" + typ + ") " + at(value, precUnary)
+			if writable && valueType != typ && (element[0] != 'L' || d.accessible(element[1:len(element)-1])) {
+				overloaded, cast := d.declaredInThisFile(owner, name, descriptor) &&
+					d.overloadedInThisFile(owner, name, descriptor, i, takes), ""
+				if !overloaded {
+					overloaded, cast = d.overloadedBeside(owner, name, descriptor, i, takes)
+				}
+				if cast == "" {
+					cast = typ
+				}
+				if overloaded {
+					text = "(" + cast + ") " + at(value, precUnary)
+				}
 			}
 		}
 		// Java narrows an int constant implicitly when it is assigned, but never

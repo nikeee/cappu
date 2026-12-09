@@ -1789,14 +1789,27 @@ interface NullArgFinder { Optional<Object> find(String k); }
 
 // A class read beside this one has its overloads known too: a method of it
 // whose signature gives no parameter a type variable gets the argument cast
-// like one of the file's own (`add((Collection) l)`). One with a type
-// variable does not, as the cast to its erased parameter may not compile
-// against its type arguments, and a private overload, which the call does
-// not see, a wider one, which never binds instead (`m(Object)` beside a
-// package-private `m(Hidden)`), and a call of a known type no other takes, do
-// not count. One of a type variable is not wider (`Bag<StringBuilder>`'s
-// `put(T)`). A type this class may not name is no cast, also for a variable
-// of a tentative type (`(Hidden)`, a private `(Api2.Key)`).
+// like one of the file's own, to the parameter with its type arguments
+// (`add((Collection<String>) l)`): cast raw, the method would take it by
+// unchecked conversion only and return its result erased, whose overloads
+// bind another way (Api10's `m(..).put(sb)`, decompiled on its own: written
+// whole, Bag is erased and its `put(T)` binds no more). One with a type variable does
+// not, as the cast to its erased parameter may not compile against its type
+// arguments, and a private overload, which the call does not see, a wider
+// one, which never binds instead (`m(Object)` beside a package-private
+// `m(Hidden)`), and a call of a known type no other takes, do not count. One
+// of a class's type variable is not wider (`Bag<StringBuilder>`'s
+// `put(T)`, also behind a parameter with nested type
+// arguments, and an inner class's constructor, whose signature leaves out
+// the outer instance); one in a type argument (`n(Collection<T>)`) or of the
+// method's own (`<X> gen(X)`) is. A type this class may not name is no cast,
+// also for a variable of a tentative type (`(Hidden)`, a private
+// `(Api2.Key)`, a protected `(Api5.Key)` outside a subclass, which Sub5
+// names), nor to type arguments it may not name, where the cast is raw
+// (`h((List) ..)` for a `List<Hidden>`). A literal
+// `null` passed to an anonymous class's `new` with type arguments is not
+// cast to the erased parameter, which its type arguments refuse: decompiled
+// on its own, the body is refused.
 func TestDecompileCastsAnArgumentWhereAnOverloadBesideWouldTakeIt(t *testing.T) {
 	sources := map[string]string{
 		"Pm.java": `public class Pm {
@@ -1849,12 +1862,46 @@ public class Api {
   public String m(String s) { return "s"; }
 }
 `,
-		"Bag.java": `public class Bag<T> {
+		"Bag.java": `import java.util.*;
+public class Bag<T> {
   public String put(T t) { return "T"; }
   public String put(CharSequence c) { return "C"; }
   public String at(int k, T t) { return "T"; }
   public String at(int k, CharSequence c) { return "C"; }
+  public String deep(Map<String, List<String>> m, T t) { return "T"; }
+  public String deep(Map<String, List<String>> m, CharSequence c) { return "C"; }
+  public String arr(T[] t) { return "T"; }
+  public String arr(CharSequence[] c) { return "C"; }
+  public <X> String gen(X x) { return "X"; }
+  public String gen(CharSequence c) { return "C"; }
   public static Bag<StringBuilder> make() { return new Bag<>(); }
+}
+`,
+		"Api10.java": `import java.util.*;
+public class Api10<T> {
+  public Bag<StringBuilder> m(List<String> l) { return new Bag<>(); }
+  public String m(T t) { return "t"; }
+  public String n(List<String> l) { return "L"; }
+  public String n(Collection<T> c) { return "C"; }
+  public static Api10<Integer> make() { return new Api10<>(); }
+  public static ArrayList<String> list() { return new ArrayList<>(List.of("a")); }
+}
+`,
+		"Api5.java": `package p;
+public class Api5<T> {
+  protected static class Key {}
+  public static class PubKey extends Key {}
+  public String m(Key k) { return "k"; }
+  public String m(T t) { return "t"; }
+}
+`,
+		"Outer.java": `public class Outer<T> {
+  public class Inner {
+    public final String r;
+    public Inner(T t) { r = "T"; }
+    public Inner(CharSequence c) { r = "C"; }
+  }
+  public static Outer<StringBuilder> make() { return new Outer<>(); }
 }
 `,
 		"Use.java": `import java.util.*;
@@ -1879,6 +1926,31 @@ public class Use {
         + pm.any(Integer.valueOf(4)) + new Reg().add((Collection<String>) l) + new p.Api().m(new p.Pub())
         + Box.of().put(id(6)) + merged(true) + keyed(false) + Bag.make().put((CharSequence) sb)
         + Bag.make().at(1, (CharSequence) sb));
+    StringBuilder[] sbs = { sb };
+    p.Api5.PubKey k5 = new p.Api5.PubKey();
+    System.out.println(Api10.make().n(Api10.list()) + new p.Api5<String>().m(k5)
+        + Outer.make().new Inner((CharSequence) sb).r + Bag.make().deep(Map.of(), (CharSequence) sb)
+        + Bag.make().arr((CharSequence[]) sbs) + Bag.make().gen((CharSequence) sb) + (args.length > 0 && added())
+        + new p.Api6<String>().h(p.Api6.hiddens()));
+  }
+  static boolean added() { return new ArrayList<String>(List.of("a")) {}.add(null); }
+}
+`,
+		"Api6.java": `package p;
+import java.util.*;
+public class Api6<T> {
+  public String h(List<Hidden> l) { return "l"; }
+  public String h(T t) { return "t"; }
+  public static ArrayList<Hidden> hiddens() { return new ArrayList<>(); }
+}
+`,
+		"Sub5.java": `public class Sub5 extends p.Api5<String> {
+  public static String use(p.Api5.PubKey k) { return new p.Api5<String>().m(k); }
+}
+`,
+		"Use2.java": `public class Use2 {
+  public static void main(String[] args) {
+    System.out.println(Api10.make().m(Api10.list()).put(new StringBuilder()));
   }
 }
 `,
@@ -1886,7 +1958,8 @@ public class Use {
 	for _, flags := range [][]string{nil, {"-g"}} {
 		text := roundTripAll(t, "Use", sources, flags...)["Use"]
 		wantText(t, text, `.take((CharSequence) "s")`, `.take("s")`, `.put(Integer.valueOf(5))`, `.hid("h")`,
-			`.any(Integer.valueOf(4))`, `.add((Collection) `)
+			`.any(Integer.valueOf(4))`, `.add((Collection<String>) `)
+		wantNoText(t, text, "(Api5.Key)", "(Object) null")
 	}
 	// Decompiled on its own, the call of `id(6)` is cast to Box<Integer>'s
 	// type argument, not to put's erased parameter.
@@ -1896,8 +1969,28 @@ public class Use {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantText(t, text, ".put((Integer) id(", ".put((CharSequence) ", ".at(1, (CharSequence) ")
+	wantText(t, text, ".put((Integer) id(", ".put((CharSequence) ", ".at(1, (CharSequence) ",
+		".new Inner((CharSequence) ", ", (CharSequence) var1)", ".arr((CharSequence[]) ")
+	wantNoText(t, text, "(Api5.Key)", ".gen((CharSequence) ", ".n((List", "(Object) null")
+	wantRefusedWhole(t, text, 1)
 	compileWithJavacOn(t, filepath.Join(t.TempDir(), "again"), "Use", text, classes)
+	at = filepath.Join(classes, "Use2.class")
+	if text, err = DecompileWith(readFile(t, at), SiblingsBeside(at, "Use2")); err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, text, ".m((List<String>) ")
+	at = filepath.Join(classes, "Sub5.class")
+	sub, err := DecompileWith(readFile(t, at), SiblingsBeside(at, "Sub5"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, sub, "(Api5.Key) ")
+	compileWithJavacOn(t, filepath.Join(t.TempDir(), "sub"), "Sub5", sub, classes)
+	again := filepath.Join(t.TempDir(), "again2")
+	compileWithJavacOn(t, again, "Use2", text, classes)
+	if actual, expected := runJava(t, again+string(os.PathListSeparator)+classes, "Use2"), runJava(t, classes, "Use2"); actual != expected {
+		t.Errorf("the decompiled program runs differently: %q vs %q", actual, expected)
+	}
 }
 
 // Beside an overload of as many parameters, an argument javac compiled
