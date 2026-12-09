@@ -159,6 +159,10 @@ type expr struct {
 	// Cast is set on a checkcast: stored into a variable that has held only
 	// null, the cast's type is what to try first - a use may still say better.
 	Cast bool
+	// Polymorphic is set on a signature-polymorphic call. Cast as it is, one
+	// that returns Object would be linked as returning the cast's type, so
+	// the cast keeps an `(Object)` between: `(String) (Object) mh.invoke()`.
+	Polymorphic bool
 	// Dup marks the two copies a `dup` (`dup_x1` under a receiver) made of a
 	// field's value: the one stored back plus or minus one, and the one left
 	// on the stack, which is then the old value `f++` yields.
@@ -1610,8 +1614,9 @@ func parameterSlots(descriptor string, isStatic bool) []paramSlot {
 
 // signaturePolymorphic names the methods the JVM links against the descriptor
 // written at the call site rather than the one the method declares (JVMS
-// 2.9.3): what source wrote is the descriptor, and the value it hands back
-// needs the cast that goes with it.
+// 2.9.3): what source wrote is the descriptor, so the arguments need the
+// types it names and, where the method is declared to return Object (true),
+// the value it hands back needs the cast that goes with it.
 var signaturePolymorphic = map[string]bool{
 	"java/lang/invoke/MethodHandle.invoke":                 true,
 	"java/lang/invoke/MethodHandle.invokeExact":            true,
@@ -1624,6 +1629,7 @@ var signaturePolymorphic = map[string]bool{
 	"java/lang/invoke/VarHandle.compareAndExchange":        true,
 	"java/lang/invoke/VarHandle.compareAndExchangeAcquire": true,
 	"java/lang/invoke/VarHandle.compareAndExchangeRelease": true,
+	"java/lang/invoke/VarHandle.compareAndSet":             false,
 	"java/lang/invoke/VarHandle.get":                       true,
 	"java/lang/invoke/VarHandle.getAcquire":                true,
 	"java/lang/invoke/VarHandle.getAndAdd":                 true,
@@ -1643,6 +1649,14 @@ var signaturePolymorphic = map[string]bool{
 	"java/lang/invoke/VarHandle.getAndSetRelease":          true,
 	"java/lang/invoke/VarHandle.getOpaque":                 true,
 	"java/lang/invoke/VarHandle.getVolatile":               true,
+	"java/lang/invoke/VarHandle.set":                       false,
+	"java/lang/invoke/VarHandle.setOpaque":                 false,
+	"java/lang/invoke/VarHandle.setRelease":                false,
+	"java/lang/invoke/VarHandle.setVolatile":               false,
+	"java/lang/invoke/VarHandle.weakCompareAndSet":         false,
+	"java/lang/invoke/VarHandle.weakCompareAndSetAcquire":  false,
+	"java/lang/invoke/VarHandle.weakCompareAndSetPlain":    false,
+	"java/lang/invoke/VarHandle.weakCompareAndSetRelease":  false,
 }
 
 func methodReturnType(descriptor string) string {
@@ -4490,6 +4504,25 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 		text, err := d.coerceInto(value, target)
 		if err != nil {
 			return nil, err
+		}
+		// A signature-polymorphic method is linked against the types its
+		// arguments have in source, which the call site's descriptor names:
+		// written as anything narrower, as a lambda, which has no type of its
+		// own, or as a bare `null`, the call asks for another method type, and
+		// invokeExact throws WrongMethodTypeException. So an argument is cast
+		// unless its type is the one named, and not a guess.
+		if _, ok := signaturePolymorphic[owner+"."+name]; ok && !primitiveTypeNames[target] {
+			typ := sourceTypeText(target, d.scope())
+			held, named := d.byName[value.Text]
+			exact := value.Type == typ && text == value.Text && text != "null" && !value.Lambda &&
+				!value.Untyped && (!named || held.Authoritative)
+			if !exact && !strings.HasPrefix(text, "("+typ+") ") {
+				operand := at(value, precUnary)
+				if text != value.Text {
+					operand = "(" + text + ")"
+				}
+				text = "(" + typ + ") " + operand
+			}
 		}
 		d.lambdaArgument = d.lambdaArgument || value.Lambda && text == value.Text
 		// A variable whose type is only a guess - no debug table, and not a
@@ -11133,7 +11166,11 @@ func (d *bodyDecompiler) step(
 			d.push(expr{Text: text, Prec: precUnary, Type: typ, Cast: true})
 			return nil
 		}
-		d.push(expr{Text: "(" + typ + ") " + at(value, precUnary), Prec: precUnary, Type: typ, Cast: true})
+		operand := at(value, precUnary)
+		if value.Polymorphic && value.Prec == precPrimary {
+			operand = "(" + sourceTypeText("java.lang.Object", d.scope()) + ") " + operand
+		}
+		d.push(expr{Text: "(" + typ + ") " + operand, Prec: precUnary, Type: typ, Cast: true})
 		return nil
 	}
 	if mnemonic == "instanceof" {
@@ -11196,11 +11233,12 @@ func (d *bodyDecompiler) step(
 		// Object...; the descriptor at the call site is the one source asked
 		// for, with a cast where the value is not an Object. Without that cast
 		// the call does not even compile where the value is used.
-		if signaturePolymorphic[target.Owner+"."+target.Name] && typ != "java.lang.Object" {
+		polymorphic := signaturePolymorphic[target.Owner+"."+target.Name]
+		if polymorphic && typ != "java.lang.Object" {
 			text = "(" + typ + ") " + text
 			prec = precUnary
 		}
-		d.push(expr{Text: text, Prec: prec, Type: typ, Effects: true})
+		d.push(expr{Text: text, Prec: prec, Type: typ, Effects: true, Polymorphic: polymorphic})
 		return nil
 	}
 

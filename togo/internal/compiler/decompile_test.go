@@ -6657,3 +6657,43 @@ public class LibraryArguments {
 		}
 	}
 }
+
+// A signature-polymorphic call is linked against the descriptor its call
+// site writes, which javac takes from the static type of each argument and
+// from the cast around the call: an argument passed as a supertype keeps that
+// type, a lambda the interface it was cast to, and a value cast first to
+// Object and then to its type keeps the Object. Lost, the program still
+// compiles, but invokeExact and an exact VarHandle throw
+// WrongMethodTypeException. With and without the debug table: without it a
+// local declared Object is declared as what was stored in it.
+func TestDecompileKeepsTheDescriptorOfASignaturePolymorphicCall(t *testing.T) {
+	const source = `import java.lang.invoke.*;
+public class Exact {
+  static Object field;
+  static String id(Object o) { return "o" + o; }
+  static String cs(CharSequence c) { return "c" + c; }
+  static Object obj() { return "x"; }
+  static String run(Runnable r) { r.run(); return "r"; }
+  public static void main(String[] args) throws Throwable {
+    MethodHandles.Lookup l = MethodHandles.lookup();
+    MethodHandle id = l.findStatic(Exact.class, "id", MethodType.methodType(String.class, Object.class));
+    MethodHandle cs = l.findStatic(Exact.class, "cs", MethodType.methodType(String.class, CharSequence.class));
+    MethodHandle obj = l.findStatic(Exact.class, "obj", MethodType.methodType(Object.class));
+    MethodHandle run = l.findStatic(Exact.class, "run", MethodType.methodType(String.class, Runnable.class));
+    VarHandle f = l.findStaticVarHandle(Exact.class, "field", Object.class).withInvokeExactBehavior();
+    String s = "a";
+    Object x = "b";
+    System.out.println((String) id.invokeExact((Object) s));
+    System.out.println((String) id.invokeExact(x));
+    System.out.println((String) cs.invokeExact((CharSequence) s));
+    System.out.println((String) (Object) obj.invokeExact());
+    System.out.println((String) run.invokeExact((Runnable) () -> {}));
+    f.set((Object) s);
+    System.out.println(f.compareAndSet((Object) s, (Object) "c") + " " + field);
+  }
+}
+`
+	for _, flags := range [][]string{nil, {"-g"}} {
+		roundTripAll(t, "Exact", map[string]string{"Exact.java": source}, flags...)
+	}
+}
