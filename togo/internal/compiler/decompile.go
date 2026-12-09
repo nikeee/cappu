@@ -9283,12 +9283,13 @@ func writtenBridge(method Member, classFile *ClassFile) bool {
 				continue
 			}
 			name := strings.TrimSuffix(strings.TrimPrefix(wanted, "L"), ";")
+			element := name
 			if wanted[0] == '[' {
-				name = wanted
+				name, element = wanted, strings.TrimSuffix(strings.TrimPrefix(strings.TrimLeft(wanted, "["), "L"), ";")
 			}
 			switch {
 			case cast[name]:
-				narrowed[strings.TrimSuffix(strings.TrimPrefix(strings.TrimLeft(name, "["), "L"), ";")] = true
+				narrowed[element] = true
 			case !rawOwner:
 				return false
 			}
@@ -9371,10 +9372,11 @@ func supertypeSignatures(classFile *ClassFile) ([]string, bool) {
 // is a library's type where it names that class itself. Of a plain type of
 // the JDK's, its supertypes are known (jdkNames), not their type arguments:
 // it reaches the method where one of them is a generic type that declares a
-// method of the name (genericJDKMethods), `Comparable` above `Calendar` for
-// `compareTo(Calendar)`, `Spliterator.OfPrimitive` above `Spliterator.OfInt`
-// for `tryAdvance(IntConsumer)`; `Number` and `RuntimeException` reach
-// nothing.
+// method of the name and erased parameters (genericJDKMethods), `Comparable`
+// above `Calendar` for `compareTo(Calendar)`, `Spliterator.OfPrimitive` above
+// `Spliterator.OfInt` for `tryAdvance(IntConsumer)`; `Number` and
+// `RuntimeException` reach nothing. A package-private method of a class in
+// another package is not inherited and reaches nothing either.
 func declaresAbove(classFile *ClassFile, supertype, name, parameters string, narrowed map[string]bool) bool {
 	seen, next := map[string]bool{}, []string{supertype}
 	for len(next) > 0 {
@@ -9390,14 +9392,15 @@ func declaresAbove(classFile *ClassFile, supertype, name, parameters string, nar
 			_, jdk := jdkNames()[erased]
 			if (!jdk || strings.Contains(one, "<")) &&
 				slices.ContainsFunc(signatureClasses(one), func(class string) bool { return narrowed[class] }) ||
-				jdk && reachesGenericJDK(erased, name) {
+				jdk && reachesGenericJDK(erased, name+parameters) {
 				return true
 			}
 			continue
 		}
 		if slices.ContainsFunc(read.Methods, func(m Member) bool {
 			return m.Flags&(accPrivate|accStatic) == 0 && m.Name == name && strings.HasPrefix(m.Descriptor, parameters) &&
-				takesTypeVariable(SignatureOf(m.Attributes, read.Pool))
+				takesTypeVariable(SignatureOf(m.Attributes, read.Pool)) &&
+				(m.Flags&(accPublic|accProtected) != 0 || packageOf(erased) == packageOf(classFile.ThisClass))
 		}) {
 			return true
 		}
@@ -9410,12 +9413,17 @@ func declaresAbove(classFile *ClassFile, supertype, name, parameters string, nar
 	return false
 }
 
+// packageOf is the package of a class, by its internal name: "" for the
+// default package.
+func packageOf(class string) string {
+	return class[:max(strings.LastIndexByte(class, '/'), 0)]
+}
+
 // takesTypeVariable reports whether a method's generic signature gives a
 // parameter a type variable (`m(T)`, `m(List<T>)`): only such a method takes
 // another type erased than with a subclass's type arguments, which is what
 // javac writes a bridge for. One declared as it is (`m(String)` of a plain
-// interface) asks for the bridge, and a package-private one of another
-// package is not inherited at all.
+// interface) asks for the bridge.
 func takesTypeVariable(signature string) bool {
 	open, closing := strings.IndexByte(signature, '('), strings.IndexByte(signature, ')')
 	if open < 0 || closing < open {
@@ -9440,18 +9448,20 @@ func takesTypeVariable(signature string) bool {
 }
 
 // genericJDKMethods names generic types of the JDK's, with the methods of
-// theirs that take a type variable, which a plain type of the JDK's extends
-// with type arguments: a list of those met, not of all.
+// theirs that take a type variable, by name and erased parameters, which a
+// plain type of the JDK's extends with type arguments: a list of those met,
+// not of all (`Map.put` is not).
 var genericJDKMethods = map[string][]string{
-	"java/lang/Comparable":              {"compareTo"},
-	"java/util/Comparator":              {"compare"},
-	"java/util/PrimitiveIterator":       {"forEachRemaining"},
-	"java/util/Spliterator$OfPrimitive": {"tryAdvance", "forEachRemaining"},
+	"java/lang/Comparable":              {"compareTo(Ljava/lang/Object;)"},
+	"java/util/Comparator":              {"compare(Ljava/lang/Object;Ljava/lang/Object;)"},
+	"java/util/PrimitiveIterator":       {"forEachRemaining(Ljava/lang/Object;)"},
+	"java/util/Spliterator$OfPrimitive": {"tryAdvance(Ljava/lang/Object;)", "forEachRemaining(Ljava/lang/Object;)"},
 }
 
 // reachesGenericJDK reports whether class, of the JDK's, or a type above it
-// is one of genericJDKMethods with a method of that name.
-func reachesGenericJDK(class, name string) bool {
+// is one of genericJDKMethods with a method of that name and parameters
+// (`compareTo(Ljava/lang/Object;)`).
+func reachesGenericJDK(class, method string) bool {
 	seen, next := map[string]bool{}, []string{class}
 	for len(next) > 0 {
 		one := next[0]
@@ -9460,7 +9470,7 @@ func reachesGenericJDK(class, name string) bool {
 			continue
 		}
 		seen[one] = true
-		if slices.Contains(genericJDKMethods[one], name) {
+		if slices.Contains(genericJDKMethods[one], method) {
 			return true
 		}
 		next = append(next, jdkNames()[one].supers...)

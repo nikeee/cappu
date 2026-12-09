@@ -1611,23 +1611,27 @@ javac writes its bridges itself, and a written one would clash with them.
 What reaches it is read through the siblings (`declaresAbove`): a method a
 subclass inherits whose signature gives a parameter a type variable
 (`takesTypeVariable`), as only such a one makes javac write a bridge; a
-plain interface's `m(String)` asks for one instead. Of a type they do not
-read, the JDK's plain ones have their supertypes in `jdkNames`, though not
-their type arguments: one reaches the method where a generic type above it
-declares one of the name (`genericJDKMethods`, a list of those met:
-`Comparable` above `Calendar`, `Spliterator.OfPrimitive` above
-`Spliterator.OfInt`), and not otherwise (`Runnable`, `RuntimeException`,
-`Number`). Any other, and one with type arguments, is taken to reach it
-where its type arguments name the type the bridge narrows a parameter to, or
-an array of it (`Comparator<Order>`), and a library's plain type where it
-names that type itself, which is what a plain type extends a generic one
-for. Gaps: a library's type variable handed on through a sibling
-(`Q<T> extends Lib<T>`) is not substituted, and a library's plain type that
-names the narrowed type without being generic (`Animal` behind
-`compareTo(Animal)`) keeps the bridge out. That is the class compiled against
-the classes it was read beside: a whole program decompiled at once writes
-those supertypes raw too, where the bridges are then missing (an enum
-implementing an interface that extends `Comparator<Order>`). Not a bridge
+plain interface's `m(String)` asks for one instead, and a package-private
+method of another package is not inherited. Of a type they do not read,
+the JDK's plain ones have their supertypes in `jdkNames`, though not their
+type arguments: one reaches the method where a generic type above it
+declares one of the name and erased parameters (`genericJDKMethods`, a list
+of those met: `Comparable` above `Calendar`, `Spliterator.OfPrimitive`
+above `Spliterator.OfInt`; not `Map.put`), and not otherwise (`Runnable`,
+`RuntimeException`, `Number`). A JDK type with type arguments reaches it so
+too, or where its type arguments name the type the bridge narrows a
+parameter to, or an array of it (`Comparator<Order>`); a library's type,
+which is any `jdkNames` does not list (`com.sun.*` and `jdk.*` among them),
+where its type arguments or its own name do, which is what a plain type
+extends a generic one for. Gaps: a type variable handed on through a
+sibling (`Q<T> extends Lib<T>`, `Q2<T> extends Function<T, Integer>`) is
+not substituted, and a library's plain type that names the narrowed type
+without being generic (`Animal` behind `compareTo(Animal)`) keeps the
+bridge out. That is the class compiled against the classes it was read
+beside: a whole program decompiled at once writes those supertypes raw too,
+where the bridges are then missing (an enum implementing an interface that
+extends `Comparator<Order>`, a class implementing one that extends
+`Function<String[], Integer>`), a trade for the classes decompiled alone. Not a bridge
 that only narrows the return type, which source overrides as it is. One that
 hands a parameter on uncast, to a wider one, calls a method of the
 superclass: where the head writes that superclass raw, the argument is cast

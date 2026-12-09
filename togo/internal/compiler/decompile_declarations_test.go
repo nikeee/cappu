@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -449,6 +450,27 @@ public class D6 extends Mid6 implements java.util.function.Supplier<String> {
 `, "PVX.java": `class PVB<C> { public String m(C c) { return "pvb" + c; } }
 interface PV { String m(String s); }
 public class PVX extends PVB<String> implements PV {}
+`, "Leo.java": `interface PL extends java.util.function.Function<Leo, Integer> {}
+public class Leo implements PL, java.util.function.Supplier<String> {
+  public Integer apply(Leo s) { return 1; }
+  public String get() { return "l"; }
+}
+`, "Two.java": `interface Cmp<T> { int compareTo(T a, T b); }
+public class Two extends java.util.GregorianCalendar implements Cmp<String> {
+  public int compareTo(String a, String b) { return 2; }
+}
+`, "S7.java": `abstract class Base7<T> { abstract String m(T t); }
+class Mid7 extends Base7<String> { String m(String s) { return "mid"; } }
+public class S7 extends Mid7 implements java.util.function.Supplier<String> {
+  String m(String s) { return "s7"; }
+  public String get() { return "s"; }
+}
+`, "PVC.java": `package p;
+public class PVC<C> { String m(C c) { return "pvc"; } }
+`, "PVY.java": `package q;
+interface G<T> { String m(T t); }
+class Mid extends p.PVC<String> {}
+public class PVY extends Mid implements G<String> { public String m(String s) { return "pvy" + s; } }
 `})
 	at := filepath.Join(classes, "Order.class")
 	text, err := DecompileWith(readFile(t, at), SiblingsBeside(at, "Order"))
@@ -486,8 +508,11 @@ public class PVX extends PVB<String> implements PV {}
 	// tryAdvance and GregorianCalendar's compareTo are generic above them
 	// (javac writes the bridge), also behind a sibling without a signature,
 	// and Number has none. A type argument a sibling hands on names the class
-	// the bridge narrows to, or an array of it. A plain interface's `m(String)`
-	// is not generic: it asks for the bridge to PVB's raw m(Object).
+	// the bridge narrows to, or an array of it, by its whole name (Leo, not
+	// eo). A plain interface's `m(String)` is not generic: it asks for the
+	// bridge to PVB's raw m(Object). Calendar's compareTo takes one parameter,
+	// not Cmp's two, and of another package a package-private m(C) is not
+	// inherited: neither keeps the bridge out. Of the same package it is.
 	for _, one := range []struct {
 		name    string
 		written bool
@@ -495,15 +520,17 @@ public class PVX extends PVB<String> implements PV {}
 	}{
 		{"SpInt", false, "tryAdvance(Object"}, {"MyCal", false, "compareTo(Object"},
 		{"MyNumber", true, "compareTo(Object"}, {"Arr", false, "apply(Object"}, {"Ord", false, "compare(Object"},
-		{"D6", false, "compareTo(Object"}, {"PVX", true, "m(String"},
+		{"D6", false, "compareTo(Object"}, {"PVX", true, "m(String"}, {"Leo", false, "apply(Object"},
+		{"Two", true, "compareTo(Object arg0, Object"}, {"q/PVY", true, "m(Object"},
+		{"S7", false, "m(Object"},
 	} {
-		at = filepath.Join(classes, one.name+".class")
+		at = filepath.Join(classes, filepath.FromSlash(one.name)+".class")
 		if text, err = DecompileWith(readFile(t, at), SiblingsBeside(at, one.name)); err != nil {
 			t.Fatal(err)
 		}
 		if strings.Contains(text, one.bridge) != one.written {
 			t.Errorf("%s: want the bridge %s written %v:\n%s", one.name, one.bridge, one.written, text)
 		}
-		compileWithJavacOn(t, filepath.Join(t.TempDir(), "again"), one.name, text, classes)
+		compileWithJavacOn(t, filepath.Join(t.TempDir(), "again"), path.Base(one.name), text, classes)
 	}
 }
