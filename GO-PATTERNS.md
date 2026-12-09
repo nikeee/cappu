@@ -1706,3 +1706,22 @@ InnerClasses, read through the siblings, and a member class of the JDK's is
 among the names its outer class has in the table of the JDK's. Only a class
 neither knows falls back on the list: not in it is top-level, and with no
 list at all the `$` still splits.
+
+## Generic method heads: only where the erased one breaks its callers
+
+The decompiler writes method heads erased: a generic method's parameters and
+result are their erasures, and it declares no type parameters. That keeps
+overriding intact, which a half-generic head would break: `<T> Object[]
+toArray(Object[])` overrides neither `<T> T[] toArray(T[])` nor its erasure.
+The one exception is a throws clause that names a type variable of the
+method (`genericThrows`, #96). Erased, `throws X` becomes its bound, and every
+caller has to catch that. So that head declares the method's type parameters
+(by the bounds rule of a class's, `typeParameterList`) and throws the
+variable; everything else stays erased, so X appears only in the throws
+clause and a call infers it from there, as RuntimeException for a bound of
+Exception or Throwable (JLS 18.4). A `throw` in the body of a value typed as
+the bound is cast to the variable. Two limits: a call that only compiles with
+unchecked conversion (a raw argument for a parameterized parameter of a class
+not decompiled) gets an erased throws clause from javac anyway, and a type
+variable of the class in a throws clause stays erased, since a member of a
+raw type is erased too.
