@@ -1556,7 +1556,10 @@ each statement go in front of its value. (A value that names nothing but
 literals is what javac folded an initializer to, `DEBUG ? f() : 0` to `0`;
 written as it is, the field would be a constant variable whose reads javac
 inlines and that no longer initialize the interface, so it is written
-`true ? 0 : (Integer) null`, no constant and the same bytecode.) A
+`true ? 0 : (Integer) null`, no constant and the same bytecode. Of
+`ON && false` javac leaves a test of ON for nothing, `if (ON) {}`, and then
+`false`: the two are the one initializer `ON && false`, or `!ON || true`,
+which read ON as javac's did, and the test's markers go in front of it.) A
 body refused whole maps every line to its throw, a refused part its lines to
 the part's throw, and so do the lambdas and the local and anonymous classes
 created in them, which the text writes nowhere (`madeLines`, following what

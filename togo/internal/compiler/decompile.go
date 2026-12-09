@@ -12711,26 +12711,58 @@ func decompileBody(
 	return body, flattenStatements(d.statements), d.chained, nil
 }
 
-// initializedField is a static field and the value its initializer gives it.
+// initializedField is a static field and the value its initializer gives it,
+// and the lines of the body that held it.
 type initializedField struct {
 	name, value string
+	lines       []string
 }
 
 // initializedFields are the static fields of classFile statements assign and
 // the values, when they are nothing but assignments of them, at most one of
 // each, in the order the fields are declared: the initializers source wrote,
 // as javac compiled them, and runs them in that order. Each statement is a
-// line of the body.
+// line of the body. A condition javac tests for nothing right before a
+// constant boolean is stored is what it left of `ON && false` (`if (ON) {}`,
+// then `false`) or `ON || true`: the condition is still read, and the field
+// is no constant variable.
 func initializedFields(classFile *ClassFile, statements []stmt) []initializedField {
 	if n := len(statements); n > 0 && statements[n-1].Text == "return;" && statements[n-1].Nested == nil {
 		statements = statements[:n-1]
 	}
 	var fields []initializedField
 	next := 0
-	for _, one := range statements {
+	for i := 0; i < len(statements); i++ {
+		var lines []string
+		condition, opens := strings.CutPrefix(statements[i].Text, "if (")
+		condition, closes := strings.CutSuffix(condition, ") {")
+		tested := opens && closes
+		if tested {
+			if i+3 >= len(statements) || statements[i].Nested != nil || statements[i+1].Nested == nil ||
+				len(*statements[i+1].Nested) != 0 || statements[i+2].Text != "}" || statements[i+2].Nested != nil {
+				return nil
+			}
+			lines = []string{statements[i].Text, statements[i+2].Text}
+			i += 3
+		}
+		one := statements[i]
 		name, value, ok := strings.Cut(one.Text, " = ")
 		if !ok || one.Nested != nil || !strings.HasSuffix(value, ";") {
 			return nil
+		}
+		value = strings.TrimSuffix(value, ";")
+		if tested {
+			if !noSpaceText.MatchString(condition) {
+				condition = "(" + condition + ")"
+			}
+			switch value {
+			case "false":
+				value = condition + " && false"
+			case "true":
+				value = condition + " || true"
+			default:
+				return nil
+			}
 		}
 		for next < len(classFile.Fields) && (classFile.Fields[next].Name != name || classFile.Fields[next].Flags&accStatic == 0) {
 			next++
@@ -12738,7 +12770,7 @@ func initializedFields(classFile *ClassFile, statements []stmt) []initializedFie
 		if next == len(classFile.Fields) {
 			return nil
 		}
-		fields = append(fields, initializedField{name, strings.TrimSuffix(value, ";")})
+		fields = append(fields, initializedField{name, value, append(lines, one.Text)})
 		next++
 	}
 	return fields
@@ -12747,13 +12779,20 @@ func initializedFields(classFile *ClassFile, statements []stmt) []initializedFie
 // initializers are the initializers of the fields an interface's `<clinit>`
 // assigns, by field name, out of its body as closeBody wrote it: one line per
 // statement, the last ones before the closing brace. Each takes the marks of
-// the lines its statement held, and the last one those of the brace too,
+// the lines its statements held, and the last one those of the brace too,
 // which javac gives no line of its own but another compiler may.
 func initializers(classFile *ClassFile, body []string) map[string]string {
 	values := map[string]string{}
-	first := len(body) - 1 - len(classFile.initializers)
+	at := len(body) - 1
+	for _, one := range classFile.initializers {
+		at -= len(one.lines)
+	}
 	for i, one := range classFile.initializers {
-		marked := strings.TrimSuffix(body[first+i], one.name+" = "+one.value+";")
+		marked := ""
+		for _, line := range one.lines {
+			marked += strings.TrimSuffix(body[at], line)
+			at++
+		}
 		if i == len(classFile.initializers)-1 {
 			marked += strings.TrimSuffix(body[len(body)-1], "}")
 		}

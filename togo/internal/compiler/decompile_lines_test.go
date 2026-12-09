@@ -613,6 +613,8 @@ func TestDecompileMapsAnInterfacesInitializersToTheirFields(t *testing.T) {
   String NAME =
       String.valueOf(SIZES[0]);
   Runnable RUN = () -> System.out.print(NAME);
+  boolean TRACE = SIZES.length > 3
+      && false;
 }
 `})
 	b := readClass(t, classes, "Keys")
@@ -627,7 +629,7 @@ func TestDecompileMapsAnInterfacesInitializersToTheirFields(t *testing.T) {
 	if strings.Contains(text, "static {") {
 		t.Errorf("an interface declares a static initializer:\n%s", text)
 	}
-	wanted := map[int]string{2: "SIZES = ", 3: "NAME = ", 4: "NAME = ", 5: "RUN = "}
+	wanted := map[int]string{2: "SIZES = ", 3: "NAME = ", 4: "NAME = ", 5: "RUN = ", 6: "TRACE = "}
 	mapped := methodMap(lines, "Keys", "<clinit>")
 	for line := range mapped {
 		if _, ok := wanted[line]; !ok {

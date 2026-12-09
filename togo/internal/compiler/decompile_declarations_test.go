@@ -231,7 +231,9 @@ func TestDecompileKeepsAFoldedInterfaceFieldNoConstant(t *testing.T) {
 // An interface has no static initializer: what its `<clinit>` assigns its
 // fields is written back as their initializers, in the order they are
 // declared - an array, a call, a lambda, an anonymous class, and a field read
-// by the next one. A nested interface is one too.
+// by the next one. A nested interface is one too. What javac leaves of
+// `ON && false` - the condition tested for nothing, then `false` - is written
+// back as that, which reads ON and is no constant.
 func TestDecompileWritesAnInterfacesStaticInitializerAsItsFields(t *testing.T) {
 	source := roundTrip(t, "Fields", `import java.util.List;
 import java.util.function.IntUnaryOperator;
@@ -243,14 +245,20 @@ public class Fields {
     IntUnaryOperator TWICE = x -> 2 * x;
     Runnable HELLO = new Runnable() { public void run() { System.out.print("hello "); } };
     int SUM = KEYS[0] + KEYS[2];
+    boolean ON = Boolean.getBoolean("fields.on");
+    boolean TRACE = ON && false;
+    boolean ALSO = ON || true;
+    boolean BOTH = (ON || KEYS.length > 2) && false;
   }
   public static void main(String[] args) {
     Sizes.HELLO.run();
     System.out.println(Sizes.BLOCK + " " + Sizes.KEYS.length + " " + Sizes.NAMES + " " + Sizes.TWICE.applyAsInt(4) + " " + Sizes.SUM);
+    System.out.println(Sizes.TRACE + " " + Sizes.ALSO + " " + Sizes.BOTH);
   }
 }
 `)
-	wantText(t, source, "int[] KEYS = new int[]{16, 24, 32};", "int SUM = KEYS[0] + KEYS[2];")
+	wantText(t, source, "int[] KEYS = new int[]{16, 24, 32};", "int SUM = KEYS[0] + KEYS[2];",
+		"boolean TRACE = ON && false;", "boolean ALSO = !ON || true;", "BOTH = (!ON && KEYS.length > 2) && false;")
 	if strings.Contains(source, "static {") {
 		t.Errorf("an interface declares a static initializer:\n%s", source)
 	}
