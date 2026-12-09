@@ -1503,7 +1503,11 @@ coarsely, and the markers inside put them on their own lines. Block lambdas
 and the methods of an anonymous class are marked inside; its constructor and
 initializer blocks are not, since the heuristics that read them back would see
 the markers. Enum constants carry the lines of `<clinit>` that build them (a
-line several are built on, the first's). A
+line several are built on, the first's), and so does an interface's field,
+whose initializer is the statement of its `<clinit>` that assigns it: an
+interface declares no static initializer, so one that assigns its fields and
+nothing else is written as their initializers, and the markers in front of
+each statement go in front of its value. A
 body refused whole maps every line to its throw, a refused part its lines to
 the part's throw, and so do the lambdas and the local and anonymous classes
 created in them, which the text writes nowhere (`madeLines`, following what

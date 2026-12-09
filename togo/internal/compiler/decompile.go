@@ -5671,7 +5671,7 @@ func anonymousMembers(classFile *ClassFile, block []string, reserved map[string]
 		// The constructor is javac's and is not written back, so a field it
 		// assigned cannot stay final. One with an initializer of its own is
 		// not written back here either - capturedFields refuses that class.
-		lines = append(lines, fieldSource(field, classFile, false))
+		lines = append(lines, fieldSource(field, classFile, false, nil))
 	}
 	for i := range classFile.Methods {
 		method := classFile.Methods[i]
@@ -11454,7 +11454,7 @@ func constantValue(field Member, classFile *ClassFile) (expr, bool) {
 	return value, true
 }
 
-func fieldSource(field Member, classFile *ClassFile, keepFinal bool) string {
+func fieldSource(field Member, classFile *ClassFile, keepFinal bool, initialized map[string]string) string {
 	fieldType := descriptorSourceType(field.Descriptor, scopeOf(classFile))
 	modifiers := accessModifiers(field.Flags)
 	if field.Flags&accStatic != 0 {
@@ -11473,6 +11473,9 @@ func fieldSource(field Member, classFile *ClassFile, keepFinal bool) string {
 	hasValue := false
 	if value, ok := constantValue(field, classFile); ok {
 		initializer = " = " + coerce(value, fieldType)
+		hasValue = true
+	} else if value, ok := initialized[field.Name]; ok {
+		initializer = " = " + value
 		hasValue = true
 	}
 	// A blank `static final` is only legal when something assigns it; when the
@@ -12160,7 +12163,61 @@ func decompileBody(
 			return nil, nil, "", err
 		}
 	}
+	// An interface declares no static initializer, only its fields'.
+	if method.Name == "<clinit>" && classFile.Flags&accInterface != 0 {
+		classFile.initializers = initializedFields(classFile, d.statements)
+	}
 	return body, flattenStatements(d.statements), d.chained, nil
+}
+
+// initializedField is a static field and the value its initializer gives it.
+type initializedField struct {
+	name, value string
+}
+
+// initializedFields are the static fields of classFile statements assign and
+// the values, when they are nothing but one assignment of each, in the order
+// the fields are declared: the initializers source wrote, which javac runs in
+// that order. Each statement is a line of the body.
+func initializedFields(classFile *ClassFile, statements []stmt) []initializedField {
+	if n := len(statements); n > 0 && statements[n-1].Text == "return;" && statements[n-1].Nested == nil {
+		statements = statements[:n-1]
+	}
+	var fields []initializedField
+	next := 0
+	for _, one := range statements {
+		name, value, ok := strings.Cut(one.Text, " = ")
+		if !ok || one.Nested != nil || !strings.HasSuffix(value, ";") {
+			return nil
+		}
+		for next < len(classFile.Fields) && (classFile.Fields[next].Name != name || classFile.Fields[next].Flags&accStatic == 0) {
+			next++
+		}
+		if next == len(classFile.Fields) {
+			return nil
+		}
+		fields = append(fields, initializedField{name, strings.TrimSuffix(value, ";")})
+		next++
+	}
+	return fields
+}
+
+// initializers are the initializers of the fields an interface's `<clinit>`
+// assigns, by field name, out of its body as closeBody wrote it: one line per
+// statement, the last ones before the closing brace. Each takes the marks of
+// the lines its statement held, and the last one those of the brace too,
+// which javac gives no line of its own but another compiler may.
+func initializers(classFile *ClassFile, body []string) map[string]string {
+	values := map[string]string{}
+	first := len(body) - 1 - len(classFile.initializers)
+	for i, one := range classFile.initializers {
+		marked := strings.TrimSuffix(body[first+i], one.name+" = "+one.value+";")
+		if i == len(classFile.initializers)-1 {
+			marked += strings.TrimSuffix(body[len(body)-1], "}")
+		}
+		values[one.name] = marked + one.value
+	}
+	return values
 }
 
 // generatedFields are the fields javac writes for itself, and regenerates from
@@ -12669,6 +12726,7 @@ func decompileClassAt(classFile *ClassFile, depth int) (string, int, error) {
 	generated := generatedConstructor(classFile)
 	components := recordComponents(classFile)
 	var bodies [][]string
+	var initialized map[string]string
 	staticInitializerLost := false
 	for i := range classFile.Methods {
 		method := classFile.Methods[i]
@@ -12690,6 +12748,10 @@ func decompileClassAt(classFile *ClassFile, depth int) (string, int, error) {
 		}
 		if !reconstructed && method.Name == "<clinit>" {
 			staticInitializerLost = true
+		}
+		if reconstructed && method.Name == "<clinit>" && classFile.initializers != nil {
+			initialized = initializers(classFile, body)
+			continue
 		}
 		// A static initializer left empty held nothing but what javac
 		// generates - an enum's constants and the array it keeps them in.
@@ -12735,7 +12797,7 @@ func decompileClassAt(classFile *ClassFile, depth int) (string, int, error) {
 			continue
 		}
 		keepFinal := !staticInitializerLost || field.Flags&accStatic == 0
-		lines = append(lines, fieldSource(field, classFile, keepFinal))
+		lines = append(lines, fieldSource(field, classFile, keepFinal, initialized))
 	}
 	for _, body := range bodies {
 		lines = append(append(lines, ""), body...)

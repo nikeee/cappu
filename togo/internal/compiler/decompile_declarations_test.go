@@ -191,3 +191,31 @@ public class Marked {
 `)
 	wantText(t, source, "record Words(String @Marked.A ... xs) {")
 }
+
+// An interface has no static initializer: what its `<clinit>` assigns its
+// fields is written back as their initializers, in the order they are
+// declared - an array, a call, a lambda, an anonymous class, and a field read
+// by the next one. A nested interface is one too.
+func TestDecompileWritesAnInterfacesStaticInitializerAsItsFields(t *testing.T) {
+	source := roundTrip(t, "Fields", `import java.util.List;
+import java.util.function.IntUnaryOperator;
+public class Fields {
+  interface Sizes {
+    int BLOCK = 16;
+    int[] KEYS = {16, 24, 32};
+    List<String> NAMES = List.of("a", "b");
+    IntUnaryOperator TWICE = x -> 2 * x;
+    Runnable HELLO = new Runnable() { public void run() { System.out.print("hello "); } };
+    int SUM = KEYS[0] + KEYS[2];
+  }
+  public static void main(String[] args) {
+    Sizes.HELLO.run();
+    System.out.println(Sizes.BLOCK + " " + Sizes.KEYS.length + " " + Sizes.NAMES + " " + Sizes.TWICE.applyAsInt(4) + " " + Sizes.SUM);
+  }
+}
+`)
+	wantText(t, source, "int[] KEYS = new int[]{16, 24, 32};", "int SUM = KEYS[0] + KEYS[2];")
+	if strings.Contains(source, "static {") {
+		t.Errorf("an interface declares a static initializer:\n%s", source)
+	}
+}

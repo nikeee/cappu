@@ -618,7 +618,7 @@ func TestDecompileSaysWhenAnAnnotationCannotBeRead(t *testing.T) {
 		"element":     {field(0, 1, 0, 2, 0, 1, 0, 6, 'I', 0, 4), "/* cappu: an annotation not written back: an element named "},
 		"too deep":    {field(deep...), "/* cappu: annotations not written back: "},
 	} {
-		got := fieldSource(one.field, classFile, true)
+		got := fieldSource(one.field, classFile, true, nil)
 		if !strings.HasPrefix(got, one.want) || !strings.HasSuffix(got, " */\nint f;") {
 			t.Errorf("%s: %q, want it to start with %q", name, got, one.want)
 		}

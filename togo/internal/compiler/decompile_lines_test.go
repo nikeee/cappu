@@ -573,3 +573,37 @@ func TestDecompileMapsNoTopLevelDollarClassToAThrow(t *testing.T) {
 		}
 	}
 }
+
+// An interface's static initializer is written as the initializers of its
+// fields: every line of it maps to the field whose initializer holds it, and
+// the text is still Decompile's.
+func TestDecompileMapsAnInterfacesInitializersToTheirFields(t *testing.T) {
+	classes := compileJava(t, map[string]string{"Keys.java": `public interface Keys {
+  int[] SIZES = {16, 24};
+  String NAME =
+      String.valueOf(SIZES[0]);
+  Runnable RUN = () -> System.out.print(NAME);
+}
+`})
+	b := readClass(t, classes, "Keys")
+	siblings := SiblingsBeside(filepath.Join(classes, "Keys.class"), "Keys")
+	text, lines, err := DecompileMapped(b, siblings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain, err := DecompileWith(b, siblings); err != nil || text != plain {
+		t.Errorf("the mapped text is not Decompile's (%v):\n%s\nvs\n%s", err, text, plain)
+	}
+	if strings.Contains(text, "static {") {
+		t.Errorf("an interface declares a static initializer:\n%s", text)
+	}
+	wanted := map[int]string{2: "SIZES = ", 3: "NAME = ", 4: "NAME = ", 5: "RUN = "}
+	mapped := methodMap(lines, "Keys", "<clinit>")
+	for line := range mapped {
+		if _, ok := wanted[line]; !ok {
+			t.Errorf("line %d of the static initializer is mapped, want only %v", line, wanted)
+		}
+	}
+	wantMappedLines(t, text, mapped, wanted)
+	wantMappedLines(t, text, methodMap(lines, "Keys", "lambda$static$"), map[int]string{5: "System.out.print"})
+}

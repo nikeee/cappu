@@ -97,6 +97,10 @@ type ClassFile struct {
 	// in when that body is decompiled: the constant list needs the arguments
 	// source wrote, which are only in there.
 	builtEnumConstants []builtEnumConstant
+	// initializers are the fields an interface's `<clinit>` assigns and the
+	// values, when it does nothing else: an interface declares no static
+	// initializer, only the fields' (initializedFields).
+	initializers []initializedField
 	// Siblings reads the classes javac generated beside this one - the
 	// synthetic `Outer$1` an enum switch keeps its map in, for one. Reading a
 	// class file never sets it; a caller that knows where the bytes came from
