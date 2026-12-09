@@ -156,8 +156,10 @@ type expr struct {
 	Bin *binaryNode
 	// Inner is the value a narrowing conversion wraps.
 	Inner *expr
-	// Cast is set on a checkcast: stored into a variable that has held only
-	// null, the cast's type is what to try first - a use may still say better.
+	// Cast is set on a checkcast and on the cast a signature-polymorphic
+	// call's descriptor puts around it: stored into a variable that has held
+	// only null, the cast's type is what to try first - a use may still say
+	// better - and passed to such a call, its type is sure.
 	Cast bool
 	// Polymorphic is set on a signature-polymorphic call declared to return
 	// Object. Cast as it is, it would be linked as returning the cast's type,
@@ -4525,14 +4527,16 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 		// unless it is sure to have the type named: a variable declared so, a
 		// cast and a string. A call or a field may be of a type variable,
 		// erased here and inferred by javac, and javac types a conditional
-		// Object. An anonymous class has no name to cast to, and its `new`
-		// is of its own type already.
-		_, polymorphic := signaturePolymorphic[owner+"."+name]
-		if typ, writable := sourceTypeName(target, d.scope()); polymorphic && writable && !primitiveTypeNames[target] {
+		// Object. An anonymous class has no name to cast to - not one
+		// written inline, which its own file knows by one - and its `new`
+		// and its `this` are of its own type already.
+		if _, polymorphic := signaturePolymorphic[owner+"."+name]; polymorphic && !primitiveTypeNames[target] &&
+			(!d.classFile.Inlined || target != strings.ReplaceAll(d.classFile.ThisClass, "/", ".")) {
+			typ, writable := sourceTypeName(target, d.scope())
 			held, named := d.byName[value.Text]
 			exact := value.Type == typ && text == value.Text &&
 				(named && held.Authoritative || value.Cast || stringText.MatchString(text))
-			if !exact {
+			if writable && !exact {
 				operand := at(value, precUnary)
 				if text != value.Text {
 					operand = "(" + text + ")"
@@ -4980,9 +4984,9 @@ func (d *bodyDecompiler) inlineLambda(body Member, captures, passed []string, yi
 		if entry, ok := locals[slot.Slot]; ok {
 			entry.Name = bound[i]
 			// A captured variable is declared where the lambda is written, and
-			// a type guessed there is what javac sees in here too, not the
-			// parameter javac declared it as.
-			if outer, ok := d.byName[bound[i]]; ok && !outer.Authoritative && !outer.Open {
+			// a type guessed there is what javac sees in here too, where it
+			// is not the type javac declared the parameter as.
+			if outer, ok := d.byName[bound[i]]; ok && !outer.Authoritative && outer.Type != entry.Type {
 				entry.Type, entry.Authoritative = outer.Type, false
 			}
 		}

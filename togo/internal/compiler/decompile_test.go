@@ -6667,9 +6667,12 @@ public class LibraryArguments {
 // the Object. Lost, the program still compiles, but invokeExact and an exact
 // VarHandle throw WrongMethodTypeException. An anonymous class is passed as
 // it is: its type has no name; a top-level class with a `$` in its name has
-// one. With and without the debug table: without it a local declared Object
-// is declared as what was stored in it, which a lambda capturing it sees too,
-// for the descriptor and for the overload a call binds.
+// one, and so does an anonymous class's own `this` though its file knows it
+// by one. With and without the debug table: without it a local declared
+// Object is declared as what was stored in it, which a lambda capturing it
+// sees too, for the descriptor and for the overload a call binds - and an int
+// stored a char is declared a char, which it prints as. A captured primitive
+// whose type is the one javac declared is as sure as it was.
 func TestDecompileKeepsTheDescriptorOfASignaturePolymorphicCall(t *testing.T) {
 	const made = `public class Made$1 {}
 `
@@ -6720,6 +6723,22 @@ public class Exact {
     System.out.println(captured.get());
     java.util.function.Supplier<String> bound = () -> log(x);
     System.out.println(bound.get());
+    System.out.println(new Object() {
+      volatile int n;
+      public String toString() {
+        try {
+          VarHandle vh = MethodHandles.lookup().findVarHandle(getClass(), "n", int.class);
+          return "n" + vh.compareAndSet(this, 0, 5);
+        } catch (ReflectiveOperationException e) { return "f"; }
+      }
+    });
+    int i = s.charAt(0);
+    Runnable printed = () -> System.out.println(i);
+    printed.run();
+    int n = args.length;
+    int big = args.length + 4;
+    java.util.function.BooleanSupplier compared = () -> n == (big > 3 ? 1 : 0);
+    System.out.println(compared.getAsBoolean());
   }
 }
 `
