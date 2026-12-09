@@ -4523,8 +4523,8 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 		// erased here and inferred by javac, and javac types a conditional
 		// Object. An anonymous class has no name to cast to, and its `new`
 		// is of its own type already.
-		if _, ok := signaturePolymorphic[owner+"."+name]; ok && !primitiveTypeNames[target] && writableTypeName(target) {
-			typ := sourceTypeText(target, d.scope())
+		_, polymorphic := signaturePolymorphic[owner+"."+name]
+		if typ, writable := sourceTypeName(target, d.scope()); polymorphic && writable && !primitiveTypeNames[target] {
 			held, named := d.byName[value.Text]
 			exact := value.Type == typ && text == value.Text &&
 				(named && held.Authoritative || value.Cast || stringText.MatchString(text))
@@ -4975,6 +4975,12 @@ func (d *bodyDecompiler) inlineLambda(body Member, captures, passed []string, yi
 	for i, slot := range slots {
 		if entry, ok := locals[slot.Slot]; ok {
 			entry.Name = bound[i]
+			// A captured variable is declared where the lambda is written, and
+			// a type guessed there is what javac sees in here too, not the
+			// parameter javac declared it as.
+			if outer, ok := d.byName[bound[i]]; ok && !outer.Authoritative && !outer.Open {
+				entry.Type, entry.Authoritative = outer.Type, false
+			}
 		}
 	}
 	nested := &bodyDecompiler{
@@ -11233,10 +11239,12 @@ func (d *bodyDecompiler) step(
 		// A lambda cast to anything but its own interface is the intersection
 		// cast source wrote - `(Comparator<String> & Serializable) (a, b) ->
 		// ..` - and the marker alone is not a functional interface, so casting
-		// to it would not compile.
+		// to it would not compile. Which of the two source wrote first, and so
+		// what the cast erases to, the bytecode does not say: it is no cast
+		// whose type is sure.
 		if value.Lambda && typ != value.Type {
 			text := "(" + value.Type + " & " + typ + ") " + at(value, precUnary)
-			d.push(expr{Text: text, Prec: precUnary, Type: typ, Cast: true})
+			d.push(expr{Text: text, Prec: precUnary, Type: typ})
 			return nil
 		}
 		operand := at(value, precUnary)
@@ -11307,11 +11315,12 @@ func (d *bodyDecompiler) step(
 		// it, where the value is not an Object. Without that cast the call
 		// does not even compile where the value is used.
 		polymorphic := signaturePolymorphic[target.Owner+"."+target.Name]
-		if polymorphic && typ != "java.lang.Object" {
+		cast := polymorphic && typ != "java.lang.Object"
+		if cast {
 			text = "(" + typ + ") " + text
 			prec = precUnary
 		}
-		d.push(expr{Text: text, Prec: prec, Type: typ, Effects: true, Polymorphic: polymorphic})
+		d.push(expr{Text: text, Prec: prec, Type: typ, Effects: true, Polymorphic: polymorphic, Cast: cast})
 		return nil
 	}
 

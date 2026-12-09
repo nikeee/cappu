@@ -6661,15 +6661,27 @@ public class LibraryArguments {
 // A signature-polymorphic call is linked against the descriptor its call
 // site writes, which javac takes from the static type of each argument and
 // from the cast around the call: an argument passed as a supertype keeps that
-// type, as does a call of a generic method and a conditional, a lambda the
-// interface it was cast to, and a value cast first to Object and then to its
-// type keeps the Object. Lost, the program still compiles, but invokeExact
-// and an exact VarHandle throw WrongMethodTypeException. An anonymous class
-// is passed as it is: its type has no name. With and without the debug table:
-// without it a local declared Object is declared as what was stored in it.
+// type, as does a call returning its class's type variable and a conditional,
+// a lambda the interface it was cast to, one cast to an intersection the type
+// it erases to, and a value cast first to Object and then to its type keeps
+// the Object. Lost, the program still compiles, but invokeExact and an exact
+// VarHandle throw WrongMethodTypeException. An anonymous class is passed as
+// it is: its type has no name; a top-level class with a `$` in its name has
+// one. With and without the debug table: without it a local declared Object
+// is declared as what was stored in it, which a lambda capturing it sees too,
+// for the descriptor and for the overload a call binds.
 func TestDecompileKeepsTheDescriptorOfASignaturePolymorphicCall(t *testing.T) {
+	const made = `public class Made$1 {}
+`
 	const source = `import java.lang.invoke.*;
 public class Exact {
+  interface Thrower { String get() throws Throwable; }
+  static class Sub extends Made$1 {}
+  static String take(Made$1 m) { return "m"; }
+  static String ser(java.io.Serializable s) { return "s"; }
+  static String str() { return "t"; }
+  static String log(Object o) { return "lo" + o; }
+  static String log(CharSequence c) { return "lc" + c; }
   static Object field;
   static String id(Object o) { return "o" + o; }
   static String cs(CharSequence c) { return "c" + c; }
@@ -6697,10 +6709,22 @@ public class Exact {
     System.out.println((String) cs.invokeExact((CharSequence) (flag ? c1 : c2)));
     System.out.println((String) cs.invokeExact((CharSequence) ((CharSequence) obj() == null ? "a" : "b")));
     System.out.println((String) id.invoke(new Object() { public String toString() { return "anon"; } }));
+    MethodHandle take = l.findStatic(Exact.class, "take", MethodType.methodType(String.class, Made$1.class));
+    System.out.println((String) take.invokeExact((Made$1) new Sub()));
+    MethodHandle ser = l.findStatic(Exact.class, "ser", MethodType.methodType(String.class, java.io.Serializable.class));
+    System.out.println((String) ser.invokeExact((java.io.Serializable & Runnable) () -> {}));
+    MethodHandle str = l.findStatic(Exact.class, "str", MethodType.methodType(String.class));
+    MethodHandle ss = l.findStatic(Exact.class, "id", MethodType.methodType(String.class, Object.class)).asType(MethodType.methodType(String.class, String.class));
+    System.out.println((String) ss.invokeExact((String) str.invokeExact()));
+    Thrower captured = () -> (String) id.invokeExact(x);
+    System.out.println(captured.get());
+    java.util.function.Supplier<String> bound = () -> log(x);
+    System.out.println(bound.get());
   }
 }
 `
 	for _, flags := range [][]string{nil, {"-g"}} {
-		roundTripAll(t, "Exact", map[string]string{"Exact.java": source}, flags...)
+		sources := roundTripWithFlags(t, "Exact", map[string]string{"Made$1.java": made, "Exact.java": source}, flags, "Made$1")
+		wantNoText(t, sources["Exact"], "(String) (String)")
 	}
 }
