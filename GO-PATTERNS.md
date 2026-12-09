@@ -1478,8 +1478,9 @@ local or an anonymous class, or making one. InnerClasses says which: a local
 class has no outer class but a name, an anonymous one neither, and javac
 lists the classes around each it names (`inLocalClass`). A file without it
 names no nested class, unless an obfuscator stripped it: then only the name
-tells, of a class of the file's nest (NestHost) the scope cannot name and
-not all digits after the last `$`, which is javac's switch map. A class
+tells, of a class of the file's nest (NestHost, or without one the class
+the file's name begins with) the scope cannot name and not all digits after
+the last `$`, which is javac's switch map. A class
 literal of one, a cast to one, an `instanceof` of one and a parameter,
 return or variable of its type are still written by the binary name.)
 `writtenInPart` refuses such a body whole: one that names anything but the
@@ -1557,12 +1558,16 @@ another package too; a method keeps its cast, which still dispatches. A
 `new Iface() { .. }` is of the class javac wrote for it (`Anonymous`), which
 no cast can name: its own members are read off it as they are, and a member
 of the type it extends is cast to that type where the body hides the field
-or the member is private (`((Base) new Base() { int p = 3; }).p` reads
-Base's). Still open: a `var` of one, whose member is read through a cast to
-the binary name that does not compile, rather than silently through the
-type it extends; and an interface constant `hidden` cannot read, a JDK
-interface's (`SwingConstants.TOP`) when a class below the owner implements
-it.
+or the member is private or package-private (`((Base) new Base() { int p =
+3; }).p` reads Base's). Of an owner no cast can name, an anonymous or a
+local class, the expression source wrote was of it: a conditional, a switch
+or a call is read as it is (`(c ? new Base() { int m() {..} } : null).m()`).
+Still open: a `var` of one, declared as the type it extends, whose member
+is read through a cast to the binary name that does not compile, rather
+than silently through that type, which may have a field of the name or a
+method another one binds; and an interface constant `hidden` cannot read,
+a JDK interface's (`SwingConstants.TOP`) when a class below the owner
+implements it.
 
 The same bar holds for any rule that writes what used to be refused, since
 the bodies it lets through bring every gap they hold into the sweep. A null

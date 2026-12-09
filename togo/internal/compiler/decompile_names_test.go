@@ -994,9 +994,10 @@ func TestDecompileRefusesAnAnonymousClassNamingItsOwnType(t *testing.T) {
 // and only a field of it; a method keeps its cast, which still dispatches
 // (GSub's call). A `new Iface() { .. }` is of the class javac wrote for it:
 // its own members are read off it, the type it extends is cast to where
-// the body hides a field or the member is private. A `var` of one cannot be
-// written: its field is read through a cast that does not compile, not
-// silently through the type it extends.
+// the body hides a field or the member is private or package-private, and
+// a conditional or a switch of one is read as it is. A `var` of one cannot
+// be written: its field or method is read through a cast that does not
+// compile, not silently through the type it extends, also a JDK one.
 func TestDecompileCastsTheInstanceToTheOwnerOfAMember(t *testing.T) {
 	sources := map[string]string{
 		"Ev.java": `package a;
@@ -1043,6 +1044,10 @@ public class Mgr {
     ((GBase) h).f = 9;
     System.out.println(g.call() + " " + g.other(h) + " " + g.grand() + " " + ((Ev5) new Ev5() { public int k = 3; }).k
         + ((Priv) new Priv() {}).r + new Ev5() {}.k);
+    boolean c = args.length == 0;
+    int which = args.length;
+    System.out.println((c ? new Ev5() { int m5() { return 3; } } : null).m5() + (c ? new Ev5() { public int k = 4; } : null).k
+        + (switch (which) { case 0 -> new Ev5() { int m6() { return 6; } }; default -> null; }).m6());
   }
   static class Ev5 { public int k = 1; }
   interface I5 { int k = 3; }
@@ -1069,8 +1074,10 @@ public class Mgr {
 		wantNoText(t, text, ").q)")
 	}
 	classes, _ := decompileProgram(t, map[string]string{"V.java": `public class V {
-  public static class Ev { public int k = 1; }
+  public static class Ev { public int k = 1; public int m(Object o) { return 1; } }
   static int get() { var o = new Ev() { public int k = 3; }; return o.k; }
+  static int call() { var o = new Ev() { public int m(String s) { return 3; } }; return o.m("x"); }
+  static int point() { var o = new java.awt.Point(1, 2) { public int x = 5; }; return o.x; }
 }
 `})
 	at := filepath.Join(classes, "V.class")
@@ -1078,5 +1085,5 @@ public class Mgr {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantText(t, text, "(V$1) ")
+	wantText(t, text, "(V$1) ", "(V$2) ", "(V$3) ")
 }

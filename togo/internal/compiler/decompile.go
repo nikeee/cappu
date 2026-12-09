@@ -145,7 +145,7 @@ type expr struct {
 	Allocated bool
 	// Anonymous is the class javac wrote for a `new Iface() { .. }`, which
 	// source reads its members off: the expression is of it, Type names the
-	// type it extends.
+	// type it extends or implements.
 	Anonymous string
 	// Pending is the id of the object `new` left on the stack, which is not a
 	// value until its constructor has run. Every copy carries the same id, so
@@ -5594,11 +5594,15 @@ func (d *bodyDecompiler) staticCallee(owner, name string) (string, error) {
 // own, which writes its members by it. Not an anonymous class itself,
 // javac's own (`Outer$1.$SwitchMap$...`). A file with no InnerClasses names
 // no nested class, unless it was stripped of it (by an obfuscator): only the
-// name is left to go by then, of a class of this file's nest (NestHost) that
-// the scope does not name and that is not all digits after the last `$`.
+// name is left to go by then, of a class of this file's nest (NestHost, or
+// without one the class this one's name begins with) that the scope does
+// not name and that is not all digits after the last `$`.
 func (d *bodyDecompiler) inLocalClass(owner string) bool {
 	if _, listed := FindAttribute(d.classFile.Attributes, "InnerClasses"); !listed {
 		host := d.classFile.ThisClass
+		if cut := strings.IndexByte(host[strings.LastIndexByte(host, '/')+1:], '$'); cut >= 0 {
+			host = host[:strings.LastIndexByte(host, '/')+1+cut]
+		}
 		if attribute, ok := FindAttribute(d.classFile.Attributes, "NestHost"); ok && len(attribute.Bytes) == 2 {
 			host = PoolClassName(d.classFile.Pool, uint16(attribute.Bytes[0])<<8|uint16(attribute.Bytes[1]))
 		}
@@ -5679,11 +5683,16 @@ func (d *bodyDecompiler) receiverCallee(mnemonic string, target MemberRef, iface
 // name (`((AWTEvent) e).isPosted` on a FocusEvent), and a field of any
 // access is hidden by one a class below the owner or an interface it
 // implements declares (hidden). A field has no descriptor here. A
-// `new Iface() { .. }` is of the class javac wrote for it, which no cast can
-// name: its own members are read off it as it is, a member of the type it
-// extends through a cast to that type where the body declares one of the
-// name. Through `this`, a field of this class's superclass is `super.f`,
-// which reaches a protected one of another package too.
+// `new Iface() { .. }` is of the class javac wrote for it (expr.Anonymous):
+// a member of the type it extends is reached through it as through an
+// instance of a subclass. An owner no cast can name, an anonymous or a local
+// class, is the type of the expression source wrote: a `new`, a conditional
+// or a call is read as it is, but a variable is declared as the type the
+// class extends, which may have a member of the name, or a method another
+// one binds: it gets the cast to the binary name, which does not compile,
+// rather than silently reading the other. Through `this`, a field of this
+// class's superclass is `super.f`, which reaches a protected one of another
+// package too.
 func (d *bodyDecompiler) qualified(instance expr, owner, name, descriptor string) expr {
 	typ := typeName(owner, d.scope())
 	class := d.internalOf(instance.Type)
@@ -5691,14 +5700,23 @@ func (d *bodyDecompiler) qualified(instance expr, owner, name, descriptor string
 		class = instance.Anonymous
 	}
 	if instance.Type == "" || instance.Lambda || instance.Anonymous == owner ||
-		instance.Anonymous == "" && instance.Type == typ ||
-		!d.privateOrPackage(owner, name, descriptor) && (descriptor != "" || !d.hidden(class, owner, name)) {
+		instance.Anonymous == "" && instance.Type == typ {
+		return instance
+	}
+	cast := expr{Text: "(" + typ + ") " + at(instance, precUnary), Prec: precUnary, Type: typ}
+	if _, named := sourceTypeName(strings.ReplaceAll(owner, "/", "."), d.scope()); !named {
+		if _, variable := d.byName[instance.Text]; variable {
+			return cast
+		}
+		return instance
+	}
+	if !d.privateOrPackage(owner, name, descriptor) && (descriptor != "" || !d.hidden(class, owner, name)) {
 		return instance
 	}
 	if descriptor == "" && instance.Text == "this" && owner == d.classFile.SuperClass {
 		return expr{Text: "super", Prec: precPrimary, Type: typ}
 	}
-	return expr{Text: "(" + typ + ") " + at(instance, precUnary), Prec: precUnary, Type: typ}
+	return cast
 }
 
 // privateOrPackage reports whether the field (no descriptor) or method of

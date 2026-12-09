@@ -1026,9 +1026,11 @@ public class Thrown {
 // So is one reading a class declared in it or in an anonymous class, making
 // one, or calling a local record's or enum's static method, also as a method
 // reference. A top-level class named like a local one is none, beside or
-// not. A local class decompiled on its own would name its own members by the
-// binary name too. A file stripped of its InnerClasses tells a local class
-// by its name, also one declared in it, not javac's switch map.
+// not, unless its name begins with the reading class's and a `$`. A local
+// class decompiled on its own would name its own members by the binary
+// name too. A file stripped of its InnerClasses tells a local class by its
+// name, also one declared in it, not javac's switch map nor a member class,
+// and of its nest by NestHost or, stripped of that too, by its own name.
 func TestDecompileRefusesABodyReadingALocalInterface(t *testing.T) {
 	source := roundTrip(t, "Lazy", `public class Lazy {
   static String get() {
@@ -1070,8 +1072,9 @@ func TestDecompileRefusesABodyReadingALocalInterface(t *testing.T) {
 	wantRefusedWhole(t, source, 7)
 	wantNoText(t, source, "Lazy$1")
 	classes, _ := decompileProgram(t, map[string]string{
-		"Use.java":    "public class Use { static int top() { return Top$1B.X + Top$1B.x(); } }\n",
-		"Top$1B.java": "public class Top$1B { public static final int X = Integer.parseInt(\"3\"); public static int x() { return 4; } }\n",
+		"Use.java":     "public class Use { static int top() { return Top$1B.X + Top$1B.x() + User$1B.X; } }\n",
+		"User$1B.java": "public class User$1B { public static final int X = Integer.parseInt(\"5\"); }\n",
+		"Top$1B.java":  "public class Top$1B { public static final int X = Integer.parseInt(\"3\"); public static int x() { return 4; } }\n",
 		"Lz.java": `public class Lz {
   static int held() {
     class Holder2 {
@@ -1087,6 +1090,8 @@ func TestDecompileRefusesABodyReadingALocalInterface(t *testing.T) {
   static int pick(java.util.concurrent.TimeUnit unit) {
     switch (unit) { case SECONDS: return 1; default: return 0; }
   }
+  static class Mem { static int X = Integer.parseInt("6"); }
+  static int mem() { return Mem.X; }
 }
 `,
 		"Lw.java": `public class Lw {
@@ -1106,7 +1111,7 @@ func TestDecompileRefusesABodyReadingALocalInterface(t *testing.T) {
 	compileWithJavacOn(t, filepath.Join(t.TempDir(), "again"), "Use", text, classes)
 	beside := SiblingsBeside(at, "Use")
 	notBeside := func(binary string) ([]byte, bool) {
-		if binary == "Top$1B" {
+		if binary == "Top$1B" || binary == "User$1B" {
 			return nil, false
 		}
 		return beside(binary)
@@ -1125,6 +1130,11 @@ func TestDecompileRefusesABodyReadingALocalInterface(t *testing.T) {
 	wantNoText(t, text, "Lz$1Holder2.len()", "Lz$1Holder4$Box4.X")
 	at = filepath.Join(classes, "Lw$1.class")
 	stripped = bytes.ReplaceAll(readFile(t, at), []byte("InnerClasses"), []byte("InnerClassez"))
+	if text, err = DecompileWith(stripped, SiblingsBeside(at, "Lw$1")); err != nil {
+		t.Fatal(err)
+	}
+	wantRefusedWhole(t, text, 1)
+	stripped = bytes.ReplaceAll(stripped, []byte("NestHost"), []byte("NestHosz"))
 	if text, err = DecompileWith(stripped, SiblingsBeside(at, "Lw$1")); err != nil {
 		t.Fatal(err)
 	}
