@@ -1787,6 +1787,83 @@ public class NullArg {
 interface NullArgFinder { Optional<Object> find(String k); }
 `
 
+// A class read beside this one has its overloads known too: a method of it
+// without a generic signature gets the argument cast like one of the file's
+// own. One with a signature does not, as the cast to its erased parameter
+// may not compile against its type arguments, and a private overload, which
+// the call does not see, and a call of a known type no other takes, do not
+// count.
+func TestDecompileCastsAnArgumentWhereAnOverloadBesideWouldTakeIt(t *testing.T) {
+	sources := map[string]string{
+		"Pm.java": `public class Pm {
+  String take(CharSequence c) { return "c"; }
+  String take(String s) { return "s"; }
+  String hid(Object o) { return "o"; }
+  private String hid(String s) { return "s"; }
+  String any(Object o) { return "a"; }
+  String any(String s) { return "s"; }
+}
+`,
+		"Box.java": `public class Box<T> {
+  String put(T t) { return "t"; }
+  String put(String s) { return "s"; }
+  static Box<Integer> of() { return new Box<>(); }
+}
+`,
+		"Use.java": `public class Use {
+  public static void main(String[] args) {
+    Pm pm = new Pm();
+    System.out.println(pm.take((CharSequence) "s") + pm.take("s") + Box.of().put(5) + pm.hid("h")
+        + pm.any(Integer.valueOf(4)));
+  }
+}
+`,
+	}
+	for _, flags := range [][]string{nil, {"-g"}} {
+		text := roundTripAll(t, "Use", sources, flags...)["Use"]
+		wantText(t, text, `.take((CharSequence) "s")`, `.take("s")`, `.put(Integer.valueOf(5))`, `.hid("h")`,
+			`.any(Integer.valueOf(4))`)
+	}
+}
+
+// Beside an overload of as many parameters, an argument javac compiled
+// against a wider parameter binds the narrower one where nothing says its
+// type: a literal, a call whose type javac infers, a value of a subclass, a
+// variable of a guessed type. Cast to the parameter, it binds the same, also
+// a constructor's. Where the overloads take the same type, or none of the
+// others could take the argument, it is not cast.
+func TestDecompileCastsAnArgumentWhereAnOverloadWouldTakeIt(t *testing.T) {
+	for _, flags := range [][]string{nil, {"-g"}} {
+		source := roundTripAll(t, "Ov", map[string]string{"Ov.java": `import java.util.*;
+public class Ov {
+  final String made;
+  Ov() { this((Object) "k"); }
+  Ov(Object o) { made = "O"; }
+  Ov(String s) { made = "S"; }
+  String pub(Object o) { return "o"; }
+  String pub(String s) { return "s"; }
+  String pub(CharSequence s) { return "c"; }
+  String two(Object a, Object b) { return "oo"; }
+  String two(Object a, String b) { return "os"; }
+  String three(Object o) { return "3o"; }
+  String three(Number n) { return "3n"; }
+  static <T> T id(T t) { return t; }
+  String run() {
+    String s = "x";
+    Object o = s;
+    List<String> l = List.of("y");
+    return pub((Object) "s") + pub("s") + pub((CharSequence) "s") + pub(o) + pub(s) + pub((Object) s)
+        + pub((Object) id("z")) + pub(id("z")) + pub((Object) l.get(0)) + pub(l.get(0)) + pub((Object) this)
+        + pub((CharSequence) new StringBuilder("q")) + two("a", (Object) "b") + three("t") + three((Object) 3) + made + new Ov("n").made;
+  }
+  public static void main(String[] args) { System.out.println(new Ov().run()); }
+}
+`}, flags...)["Ov"]
+		wantText(t, source, `pub((Object) "s")`, `pub((CharSequence) "s")`, `pub((Object) id("z"))`, `this((Object) "k")`,
+			`two("a", (Object) "b")`, `three("t")`, `three((Object) Integer.valueOf(3))`)
+	}
+}
+
 func TestDecompileCastsANullArgumentOnlyWhereAnOverloadWouldTakeIt(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")

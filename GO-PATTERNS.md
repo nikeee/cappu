@@ -1481,6 +1481,22 @@ PrivilegedAction and PrivilegedExceptionAction, both `T run()`) get it with
 its interface, raw, wherever it is passed (`lambdaOverloaded`, a list of
 those met, not of all): source named it in a cast javac compiles to nothing.
 
+So did source to pick an overload: `pub((Object) "s")` beside `pub(String)`
+is an `ldc` and a call of `pub(Object)`, and written `pub("s")` binds the
+other. Where a method or constructor the file declares has an overload of as
+many parameters there too, of another reference type at the argument's
+that may take it, as far as the siblings and the JDK's names tell
+(`overloadedInThisFile`, `mayTake`, bridges aside), the argument is cast to the
+parameter its descriptor names unless it is of that type (a variable is of
+the type it is declared): a literal and a value of a subclass are not, nor a
+call that returns Object, which may be a generic method's whose type javac
+infers (`pub((Object) id("z"))`). So is one to a method of a class read
+beside this one that has no generic signature (`overloadedBeside`; not its
+private overloads, which the call does not see). Against
+one with a signature the cast to its erased parameter may not compile
+(`Box<Integer>.put((Object) x)`), and of a library's methods the overloads
+are not known.
+
 The same bar holds for any rule that writes what used to be refused, since
 the bodies it lets through bring every gap they hold into the sweep. A null
 argument to a method of a call's result is written with the receiver cast to

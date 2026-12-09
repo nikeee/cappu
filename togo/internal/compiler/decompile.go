@@ -4482,6 +4482,132 @@ func descriptorParameters(descriptor string) []string {
 // inherits counts when the class or interface it is inherited from is one of
 // those too; a constructor is never inherited.
 func (d *bodyDecompiler) declaredInThisFile(owner, name, descriptor string) bool {
+	return d.inThisFile(owner, name == "<init>", func(one Member) bool {
+		return one.Name == name && one.Descriptor == descriptor
+	})
+}
+
+// overloadedInThisFile reports a method or constructor declaredInThisFile
+// that has an overload of as many parameters declared there too, of another
+// reference type at the parameter at, which takes the argument: a call may
+// bind that one instead where the argument is of a narrower type than the
+// parameter. Not javac's bridges, which source does not declare.
+func (d *bodyDecompiler) overloadedInThisFile(owner, name, descriptor string, at int, takes func(string) bool) bool {
+	params := descriptorParameters(descriptor)
+	return d.inThisFile(owner, name == "<init>", func(one Member) bool {
+		if one.Name != name || one.Descriptor == descriptor || one.Flags&(accBridge|accSynthetic) != 0 {
+			return false
+		}
+		other := descriptorParameters(one.Descriptor)
+		return len(other) == len(params) && other[at] != params[at] && strings.IndexByte("L[", other[at][0]) >= 0 &&
+			takes(other[at])
+	})
+}
+
+// overloadedBeside reports a method or constructor of a class read beside
+// this one, not one this file writes, that has an overload of as many
+// parameters, of another reference type at the parameter at, declared there
+// too, like overloadedInThisFile; not a private one, which this class does
+// not see. Only one without a generic signature,
+// whose parameter types are the ones its descriptor names: a cast to one of
+// those compiles against the class itself as well as decompiled.
+func (d *bodyDecompiler) overloadedBeside(owner, name, descriptor string, at int, takes func(string) bool) bool {
+	if strings.SplitN(owner, "$", 2)[0] == strings.SplitN(d.classFile.ThisClass, "$", 2)[0] {
+		return false
+	}
+	declaring, ok := SiblingClass(d.classFile.Siblings, owner)
+	if !ok {
+		return false
+	}
+	params := descriptorParameters(descriptor)
+	called, overloaded := false, false
+	for _, one := range declaring.Methods {
+		if one.Name != name || one.Flags&(accBridge|accSynthetic|accPrivate) != 0 {
+			continue
+		}
+		if one.Descriptor == descriptor {
+			_, generic := FindAttribute(one.Attributes, "Signature")
+			called = !generic
+			continue
+		}
+		other := descriptorParameters(one.Descriptor)
+		overloaded = overloaded || len(other) == len(params) && other[at] != params[at] &&
+			strings.IndexByte("L[", other[at][0]) >= 0 && takes(other[at])
+	}
+	return called && overloaded
+}
+
+// mayTake reports whether a value of typ, as the text names it, may be
+// passed to a parameter of that descriptor type: it is of it or of a type
+// below it, as far as the siblings and the JDK's names (jdkNames) tell. A
+// type they do not know may be, and so may a value of no known type.
+func (d *bodyDecompiler) mayTake(typ, param string) bool {
+	if typ == "" || param == "Ljava/lang/Object;" {
+		return true
+	}
+	if strings.HasSuffix(typ, "[]") || param[0] == '[' {
+		return strings.HasSuffix(typ, "[]") && param[0] == '['
+	}
+	want := strings.TrimSuffix(strings.TrimPrefix(param, "L"), ";")
+	seen, next := map[string]bool{}, []string{d.internalOf(typ)}
+	for len(next) > 0 {
+		one := next[0]
+		next = next[1:]
+		if one == want || one == "" {
+			return true
+		}
+		if seen[one] || one == "java/lang/Object" {
+			continue
+		}
+		seen[one] = true
+		read, ok := d.classFile, one == d.classFile.ThisClass
+		if !ok {
+			read, ok = SiblingClass(d.classFile.Siblings, one)
+		}
+		if ok {
+			next = append(next, read.Interfaces...)
+			if read.SuperClass != "" {
+				next = append(next, read.SuperClass)
+			}
+			continue
+		}
+		entry, ok := jdkNames()[one]
+		if !ok {
+			return true
+		}
+		next = append(next, entry.supers...)
+	}
+	return false
+}
+
+// internalOf is the internal name of a class the text names, dotted, where
+// the class or the siblings or the JDK's names know it, and "" where none
+// does.
+func (d *bodyDecompiler) internalOf(dotted string) string {
+	name, _, _ := strings.Cut(dotted, "<")
+	name = strings.ReplaceAll(name, ".", "/")
+	for {
+		if name == d.classFile.ThisClass {
+			return name
+		}
+		if _, ok := SiblingClass(d.classFile.Siblings, name); ok {
+			return name
+		}
+		if _, ok := jdkNames()[name]; ok || name == "java/lang/Object" {
+			return name
+		}
+		cut := strings.LastIndexByte(name, '/')
+		if cut < 0 {
+			return ""
+		}
+		name = name[:cut] + "$" + name[cut+1:]
+	}
+}
+
+// inThisFile reports whether owner, a class this file writes but an
+// anonymous or local one, declares a member that matches, or inherits one
+// from such a class; a constructor is never inherited.
+func (d *bodyDecompiler) inThisFile(owner string, constructor bool, matches func(Member) bool) bool {
 	top := func(binary string) string {
 		if cut := strings.IndexByte(binary, '$'); cut >= 0 {
 			return binary[:cut]
@@ -4506,12 +4632,10 @@ func (d *bodyDecompiler) declaredInThisFile(owner, name, descriptor string) bool
 			}
 			declaring = read
 		}
-		if slices.ContainsFunc(declaring.Methods, func(one Member) bool {
-			return one.Name == name && one.Descriptor == descriptor
-		}) {
+		if slices.ContainsFunc(declaring.Methods, matches) {
 			return true
 		}
-		if name == "<init>" {
+		if constructor {
 			return false
 		}
 		return declares(declaring.SuperClass) || slices.ContainsFunc(declaring.Interfaces, declares)
@@ -4603,6 +4727,31 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 			!primitiveTypeNames[target] && !primitiveTypeNames[guessed.Type] &&
 			sourceTypeText(target, d.scope()) != guessed.Type {
 			text = "(" + sourceTypeText(target, d.scope()) + ") " + text
+		}
+		// Beside an overload of as many parameters, of another type at this
+		// one, an argument of a narrower type than the parameter may bind
+		// that one: a literal (`pub("s")` for `pub((Object) "s")` beside
+		// `pub(String)`), a value of a subclass, and a call of a generic
+		// method, whose type javac infers where its descriptor says Object
+		// (`pub(id("z"))`). Passed as the type the call was compiled against,
+		// it binds the same method.
+		if text == value.Text && text != "null" && !value.Lambda && !primitiveTypeNames[target] &&
+			!primitiveTypeNames[value.Type] {
+			typ, writable := sourceTypeName(target, d.scope())
+			// A variable is of the type it is declared, whatever was last
+			// stored in it; a call that returns Object may be of any type.
+			valueType := value.Type
+			if held, named := d.byName[value.Text]; named {
+				valueType = held.Type
+			}
+			if valueType == typ && target == "java.lang.Object" && value.Effects && !value.Cast {
+				valueType = ""
+			}
+			takes := func(param string) bool { return d.mayTake(valueType, param) }
+			if writable && valueType != typ && (d.declaredInThisFile(owner, name, descriptor) &&
+				d.overloadedInThisFile(owner, name, descriptor, i, takes) || d.overloadedBeside(owner, name, descriptor, i, takes)) {
+				text = "(" + typ + ") " + at(value, precUnary)
+			}
 		}
 		// Java narrows an int constant implicitly when it is assigned, but never
 		// when it is passed: `f((byte) 3)` is the only way to write the call.
