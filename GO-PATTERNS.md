@@ -1499,8 +1499,9 @@ line several are built on, the first's). A
 body refused whole maps every line to its throw, a refused part its lines to
 the part's throw, and so do the lambdas and the local and anonymous classes
 created in them, which the text writes nowhere (`madeLines`, following what
-those create in turn; a top-level class named like one, `Made$1`, is none). A method the text leaves out (a bridge, one of an anonymous
-class too, `values`, a record accessor, an implicit constructor) has no lines
+those create in turn; a top-level class named like one, `Made$1`, is none).
+A method the text leaves out (a bridge, one of an anonymous class too,
+`values`, a record accessor, an implicit constructor) has no lines
 rather than a guess - except an anonymous class's constructor, whose lines
 are the statement that creates it (`classLines`, which skips the bridges and
 the other methods javac made up, but not a lambda's).
@@ -1716,8 +1717,12 @@ its own InnerClasses, read through the siblings, and a member class of the
 JDK's is among the names its outer class has in the table of the JDK's. The
 whole name is asked first: a top-level `A$C$Ex` keeps every `$` though
 `A$C`, which is no class, knows nothing. A class written inside its outer
-one names itself by the same rule (`selfOf`): `Lib$Gen.X`. Then each `$` is asked of the name
-up to it. Only a class neither knows falls back on the list: not in it is
+one names itself by the same rule (`selfOf`): `Lib$Gen.X`; one nested in a
+local or an anonymous class, which has no such name, is spelled so that no
+reference matches it. Then each `$` is asked of the name up to it, also one
+before a digit (`Top$1.X`), and a top-level class is created by its name, not
+written as an anonymous class's body. Only a class neither knows falls back
+on the list: not in it is
 top-level, and with no list at all the `$` still splits. Two gaps remain: a
 member class whose own simple name holds a `$` (`A.B$C`) is written
 `A$B.C`, since the outer class an entry names is not read; and a type

@@ -651,29 +651,37 @@ var conversions = map[string]string{
 // (restoring the nesting needs the enclosing file, a later phase), so references
 // to it keep the `$` and still resolve. Which `$` stands before a member class
 // is typeScope.member's to say: any other is part of a top-level class's name,
-// and so is every `$` of a class that says it is top-level itself.
+// and so is every `$` of a class that says it is top-level itself - also one
+// before a digit (`Top$1.X`, #96).
 func sourceTypeText(text string, self typeScope) string {
+	out, _ := sourceTypeName(text, self)
+	return out
+}
+
+// sourceTypeName is sourceTypeText, and whether the type has a name source can
+// write: not one of an anonymous or local class, or of a class nested in one.
+func sourceTypeName(text string, self typeScope) (string, bool) {
 	// Only the class itself keeps the binary name - a *sibling* nested class is
 	// a different type, and `Outer$Other` resolves to nothing.
 	if !strings.Contains(text, "$") || (self.name != "" && strings.ReplaceAll(text, "[]", "") == self.name) {
-		return text
+		return text, true
 	}
 	name := strings.TrimRight(text, "[]")
 	if self.topLevel(name) {
-		return text
+		return text, true
 	}
 	parts := strings.Split(name, "$")
 	out, binary, unnamed := parts[0], parts[0], false
 	for _, part := range parts[1:] {
 		binary += "$" + part
-		unnamed = unnamed || part == "" || (part[0] >= '0' && part[0] <= '9')
+		unnamed = unnamed || part == "" || (part[0] >= '0' && part[0] <= '9' && !self.topLevel(binary))
 		if unnamed || !self.member(binary) {
 			out += "$" + part
 		} else {
 			out += "." + part
 		}
 	}
-	return out + text[len(name):]
+	return out + text[len(name):], !unnamed
 }
 
 // typeScope is the class whose text a type is written into: its name as a
@@ -1240,8 +1248,13 @@ func selfOf(classFile *ClassFile) string {
 		// The file declares it under the name source wrote, so a reference to
 		// itself is converted like any other - `Outer$Inner` resolves to
 		// nothing where the declaration says `Inner` - and so is its outer
-		// class's name, whose `$` may be its own (`Lib$Gen.X`, #96).
-		return sourceTypeText(name, nestingScope(classFile))
+		// class's name, whose `$` may be its own (`Lib$Gen.X`, #96). A class
+		// nested in a local or an anonymous one has no name source can write:
+		// it is spelled so that no reference matches it (writtenInPart).
+		if self, named := sourceTypeName(name, nestingScope(classFile)); named {
+			return self
+		}
+		return strings.ReplaceAll(name, "$", ".")
 	}
 	return name
 }
@@ -5671,9 +5684,11 @@ func (d *bodyDecompiler) construct(target MemberRef) error {
 	// InnerClasses attribute of *this* file says which of the nested classes it
 	// names are `static`; without an entry, the shape of the descriptor is all
 	// there is to go on. An anonymous or local class is named for the method it
-	// lives in, which is a declaration this phase does not restore.
+	// lives in, which is a declaration this phase does not restore. A class
+	// that says it is top-level is none of them, whatever its `$` (#96).
 	enclosing := ""
-	if cut := strings.LastIndexByte(target.Owner, '$'); cut > 0 {
+	if cut := strings.LastIndexByte(target.Owner, '$'); cut > 0 &&
+		!d.scope().topLevel(strings.ReplaceAll(target.Owner, "/", ".")) {
 		enclosing = target.Owner[:cut]
 	}
 	params := parameterSlots(target.Descriptor, true)
@@ -7013,8 +7028,10 @@ func (d *bodyDecompiler) tryStatement(region *tryRegion) (int, error) {
 
 // endsTheMethod reports whether the block at start returns or throws and goes
 // nowhere else, outside every `try` and `finally`: no handler takes over from
-// it, and no copy of a `finally` is in it. Inside `synchronized` it may be: it
-// releases the monitor before it leaves, which the statement writes (#96).
+// it, and no copy of a `finally` is in it. Inside `synchronized` it may be: a
+// return releases the monitor first, and a throw is taken by the monitor's
+// handler, which only releases it and throws again; the statement writes both
+// (#96).
 func (d *bodyDecompiler) endsTheMethod(start int) bool {
 	b := d.blocks[start]
 	if b == nil || len(b.Successors) > 0 || len(b.Instructions) == 0 ||

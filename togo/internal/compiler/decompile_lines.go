@@ -176,7 +176,7 @@ func made(classFile *ClassFile, bootstraps []BootstrapMethod, one Instruction) (
 		if !ok || tail == "" || tail[0] < '0' || tail[0] > '9' || classFile.Siblings == nil {
 			return "", nil, nil
 		}
-		if scopeOf(classFile).topLevel(strings.ReplaceAll(name, "/", ".")) {
+		if nestingScope(classFile).topLevel(strings.ReplaceAll(name, "/", ".")) {
 			return "", nil, nil
 		}
 		if nested, ok := SiblingClass(classFile.Siblings, name); ok {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -412,4 +413,118 @@ public class Lib$Gen {
 	wantText(t, got, "part not decompiled")
 	wantNoText(t, got, "Lib.Gen", `"cappu: not decompiled"`)
 	recompile(t, map[string]string{"Lib$Gen": got})
+}
+
+// roundTripWith is roundTripAll with the top-level classes named decompiled as
+// well, which a `$` in their name keeps out of it.
+func roundTripWith(t *testing.T, main string, sources map[string]string, names ...string) map[string]string {
+	t.Helper()
+	if !hasTool("javac") || !hasTool("java") {
+		t.Skip("no JDK (javac/java)")
+	}
+	classes, decompiled := decompileProgram(t, sources)
+	for _, name := range names {
+		at := filepath.Join(classes, name+".class")
+		text, err := DecompileWith(readFile(t, at), SiblingsBeside(at, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		decompiled[name] = text
+	}
+	again := recompile(t, decompiled)
+	if actual, expected := runJava(t, again, main), runJava(t, classes, main); actual != expected {
+		t.Errorf("the decompiled program runs differently: %q vs %q\n%s", actual, expected, decompiled[main])
+	}
+	return decompiled
+}
+
+// A top-level class named like an anonymous one is created by its name, not
+// written in place as an anonymous class's body (#96).
+func TestDecompileCreatesATopLevelDollarClassByItsName(t *testing.T) {
+	source := roundTripWith(t, "Made", map[string]string{
+		"Made$1.java": "public class Made$1 {\n  static int count;\n  Made$1() { count++; }\n  int v() { return 1; }\n}\n",
+		"Made.java": `public class Made {
+  static int use() { return new Made$1().v(); }
+  static int kept() {
+    Made$1 m = new Made$1();
+    return m.v() + 1;
+  }
+  public static void main(String[] args) {
+    System.out.println(use() + " " + kept() + " " + Made$1.count);
+  }
+}
+`}, "Made$1")["Made"]
+	wantText(t, source, "new Made$1().v()", "Made$1 var0 = new Made$1();")
+	wantNoText(t, source, "new Object()")
+}
+
+// A `$` before a digit may be part of a top-level class's name too, and a
+// class nested in it is named through it: `Top$1.X`, not `Top$1$X` (#96).
+func TestDecompileNamesANestedClassOfADigitDollarClass(t *testing.T) {
+	source := roundTripWith(t, "Main", map[string]string{
+		"Top$1.java": `public class Top$1 {
+  int f = 3;
+  public static class X {
+    int v = 2;
+    X self() { return this; }
+    static X make() { return new X(); }
+    int viaAnon() {
+      java.util.function.IntSupplier s = new java.util.function.IntSupplier() {
+        public int getAsInt() { return v + 1; }
+      };
+      return s.getAsInt();
+    }
+  }
+  public class In {
+    int g() { return f * 2; }
+  }
+}
+`,
+		"Main.java": `public class Main {
+  public static void main(String[] args) {
+    Top$1.X x = Top$1.X.make();
+    System.out.println((x.self() == x) + " " + x.viaAnon() + " " + new Top$1().new In().g());
+  }
+}
+`}, "Top$1")["Top$1"]
+	wantNoText(t, source, "Top$1$X", "Top.1", "cappu:")
+}
+
+// A class nested in a local class has no name source can write, so a body of
+// it written around a part may not name it (writtenInPart) - not even itself,
+// which its binary name, `Outer$1Loc$Deep`, would not compile as in the file
+// of the local class (#96).
+func TestDecompileKeepsAClassNestedInALocalOneFromNamingItself(t *testing.T) {
+	if !hasTool("javac") {
+		t.Skip("no JDK (javac)")
+	}
+	classes, _ := decompileProgram(t, map[string]string{"Outer.java": `public class Outer {
+  int run() {
+    class Loc {
+      class Deep {
+        int k = 1;
+        Deep make() { return new Deep(); }
+        int around(int[] a) {
+          Deep d = make();
+          int sum = d.k;
+          for (int one : a) sum += one;
+          if (sum > 100) {
+            class Twice { int of(int v) { return 2 * v; } }
+            sum = new Twice().of(sum);
+          }
+          return sum * 3;
+        }
+      }
+    }
+    return new Loc().new Deep().around(new int[] {1});
+  }
+}
+`})
+	at := filepath.Join(classes, "Outer$1Loc.class")
+	got, err := DecompileWith(readFile(t, at), SiblingsBeside(at, "Outer$1Loc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, got, `"cappu: not decompiled"`)
+	wantNoText(t, got, "Outer$1Loc$Deep var", "part not decompiled")
 }
