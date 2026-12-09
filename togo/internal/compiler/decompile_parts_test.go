@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -313,19 +314,39 @@ public class Caught {
 // A `finally` that ends the program through a method of another class would
 // let no throw out, the same as one that calls System.exit itself (#96). Each
 // shape sits in a `finally` of its own, so that each check is the only one that
-// can see it: a call into another class of the package, one into a method
-// that class only inherits, one into a nested class, and a chain of calls
-// deeper than exitsTheProgram follows, which counts as exiting.
+// can see it: a call into another class of the package, into a method that
+// class only inherits, into a default method, into an abstract one, into a
+// nested class, and a chain of calls deeper than exitsTheProgram follows, which
+// counts as exiting though it ends in nothing. A call into a helper that
+// returns leaves the `try` written around the part, and so does a chain as deep
+// into a package of the JDK's, whose calls are taken to return.
 func TestDecompileCutsTheWholeTryWhoseFinallyExitsThroughACall(t *testing.T) {
-	source := roundTrip(t, "Exits", `public class Exits {
+	shapes := []struct {
+		name, finally string
+		exits         bool
+	}{
+		{"other", "ExitsUtil.shutdown(code);", true},
+		{"inherited", "ExitsUtil.halt(code);", true},
+		{"byDefault", "new ExitsImpl().bye(code);", true},
+		{"byAbstract", "closer.close(code);", true},
+		{"nested", "Helper.down(code);", true},
+		{"deep", "l1(code);", true},
+		{"returns", "ExitsUtil.log(code);", false},
+		{"jdk", "javax.cappu.Deep.a(code);", false},
+	}
+	var source, calls strings.Builder
+	source.WriteString(`public class Exits {
   static int code = 3;
+  static ExitsCloser closer;
   static class Helper { static void down(int c) { System.out.println("down " + c); System.exit(c); } }
   static void l1(int c) { l2(c); }
   static void l2(int c) { l3(c); }
   static void l3(int c) { l4(c); }
   static void l4(int c) { l5(c); }
-  static void l5(int c) { Helper.down(c); }
-  static void other(int k) {
+  static void l5(int c) { System.out.println("l5 " + c); }
+`)
+	for _, shape := range shapes {
+		fmt.Fprintf(&source, `  static void %[1]s(int k) {
     if (k < 0) return;
     int r = 0;
     try {
@@ -334,63 +355,16 @@ func TestDecompileCutsTheWholeTryWhoseFinallyExitsThroughACall(t *testing.T) {
         r = new L().g();
       }
       r += 1;
-      System.out.println("other " + r);
+      System.out.println("%[1]s " + r);
       code = 0;
     } finally {
-      ExitsUtil.shutdown(code);
+      %[2]s
     }
   }
-  static void inherited(int k) {
-    if (k < 0) return;
-    int r = 0;
-    try {
-      if (k > 1) {
-        class I { int g() { return 5; } }
-        r = new I().g();
-      }
-      r += 1;
-      System.out.println("inherited " + r);
-      code = 0;
-    } finally {
-      ExitsUtil.halt(code);
-    }
-  }
-  static void nested(int k) {
-    if (k < 0) return;
-    int r = 0;
-    try {
-      if (k > 1) {
-        class M { int g() { return 5; } }
-        r = new M().g();
-      }
-      r += 1;
-      System.out.println("nested " + r);
-      code = 0;
-    } finally {
-      Helper.down(code);
-    }
-  }
-  static void deep(int k) {
-    if (k < 0) return;
-    int r = 0;
-    try {
-      if (k > 1) {
-        class N { int g() { return 5; } }
-        r = new N().g();
-      }
-      r += 1;
-      System.out.println("deep " + r);
-      code = 0;
-    } finally {
-      l1(code);
-    }
-  }
-  public static void main(String[] args) {
-    other(-1);
-    inherited(-1);
-    nested(-1);
-    deep(-1);
-    System.out.println("done");
+`, shape.name, shape.finally)
+		fmt.Fprintf(&calls, "    %s(-1);\n", shape.name)
+	}
+	source.WriteString("  public static void main(String[] args) {\n" + calls.String() + `    System.out.println("done");
   }
 }
 
@@ -406,12 +380,43 @@ class ExitsUtil extends ExitsBase {
     System.out.println("exit " + c);
     System.exit(c);
   }
+  static void log(int c) {
+    System.out.println("log " + c);
+  }
+}
+
+interface ExitsBye {
+  default void bye(int c) {
+    System.out.println("bye " + c);
+    System.exit(c);
+  }
+}
+
+class ExitsImpl implements ExitsBye {}
+
+abstract class ExitsCloser {
+  abstract void close(int c);
 }
 `)
-	for _, caught := range []string{`"other "`, `"inherited "`, `"nested "`, `"deep "`} {
-		if strings.Contains(source, caught) {
-			t.Errorf("a finally that exits is written around the part (%s):\n%s", caught, source)
+	text := roundTripAll(t, "Exits", map[string]string{
+		"Exits.java": source.String(),
+		"Deep.java": `package javax.cappu;
+public class Deep {
+  public static void a(int c) { b(c); }
+  static void b(int c) { d(c); }
+  static void d(int c) { e(c); }
+  static void e(int c) { f(c); }
+  static void f(int c) { System.out.println("f " + c); }
+}
+`,
+	})["Exits"]
+	for _, shape := range shapes {
+		if written := strings.Contains(text, `"`+shape.name+` "`); written == shape.exits {
+			t.Errorf("%s: the try around the part is written: %v, want %v", shape.name, written, !shape.exits)
 		}
+	}
+	if parts := strings.Count(text, "cappu: part not decompiled"); parts != len(shapes) {
+		t.Errorf("want %d parts, one in each method, got %d:\n%s", len(shapes), parts, text)
 	}
 }
 

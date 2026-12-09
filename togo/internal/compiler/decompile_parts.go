@@ -304,19 +304,27 @@ func (d *bodyDecompiler) caughtAround(region map[int]bool) bool {
 
 // exitsTheProgram reports whether instructions call System.exit,
 // Runtime.exit or Runtime.halt, which end the program where they run - or a
-// method that does, of any class the siblings resolve: this one, one nested
-// with it, or any other of the package or under the same root (#96). Calls
-// are followed up to exitCalls methods deep. A call past that may exit too:
-// the cut is refused, which is loud. A call into a class the siblings do not
-// resolve - the JDK's, as a rule - is taken to return.
+// method that does, followed up to exitCalls calls deep (#96). A call past
+// that may exit too, and so may an abstract method, which whatever class the
+// call reaches implements: either refuses the cut, which is loud. The method
+// followed is the one the call names, looked up the way the JVM resolves it,
+// through the superclasses of its class and then the interfaces; an override
+// of it is not followed. A call into a class the siblings do not read is
+// taken to return, and so is one into the JDK's - its methods end the program
+// only through the three above - other than the class's own and those nested
+// with it: where the siblings can read the JDK, following its calls only runs
+// into the bound and refuses more.
 func (d *bodyDecompiler) exitsTheProgram(instructions []Instruction) bool {
-	return exits(d.classFile, instructions, exitCalls, map[MemberRef]bool{})
+	return exits(d.classFile, instructions, exitCalls, map[MemberRef]bool{}, map[string]*ClassFile{})
 }
 
 // exitCalls is how many calls deep exitsTheProgram follows.
 const exitCalls = 4
 
-func exits(classFile *ClassFile, instructions []Instruction, depth int, seen map[MemberRef]bool) bool {
+// exits is exitsTheProgram for the instructions of a method of classFile.
+// seen are the calls already followed, read the classes read for it, nil for
+// one that cannot be.
+func exits(classFile *ClassFile, instructions []Instruction, depth int, seen map[MemberRef]bool, read map[string]*ClassFile) bool {
 	for _, one := range instructions {
 		if !invokes[one.Mnemonic] {
 			continue
@@ -333,11 +341,11 @@ func exits(classFile *ClassFile, instructions []Instruction, depth int, seen map
 			continue
 		}
 		seen[target] = true
-		declaring, method, ok := calledMethod(classFile, target)
+		declaring, method, ok := calledMethod(classFile, target, read)
 		if !ok {
 			continue
 		}
-		if depth == 0 {
+		if depth == 0 || method.Flags&accAbstract != 0 {
 			return true
 		}
 		code, err := ReadCode(method, declaring.Pool)
@@ -345,37 +353,84 @@ func exits(classFile *ClassFile, instructions []Instruction, depth int, seen map
 			continue
 		}
 		called, err := DecodeInstructions(declaring, code.Code)
-		if err != nil || exits(declaring, called, depth-1, seen) {
+		if err != nil || exits(declaring, called, depth-1, seen, read) {
 			return true
 		}
 	}
 	return false
 }
 
-// calledMethod is the method a call from classFile runs, read through its
-// siblings: the one the named class declares, or the first of its
+// calledMethod is the method a call from classFile names, as the JVM resolves
+// it (JVMS 5.4.3.3): declared by the named class or the first of its
 // superclasses that declares one - a static method is called through the
-// class source named, which may only inherit it.
-func calledMethod(classFile *ClassFile, target MemberRef) (*ClassFile, Member, bool) {
-	tried := map[string]bool{}
-	for owner := target.Owner; owner != "" && !tried[owner]; {
-		tried[owner] = true
-		declaring := classFile
-		if owner != classFile.ThisClass {
-			read, ok := SiblingClass(classFile.Siblings, owner)
-			if !ok {
-				return nil, Member{}, false
-			}
-			declaring = read
+// class source named, which may only inherit it - or else by one of their
+// interfaces, a default method. Only the classes exits follows are read.
+func calledMethod(classFile *ClassFile, target MemberRef, read map[string]*ClassFile) (*ClassFile, Member, bool) {
+	declared := func(owner string) (*ClassFile, Member, bool) {
+		declaring, ok := followedClass(classFile, owner, read)
+		if !ok {
+			return nil, Member{}, false
 		}
 		for _, method := range declaring.Methods {
 			if method.Name == target.Name && method.Descriptor == target.Descriptor {
 				return declaring, method, true
 			}
 		}
+		return declaring, Member{}, false
+	}
+	tried := map[string]bool{}
+	var interfaces []string
+	for owner := target.Owner; owner != "" && !tried[owner]; {
+		tried[owner] = true
+		declaring, method, ok := declared(owner)
+		if ok {
+			return declaring, method, true
+		}
+		if declaring == nil {
+			break
+		}
+		interfaces = append(interfaces, declaring.Interfaces...)
 		owner = declaring.SuperClass
 	}
+	for len(interfaces) > 0 {
+		owner := interfaces[0]
+		interfaces = interfaces[1:]
+		if tried[owner] {
+			continue
+		}
+		tried[owner] = true
+		declaring, method, ok := declared(owner)
+		if ok {
+			return declaring, method, true
+		}
+		if declaring != nil {
+			interfaces = append(interfaces, declaring.Interfaces...)
+		}
+	}
 	return nil, Member{}, false
+}
+
+// jdkPackages are the packages of the JDK's classes.
+var jdkPackages = []string{"java/", "javax/", "jdk/", "sun/", "com/sun/"}
+
+// followedClass reads the class called owner for exits, through the siblings
+// of classFile: a class of the JDK's only if it is classFile's own top-level
+// class or nested in it, which the JDK's `$` names always are.
+func followedClass(classFile *ClassFile, owner string, read map[string]*ClassFile) (*ClassFile, bool) {
+	if owner == classFile.ThisClass {
+		return classFile, true
+	}
+	if known, ok := read[owner]; ok {
+		return known, known != nil
+	}
+	top, _, _ := strings.Cut(classFile.ThisClass, "$")
+	var found *ClassFile
+	if !slices.ContainsFunc(jdkPackages, func(prefix string) bool { return strings.HasPrefix(owner, prefix) }) ||
+		owner == top || strings.HasPrefix(owner, top+"$") {
+		found, _ = SiblingClass(classFile.Siblings, owner)
+	}
+	read[owner] = found
+	return found, found != nil
 }
 
 // storesStayInside reports whether every value the region stores that is read
