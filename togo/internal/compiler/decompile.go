@@ -5499,8 +5499,8 @@ func (d *bodyDecompiler) anonymousBody(
 	})
 	// Read through the instance of the class around, the instance that class
 	// was created against is the one of the class around it in turn:
-	// `Chain.Mid.this.this$0` is `Chain.this`, outwards as far as the classes
-	// have names.
+	// `Chain.Mid.this.this$0` is `Chain.this`, outwards as far as the text
+	// is written inside those classes.
 	for field, name := range names {
 		if !strings.HasPrefix(field, "this$") {
 			continue
@@ -5512,16 +5512,16 @@ func (d *bodyDecompiler) anonymousBody(
 			}
 			around := from.ThisClass[:cut]
 			enclosing, ok := enclosingField(from)
-			if !ok || namedForAMethod.MatchString(around[strings.LastIndexAny(around, "/$")+1:]) {
+			if !ok || !d.writtenInside(around) {
 				break
 			}
 			read, written := name+"."+enclosing.Name, typeName(around, d.scope())+".this"
-			through := standaloneName(read)
-			if !through.MatchString(body) {
+			reads := standaloneName(read)
+			if !reads.MatchString(body) {
 				break
 			}
-			for through.MatchString(body) {
-				body = through.ReplaceAllStringFunc(body, func(match string) string {
+			for reads.MatchString(body) {
+				body = reads.ReplaceAllStringFunc(body, func(match string) string {
 					return strings.Replace(match, read, written, 1)
 				})
 			}
@@ -5555,6 +5555,15 @@ func (d *bodyDecompiler) anonymousBody(
 		d.noteWritten(classLines(anonymous, marks))
 	}
 	return body, named, kept, nil
+}
+
+// writtenInside reports whether the text of this class is written inside the
+// class binary, so that `Name.this` names its instance: the class is nested
+// in it in the file, which a class decompiled on its own - `Chain$Mid.class`
+// - is in nothing.
+func (d *bodyDecompiler) writtenInside(binary string) bool {
+	around := sourceTypeText(strings.ReplaceAll(binary, "/", "."), nestingScope(d.classFile))
+	return strings.HasPrefix(selfOf(d.classFile)+".", around+".")
 }
 
 // capturedLocal records a variable an anonymous class was handed. Whether it is the
@@ -11001,13 +11010,12 @@ func (d *bodyDecompiler) step(
 		}
 		// Read through the instance of a class around this one, the instance
 		// that class was created against is the one of the class around it:
-		// `Outer.Inner.this.this$0` is `Outer.this`, which a class named for
-		// the method it sits in has no name for.
+		// `Outer.Inner.this.this$0` is `Outer.this` - where the text is written
+		// inside Outer.
 		if cut := strings.LastIndex(field.Owner, "$"); cut > 0 && strings.HasPrefix(field.Name, "this$") &&
 			target.Text == typeName(field.Owner, d.scope())+".this" {
 			name := field.Owner[:cut]
-			if owner, ok := SiblingClass(d.classFile.Siblings, field.Owner); ok &&
-				!namedForAMethod.MatchString(name[strings.LastIndexAny(name, "/$")+1:]) {
+			if owner, ok := SiblingClass(d.classFile.Siblings, field.Owner); ok && d.writtenInside(name) {
 				if enclosing, ok := enclosingField(owner); ok && field.Name == enclosing.Name {
 					outer := typeName(name, d.scope())
 					d.push(expr{Text: outer + ".this", Prec: precPrimary, Type: outer})

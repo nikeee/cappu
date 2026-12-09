@@ -757,3 +757,48 @@ func TestDecompileReadsTheInstanceOfTheClassAroundTheClassAround(t *testing.T) {
 `)
 	wantNoText(t, source, "this$", "cappu:")
 }
+
+// `Outer.this` names the instance only where the text is written inside
+// Outer: a class decompiled on its own is inside nothing, and keeps reading
+// through the field it declares. A top-level class with a `$` in its name has
+// a name to be written inside by, and a field source named like javac's is
+// read as it is.
+func TestDecompileReadsTheInstanceOfTheClassAroundOnlyInsideIt(t *testing.T) {
+	if !hasTool("javac") {
+		t.Skip("no JDK (javac)")
+	}
+	classes, _ := decompileProgram(t, map[string]string{"Loc.java": `public class Loc {
+  int v = 7;
+  int go() {
+    class Local { class Inner { int g() { return v; } } }
+    return new Local().new Inner().g();
+  }
+}
+`})
+	at := filepath.Join(classes, "Loc$1Local.class")
+	got, err := DecompileWith(readFile(t, at), SiblingsBeside(at, "Loc$1Local"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantNoText(t, got, "Loc.this")
+	compileWithJavacOn(t, filepath.Join(t.TempDir(), "again"), "Loc$1Local", got, classes)
+	sources := roundTripWith(t, "Run", map[string]string{"Top$1.java": `public class Top$1 {
+  int f = 3;
+  public class In { public class Deep { public int g() { return f * 2; } } }
+}
+`, "Src.java": `public class Src {
+  int v = 9;
+  class Mid {
+    Object this$0 = null;
+    class In { int g() { return Mid.this.this$0 == null ? v : -1; } }
+  }
+}
+`, "Run.java": `public class Run {
+  public static void main(String[] args) {
+    System.out.println(new Top$1().new In().new Deep().g());
+    System.out.println(new Src().new Mid().new In().g());
+  }
+}
+`}, "Top$1")
+	wantText(t, sources["Top$1"], "Top$1.this.f")
+}
