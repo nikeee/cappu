@@ -864,7 +864,8 @@ public class Thrown {
       new java.io.FileInputStream(p);
     } catch (IOException e) {
       r = -216;
-      kept = () -> { throw e; };
+      String tag = p;
+      kept = () -> { System.out.print(e == null ? tag : ""); throw e; };
     }
     return r;
   }
@@ -899,15 +900,48 @@ public class Thrown {
     }
     return r;
   }
+  static int stored(String p) {
+    if (p == null) return -1;
+    int r = 0;
+    try {
+      if (p.length() > 2) {
+        class S { int s(String s) { return s.length(); } }
+        r = new S().s(p);
+      }
+      new java.io.FileInputStream(p);
+    } catch (IOException e) {
+      r = -219;
+      Object s = e;
+      Runnable q = () -> {};
+      q.run();
+      System.out.println(s);
+    }
+    return r;
+  }
+  static int superArgument(String p) {
+    if (p == null) return -1;
+    int r = 0;
+    try {
+      if (p.length() > 2) {
+        class A { int a(String s) { return s.length(); } }
+        r = new A().a(p);
+      }
+      new java.io.FileInputStream(p);
+    } catch (IOException e) {
+      r = -220;
+      throw new IllegalStateException(e) {};
+    }
+    return r;
+  }
   public static void main(String[] args) throws Throwable {
     System.out.println(only(null) + quiet(-200) + multi(-200) + rethrown(-200) + nested(-200) + handled(null) + again(null) +
         declared(null) + inner(null) + reused(-200) + general(null) + odd(-200) + errored(-200) + wrapped(null)
-        + captured(null) + handed(null) + reported(null));
+        + captured(null) + handed(null) + reported(null) + stored(null) + superArgument(null));
   }
 }
 `)
 	wantText(t, source, "if (false) throw (IOException) null;", "if (false) throw (Thrown.Base) null;",
 		"if (false) throw (Thrown.Other) null;", "-201;", "-202;", "-203;", "-204;", "-205;", "-206;", "+= 7;",
-		"-208;", "-210;", "-211;", "-213;", "-214;", "-215;", "-218;")
+		"-208;", "-210;", "-211;", "-213;", "-214;", "-215;", "-218;", "-219;", "-220;")
 	wantNoText(t, source, "-207;", "-209;", "-212;", "-216;", "-217;")
 }

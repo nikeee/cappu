@@ -599,13 +599,19 @@ func (d *bodyDecompiler) rethrows(start, slot int) bool {
 }
 
 // captures reports whether a value loaded just before code goes to a lambda or
-// to a local or an anonymous class: the first call after it is an
-// invokedynamic that is no string concatenation, or the constructor of a
-// class javac named for the method it sits in.
+// to a local or an anonymous class: what follows it is loads, the other
+// values captured, up to an invokedynamic that is no string concatenation, or
+// up to the constructor of a class javac named for the method it sits in,
+// which keeps it (its last parameters are the values it captures, `val$`
+// fields; one before them is an argument of its superclass's constructor).
 func (d *bodyDecompiler) captures(code []Instruction) bool {
 	pool := d.classFile.Pool
+	loads := 0
 	for _, one := range code {
-		if one.Mnemonic == "invokedynamic" {
+		switch base := opBase(one.Mnemonic); {
+		case base == "aload" || base == "iload" || base == "lload" || base == "fload" || base == "dload":
+			loads++
+		case one.Mnemonic == "invokedynamic":
 			entry := PoolAt(pool, uint16(one.Arg))
 			if entry == nil || entry.Tag != TagInvokeDynamic || int(entry.Bootstrap) >= len(d.bootstraps) {
 				return true
@@ -616,11 +622,25 @@ func (d *bodyDecompiler) captures(code []Instruction) bool {
 			}
 			factory, ok := PoolMemberRef(pool, handle.RefIndex)
 			return !ok || factory.Owner != "java/lang/invoke/StringConcatFactory"
-		}
-		if invokes[one.Mnemonic] {
+		case one.Mnemonic == "invokespecial":
 			target, ok := PoolMemberRef(pool, uint16(one.Arg))
 			cut := strings.LastIndexByte(target.Owner, '$')
-			return ok && target.Name == "<init>" && cut > 0 && namedForAMethod.MatchString(target.Owner[cut+1:])
+			if !ok || target.Name != "<init>" || cut <= 0 || !namedForAMethod.MatchString(target.Owner[cut+1:]) {
+				return false
+			}
+			created, ok := SiblingClass(d.classFile.Siblings, target.Owner)
+			if !ok {
+				return true
+			}
+			kept := 0
+			for _, field := range created.Fields {
+				if field.Flags&accSynthetic != 0 && strings.HasPrefix(field.Name, "val$") {
+					kept++
+				}
+			}
+			return loads < kept
+		default:
+			return false
 		}
 	}
 	return false

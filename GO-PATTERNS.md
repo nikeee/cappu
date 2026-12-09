@@ -1455,10 +1455,14 @@ unchecked, the method declares it (`throws Exception` only where the
 superclasses the siblings read, or the JDK's, make it an Exception:
 `throwableKind`) or a try around catches it, the part is refused
 (`rethrownAround`) and the refusal climbs to the statements around, the try
-if it can be cut. A lambda or a local or anonymous class the variable is
-handed to counts as a rethrow (`captures`): its body may throw the variable
-as precisely. The sweep sees these errors only since
-it runs javac's flow analysis in spite of other errors. A
+if it can be cut. A lambda or a local or anonymous class that captures the
+variable counts as a rethrow (`captures`): its body may throw the variable
+as precisely. Captured is a variable loaded with nothing but the other
+captured values after it, up to the invokedynamic, or up to the class's
+constructor, among its last arguments, as many as its `val$` fields; an
+argument of the superclass's constructor before them is not. The sweep sees
+these errors only since it runs javac's flow analysis in spite of other
+errors. A
 constructor whose left-out statement holds its `super(...)` is refused whole:
 only the implicit `super()` would stand in for the call.
 
