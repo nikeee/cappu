@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -1782,6 +1783,29 @@ func TestDecompileCastsANullArgumentOnlyWhereAnOverloadWouldTakeIt(t *testing.T)
 	if actual != expected || actual != "null null null 1 v fnull fnull O null fnull O\n" {
 		t.Errorf("the decompiled class runs differently: %q vs %q", actual, expected)
 	}
+}
+
+// The pass that casts a call's result to its raw class is held to what a body
+// written around a part is held to (writtenInPart), since the bodies it lets
+// through bring every gap they hold into the text (#96): one that names a local
+// class by its binary name keeps the refusal of its null argument.
+func TestDecompileKeepsANullArgumentRefusedWhereTheRawPassNamesALocalClass(t *testing.T) {
+	source := roundTrip(t, "RawBar", `import java.util.Optional;
+public class RawBar {
+  static Optional<String> find(String k) { return Optional.ofNullable(k); }
+  static int counted(int n, String k) {
+    class Count { int c; }
+    Count[] cols = new Count[n];
+    Object o = find(k).orElse(null);
+    return cols.length + (o == null ? 0 : 1);
+  }
+  public static void main(String[] args) {
+    System.out.println(args.length > 0 ? counted(2, null) : 0);
+  }
+}
+`)
+	wantText(t, source, "/* cappu: a null argument to a method of a call's result")
+	wantNoText(t, source, "RawBar$1Count")
 }
 
 // An assignment the stack still wants is the expression it is, in place: a
@@ -3990,6 +4014,38 @@ func TestDecompileWritesAPreIncrementUsedAsAValue(t *testing.T) {
 `)
 	wantText(t, source, "var1 = var1 + var2 * arg0[--var2];", "var2 = var2 + var1 * arg0[++var1];")
 	wantNoText(t, source, "cappu:")
+}
+
+// The increment goes into the load after it only where that load reads the
+// variable it increments (#96). javac writes no other shape, so the test
+// makes one: the load after `iinc 2 -1` is turned into one of h, which `--i`
+// in its place would no longer read.
+func TestDecompileKeepsAnIncrementOutOfALoadOfAnotherVariable(t *testing.T) {
+	if !hasTool("javac") {
+		t.Skip("no JDK (javac)")
+	}
+	dir, _ := decompileProgram(t, map[string]string{"Pre.java": `public class Pre {
+  static int hash(byte[] val) {
+    int h = 0;
+    int i = val.length;
+    while (i > 0) h += i * val[--i];
+    return h;
+  }
+}
+`})
+	b := readClass(t, dir, "Pre")
+	incrementAndLoad := []byte{0x84, 2, 0xff, 0x1c} // iinc 2 -1, iload_2
+	at := bytes.Index(b, incrementAndLoad)
+	if at < 0 || bytes.Count(b, incrementAndLoad) != 1 {
+		t.Fatalf("not one `iinc 2 -1; iload_2` in the class")
+	}
+	b[at+3] = 0x1b // iload_1
+	got, err := DecompileWith(b, siblingsIn(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, got, "an increment of a variable that is already on the stack")
+	wantNoText(t, got, "--var")
 }
 
 // An increment is not a value that may be written twice or moved - and it is
