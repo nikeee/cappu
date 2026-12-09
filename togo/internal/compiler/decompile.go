@@ -4208,13 +4208,22 @@ func (d *bodyDecompiler) capture(run func() error) ([]stmt, error) {
 
 // staticRef writes a static field of this class with its simple name: that is
 // what source used, and a blank `static final` can only be *assigned* that way.
-// A local of the same name (declared before this point) shadows it, so then the
-// owner has to stay.
-func (d *bodyDecompiler) staticRef(owner, name string) string {
-	if owner == d.classFile.ThisClass && !d.names[name] {
-		return name
+// A local of the same name shadows it, so then the owner has to stay: one
+// declared before this point, or one the debug table names anywhere in the
+// method, whose declaration may be hoisted above (`factory = factory;` read
+// the local it declares). A final field assigned keeps its simple name: source
+// assigned it so, which no local of that name could have shadowed.
+func (d *bodyDecompiler) staticRef(owner, name string, assigned bool) string {
+	if owner != d.classFile.ThisClass || d.names[name] {
+		return typeName(owner, d.scope()) + "." + name
 	}
-	return typeName(owner, d.scope()) + "." + name
+	final := slices.ContainsFunc(d.classFile.Fields, func(field Member) bool {
+		return field.Name == name && field.Flags&accStatic != 0 && field.Flags&accFinal != 0
+	})
+	if (!assigned || !final) && slices.ContainsFunc(d.localTable, func(entry localEntry) bool { return entry.Name == name }) {
+		return typeName(owner, d.scope()) + "." + name
+	}
+	return name
 }
 
 func (d *bodyDecompiler) push(e expr) { d.stack = append(d.stack, e) }
@@ -10808,7 +10817,7 @@ func (d *bodyDecompiler) step(
 		}
 		fieldType := descriptorSourceType(field.Descriptor, d.scope())
 		if mnemonic == "getstatic" {
-			value := primary(d.staticRef(field.Owner, field.Name), fieldType)
+			value := primary(d.staticRef(field.Owner, field.Name, false), fieldType)
 			// Only javac's own flag turns an `if` back into an `assert`; a
 			// field source wrote under that name is source's, whatever it is
 			// called.
@@ -10908,7 +10917,7 @@ func (d *bodyDecompiler) step(
 			return nil
 		}
 		fieldType := descriptorSourceType(field.Descriptor, d.scope())
-		target := d.staticRef(field.Owner, field.Name)
+		target := d.staticRef(field.Owner, field.Name, true)
 		if mnemonic == "putfield" {
 			receiver, err := d.popShared()
 			if err != nil {

@@ -594,3 +594,44 @@ func TestDecompileTakesAClassWithAnEnclosingMethodForANestedOne(t *testing.T) {
 	}
 	wantNoText(t, got, "new Sw$1(")
 }
+
+// A local named like a static field of the class shadows it, also in its own
+// initializer: `String factory = factory;` reads the local, which javac
+// refuses (`might not have been initialized`), and a declaration hoisted
+// above an assignment of the field takes the assignment. So the field is
+// qualified wherever the debug table names such a local - but a blank
+// `static final` is assigned by its simple name, or javac refuses that.
+func TestDecompileQualifiesAStaticFieldALocalOfItsNameShadows(t *testing.T) {
+	source := roundTripAll(t, "Shadow", map[string]string{"Shadow.java": `public class Shadow {
+  static String factory = "f";
+  static int count;
+  static final int LIMIT;
+  static {
+    LIMIT = 3;
+    int LIMIT = 4;
+    System.out.println(LIMIT);
+  }
+  static String make(boolean b) {
+    if (b) {
+      String factory = Shadow.factory;
+      return factory + "!";
+    }
+    return "-";
+  }
+  static int hoisted(int n) {
+    Shadow.count = n;
+    int count;
+    if (n > 2) {
+      count = 1;
+    } else {
+      count = 2;
+    }
+    return count + Shadow.count;
+  }
+  public static void main(String[] args) {
+    System.out.println(make(true) + make(false) + hoisted(5) + hoisted(1) + LIMIT);
+  }
+}
+`}, "-g")["Shadow"]
+	wantText(t, source, "factory = Shadow.factory;", "int count;\nShadow.count = n;", "\nLIMIT = 3;")
+}
