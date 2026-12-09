@@ -3527,6 +3527,10 @@ type bodyDecompiler struct {
 	statements []stmt
 	// throws is the method's `throws` clause, as internal names.
 	throws []string
+	// bridge is set on the body of a bridge the text writes (writtenBridge):
+	// its call of the method it bridges to is virtual, which javac's is not
+	// where that method is inherited.
+	bridge bool
 	// sharedIDs numbers the copies a compound assignment's dup made.
 	sharedIDs int
 	// dupIDs numbers the copies a `dup_x1` made.
@@ -8927,17 +8931,21 @@ func takesAnEnclosingInstance(anonymous *ClassFile, innerFlags map[string]uint16
 
 // writtenBridge reports a bridge javac wrote that the text writes as a method
 // of its own. The class's supertypes are written raw, and a raw generic
-// supertype's methods take the erased types, which only the bridge overrides
-// - `compareTo(Object)` beside `compareTo(File)` of a class that implements
-// `Comparable<File>`. Written, it is what javac would have written for it.
-// Only where the class names a generic supertype (its signature gives one
-// type arguments): one it inherits through a class that is not generic is
-// generic still, and javac writes the bridge itself, which then clashes. And
-// not a bridge that calls a method of the same parameters, which differs
-// only in the return type: that cannot be written, and needs not be, as
-// source overrides with a narrower return type as it is.
+// supertype's methods take the erased types - all the way up, what it extends
+// is raw too - which only the bridge overrides: `compareTo(Object)` beside
+// `compareTo(Delayed)` of a class that implements `RunnableScheduledFuture<V>`.
+// Written, it is what javac would have written for it. Not where a supertype
+// written as it is, `File` or `Delayed`, reaches the method it overrides
+// (declaresAbove): that one is generic still, and javac writes the bridge
+// itself, which then clashes. And not a bridge that calls a method of the same
+// parameters, which differs only in the return type: that cannot be written,
+// and needs not be, as source overrides with a narrower return type as it is.
 func writtenBridge(method Member, classFile *ClassFile) bool {
-	if method.Flags&accBridge == 0 || !namesAGenericSupertype(classFile) {
+	if method.Flags&accBridge == 0 {
+		return false
+	}
+	raw, plain, ok := supertypesAsWritten(classFile)
+	if !ok || !raw {
 		return false
 	}
 	code, err := ReadCode(method, classFile.Pool)
@@ -8950,33 +8958,90 @@ func writtenBridge(method Member, classFile *ClassFile) bool {
 	}
 	parameters := method.Descriptor[:strings.IndexByte(method.Descriptor, ')')+1]
 	for _, one := range instructions {
-		if invokes[one.Mnemonic] {
-			target, ok := PoolMemberRef(classFile.Pool, uint16(one.Arg))
-			return ok && target.Name == method.Name && !strings.HasPrefix(target.Descriptor, parameters)
+		if !invokes[one.Mnemonic] {
+			continue
 		}
+		target, ok := PoolMemberRef(classFile.Pool, uint16(one.Arg))
+		if !ok || target.Name != method.Name || strings.HasPrefix(target.Descriptor, parameters) {
+			return false
+		}
+		return !slices.ContainsFunc(plain, func(supertype string) bool {
+			return declaresAbove(classFile, supertype, method.Name, parameters)
+		})
 	}
 	return false
 }
 
-// namesAGenericSupertype reports a class whose signature gives a supertype
-// type arguments, past the type parameters it declares itself.
-func namesAGenericSupertype(classFile *ClassFile) bool {
+// supertypesAsWritten reads the class's signature for the supertypes its head
+// names: whether one has type arguments, which the head drops, and the ones
+// that have none, which it writes as they are. Not an enum's `Enum<E>`, which
+// its head does not name. Without a signature no supertype is generic.
+func supertypesAsWritten(classFile *ClassFile) (raw bool, plain []string, ok bool) {
 	signature := SignatureOf(classFile.Attributes, classFile.Pool)
+	at := 0
 	if strings.HasPrefix(signature, "<") {
-		depth := 0
-		for i, c := range signature {
-			if c == '<' {
+		for depth := 0; at < len(signature); at++ {
+			if signature[at] == '<' {
 				depth++
-			} else if c == '>' {
-				depth--
-				if depth == 0 {
-					signature = signature[i+1:]
+			} else if signature[at] == '>' {
+				if depth--; depth == 0 {
+					at++
 					break
 				}
 			}
 		}
 	}
-	return strings.Contains(signature, "<")
+	for first := true; at < len(signature); first = false {
+		end, ok := skipFieldType(signature, at)
+		if !ok {
+			return false, nil, false
+		}
+		supertype := signature[at:end]
+		at = end
+		switch name, ok := classSignatureErasure(supertype); {
+		case !ok:
+			return false, nil, false
+		case first && isEnumDeclaration(classFile):
+		case strings.Contains(supertype, "<"):
+			raw = true
+		default:
+			plain = append(plain, name)
+		}
+	}
+	return raw, plain, true
+}
+
+// declaresAbove reports whether supertype or a type above it declares a
+// method of that name and parameters, as far as the siblings read them. A
+// type they do not read might, but for the JDK's few that are known to
+// declare nothing generic.
+func declaresAbove(classFile *ClassFile, supertype, name, parameters string) bool {
+	seen, next := map[string]bool{}, []string{supertype}
+	for len(next) > 0 {
+		one := next[0]
+		next = next[1:]
+		if one == "" || seen[one] || plainJDKTypes[one] {
+			continue
+		}
+		seen[one] = true
+		read, ok := SiblingClass(classFile.Siblings, one)
+		if !ok {
+			return true
+		}
+		if slices.ContainsFunc(read.Methods, func(m Member) bool {
+			return m.Name == name && strings.HasPrefix(m.Descriptor, parameters)
+		}) {
+			return true
+		}
+		next = append(append(next, read.SuperClass), read.Interfaces...)
+	}
+	return false
+}
+
+// plainJDKTypes are supertypes of the JDK's that declare no method a bridge
+// overrides and extend nothing generic.
+var plainJDKTypes = map[string]bool{
+	"java/lang/Object": true, "java/lang/Record": true, "java/io/Serializable": true, "java/lang/Cloneable": true,
 }
 
 // hasBridge reports a class javac gave a bridge method: the body implements a
@@ -11464,6 +11529,12 @@ func (d *bodyDecompiler) step(
 		if target.Name == "<init>" {
 			return d.construct(target)
 		}
+		// A bridge calls the method it bridges to with invokespecial where the
+		// class inherits it: `super.accept(s)` would skip an override in a
+		// subclass, whose own bridge javac wrote and the text does not.
+		if mnemonic == "invokespecial" && d.bridge {
+			mnemonic = "invokevirtual"
+		}
 		// A call of javac's accessor is the access it makes: a field's is written
 		// here, a method's is the call of the method from here on.
 		superOf := ""
@@ -12400,6 +12471,7 @@ func decompileBody(
 		localTable:  localTable,
 		returnType:  sourceTypeText(methodReturnType(method.Descriptor), scopeOf(classFile)),
 		throws:      ReadThrownExceptions(method, classFile.Pool),
+		bridge:      method.Flags&accBridge != 0,
 		isStatic:    isStatic,
 		names:       map[string]bool{},
 		byName:      map[string]*local{},

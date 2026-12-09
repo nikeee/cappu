@@ -787,7 +787,8 @@ stay byte-comparable, like the LSP pair.
   one location per method on the line, the move to a later line by
   `sourceScopes` of the decompiled text, the classes the map names bound as
   they load (a ClassPrepare by name each). Bridge methods are skipped: their
-  line is the class's. A step in a decompiled frame goes on (`continueStep`)
+  line is the class's (a decompiled text writes some bridges, whose lines
+  then bind nothing). A step in a decompiled frame goes on (`continueStep`)
   while it is in the frame it began in (method and stack depth) on the text
   line it began on (`textStep`): JDWP stops at every line of the class's own
   source, which the text can show on one.
@@ -1546,11 +1547,23 @@ those create in turn; a top-level class named like one, `Made$1`, is none).
 A class's supertypes are written raw, so a generic one's methods take the
 erased types, which only javac's bridge overrides (`compareTo(Object)` beside
 `compareTo(File)`): a bridge for a supertype the class names with type
-arguments is written as a method of its own, unless it only narrows the
-return type, which source overrides as it is (`writtenBridge`). Written, it
-maps the line javac gave it, the class's. A method the text leaves out (any
-other bridge, one of an anonymous class too, `values`, a record accessor, an
-implicit constructor) has no lines rather than a guess - except an anonymous class's constructor, whose lines
+arguments is written as a method of its own (`writtenBridge`); a raw type is
+raw all the way up, so that is any bridge but one a supertype written as it
+is (`File`, `Delayed`, an enum's interface) reaches: that one stays generic,
+javac writes its bridges itself, and a written one would clash with them.
+What reaches it is read through the siblings (`declaresAbove`); a type they
+do not read might, but for a few of the JDK's known to extend nothing
+generic. Not one that only narrows the return type, which source overrides
+as it is. Left out too, and a gap: a bridge to a method inherited from a raw
+superclass, of the wider parameters (`tryAdvance(Object)` behind
+`tryAdvance(DoubleConsumer)` of `Spliterator.OfDouble`), whose virtual call
+would call the bridge itself. The written bridge calls the method virtually (javac's
+calls an inherited one with invokespecial, and a subclass that overrides it
+has a bridge of its own, which the text does not write), leaves the
+annotations javac copied onto it, and is no bridge to reflection any more.
+Written, it maps the line javac gave it, the class's. A method the text
+leaves out (any other bridge, one of an anonymous class too, `values`, a
+record accessor, an implicit constructor) has no lines rather than a guess - except an anonymous class's constructor, whose lines
 are the statement that creates it (`classLines`, which skips the bridges and
 the other methods javac made up, but not a lambda's).
 

@@ -743,8 +743,17 @@ func sourceParameters(method Member, classFile *ClassFile) ([]int, bool) {
 
 // methodAnnotations reads the annotations of a method or constructor,
 // its parameters' included.
+//
+// javac copies the method's onto each bridge to it, and a bridge the text
+// writes as a method of its own (writtenBridge) has none: `@SafeVarargs` does
+// not compile on it, and a framework that skips bridges would see the
+// method's twice.
 func methodAnnotations(method Member, classFile *ClassFile) *annotationSet {
-	s := annotationsOf(method.Attributes, classFile)
+	attributes := method.Attributes
+	if method.Flags&accBridge != 0 {
+		attributes = nil
+	}
+	s := annotationsOf(attributes, classFile)
 	count := len(descriptorParameters(method.Descriptor))
 	source, certain := sourceParameters(method, classFile)
 	s.params, s.written = make([][]writtenAnnotation, count), make([]bool, count)

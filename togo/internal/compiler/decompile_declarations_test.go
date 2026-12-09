@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -262,8 +263,13 @@ public class Fields {
 // does not override its method at all - a call through Base runs Base's. So
 // a bridge is written as a method of its own; one that only narrows the
 // return type is not, which source overrides as it is, also where it calls
-// an inherited method. Nor one of a class that names no generic supertype
-// itself: a File's compareTo is generic still, and javac writes the bridge.
+// an inherited method. A raw supertype is raw all the way up, so a bridge for
+// what it extends with type arguments of its own is written too. Not one a
+// supertype written as it is reaches, also beside one written raw: a File's
+// or a Delayed's compareTo is generic still, and so is an enum's interface,
+// and javac writes the bridge. A bridge to an
+// inherited method calls it virtually, as javac's own bridge in a subclass
+// that overrides it would, and leaves the annotations javac copied onto it.
 func TestDecompileWritesTheBridgeARawSupertypeNeeds(t *testing.T) {
 	source := roundTrip(t, "Ver", `import java.util.*;
 import java.util.function.*;
@@ -281,9 +287,45 @@ public class Ver implements Comparable<Ver> {
   interface Selfish<T> { T self(); }
   static class A { public A self() { return this; } public String toString() { return "a"; } }
   static class B extends A implements Selfish<A> {}
-  static class Shell extends java.io.File {
+  static class Shell extends java.io.File implements Supplier<String> {
     Shell() { super("s"); }
     public int compareTo(java.io.File f) { return 7; }
+    public String get() { return "g"; }
+  }
+  static class Later implements java.util.concurrent.Delayed, java.util.concurrent.Callable<String> {
+    public long getDelay(java.util.concurrent.TimeUnit u) { return 0; }
+    public int compareTo(java.util.concurrent.Delayed o) { return 4; }
+    public String call() { return "c"; }
+  }
+  enum None implements PrimitiveIterator.OfInt {
+    A;
+    public boolean hasNext() { return false; }
+    public int nextInt() { return 0; }
+    public void forEachRemaining(IntConsumer c) { c.accept(6); }
+  }
+  static class Plain extends java.io.File {
+    Plain() { super("p"); }
+    public int compareTo(java.io.File f) { return 8; }
+  }
+  static class G<T extends Comparable<T>> extends java.io.File {
+    G() { super("g"); }
+    public int compareTo(java.io.File f) { return 9; }
+  }
+  static class Took { public void accept(String s) { System.out.print("took" + s); } }
+  static class Passed extends Took implements Consumer<String> {}
+  static class Over extends Passed { public void accept(String s) { System.out.print("over" + s); } }
+  static void pass(Consumer<String> c) { c.accept("x"); }
+  interface Timed extends Comparable<Timed> { long at(); }
+  interface Job<V> extends Timed { V run(); }
+  static class Work implements Job<String>, java.io.Serializable {
+    public long at() { return 2; }
+    public int compareTo(Timed o) { return Long.compare(at(), o.at()); }
+    public String run() { return "w"; }
+  }
+  record Pt(int x) implements Comparable<Pt> { public int compareTo(Pt o) { return x - o.x; } }
+  interface Spread<T> { String m(T... ts); }
+  static class Lists implements Spread<List<String>> {
+    @SafeVarargs public final String m(List<String>... s) { return "lists" + s.length; }
   }
   public static void main(String[] args) {
     List<Ver> l = new ArrayList<>(List.of(new Ver(3), new Ver(1)));
@@ -295,9 +337,47 @@ public class Ver implements Comparable<Ver> {
     Selfish<A> s = new B();
     Comparable<java.io.File> c = new Shell();
     System.out.println(s.self() + "" + c.compareTo(new java.io.File("x")));
+    Comparable<java.util.concurrent.Delayed> later = new Later();
+    Comparable<java.io.File> gen = new G<String>(), plain = new Plain();
+    Spread<List<String>> spread = new Lists();
+    System.out.println(later.compareTo(new Later()) + "" + gen.compareTo(new java.io.File("y"))
+        + spread.m(List.of(), List.of()) + new Shell().get() + plain.compareTo(new java.io.File("z")));
+    IntConsumer print = i -> System.out.println(i);
+    None.A.forEachRemaining(print);
+    Comparable<Timed> work = new Work();
+    Comparable<Pt> pt = new Pt(5);
+    System.out.println(work.compareTo(new Work()) + "" + pt.compareTo(new Pt(1)) + new Work().run());
+    pass(new Over());
+    pass(new Passed());
+    System.out.println();
   }
 }
 `)
 	wantText(t, source, "public int compareTo(Object", "String set(Object", "public Object apply(Object")
-	wantNoText(t, source, "Object clone()", "Object get()", "Number get()")
+	wantNoText(t, source, "Object clone()", "Object get()", "Number get()", "super.accept", "Object call()")
+	// Decompiled on its own, against the classes it was compiled with, an enum
+	// names its interface as it is - `Enum<Order>` is in its signature, not in
+	// its head - and javac writes its bridge. An outline shows what source
+	// declared, which no bridge is.
+	classes, _ := decompileProgram(t, map[string]string{"Order.java": `import java.util.Comparator;
+interface Pick extends Comparator<Order> {}
+public enum Order implements Pick {
+  A;
+  public int compare(Order x, Order y) { return 0; }
+}
+`, "Lone.java": `public class Lone implements Comparable<Lone> { public int compareTo(Lone o) { return 0; } }
+`})
+	at := filepath.Join(classes, "Order.class")
+	text, err := DecompileWith(readFile(t, at), SiblingsBeside(at, "Order"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantNoText(t, text, "compare(Object")
+	compileWithJavacOn(t, filepath.Join(t.TempDir(), "again"), "Order", text, classes)
+	at = filepath.Join(classes, "Lone.class")
+	if text, err = DecompileOutline(readFile(t, at), SiblingsBeside(at, "Lone")); err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, text, "compareTo(Lone")
+	wantNoText(t, text, "compareTo(Object")
 }
