@@ -1,6 +1,8 @@
 package compiler
 
 import (
+	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"strings"
@@ -614,5 +616,45 @@ public class PVY extends Mid implements G<String> { public String m(String s) { 
 			t.Errorf("%s: want the bridge %s written %v:\n%s", one.name, one.bridge, one.written, text)
 		}
 		compileWithJavacOn(t, filepath.Join(t.TempDir(), "again"), path.Base(one.name), text, classes)
+	}
+}
+
+// A class reads the JDK's methods of the release it was compiled for:
+// ArrayList has an addFirst from 21 on. St, compiled for 17, needs the bridge
+// that Stack's addFirst asks for, which javac of 17 does not write.
+func TestDecompileWritesTheBridgeTheJDKOfItsReleaseNeeds(t *testing.T) {
+	dir := t.TempDir()
+	classes, again := filepath.Join(dir, "classes"), filepath.Join(dir, "again")
+	at := filepath.Join(dir, "St.java")
+	if err := os.WriteFile(at, []byte(`interface Stack<T> { void addFirst(T t); }
+class Base17 extends java.util.ArrayList<String> {}
+public class St extends Base17 implements Stack<String> {
+  public void addFirst(String s) { System.out.print("st" + s); }
+  public static void main(String[] args) { Stack<String> s = new St(); s.addFirst("x"); }
+}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("javac", "--release", "17", "-d", classes, at).CombinedOutput(); err != nil {
+		t.Fatalf("javac: %v\n%s", err, out)
+	}
+	at = filepath.Join(classes, "St.class")
+	text, err := DecompileWith(readFile(t, at), SiblingsBeside(at, "St"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, text, "addFirst(Object")
+	if err := os.MkdirAll(again, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	at = filepath.Join(again, "St.java")
+	if err := os.WriteFile(at, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("javac", "--release", "17", "-d", again, "-cp", classes, at).CombinedOutput(); err != nil {
+		t.Fatalf("javac: %v\n%s\n%s", err, out, text)
+	}
+	if out := runJava(t, again+string(os.PathListSeparator)+classes, "St"); out != "stx" {
+		t.Errorf("want stx, not %q", out)
 	}
 }

@@ -9654,11 +9654,12 @@ func supertypeSignatures(classFile *ClassFile) ([]string, bool) {
 // above it declares a method of that name and parameters a subclass inherits,
 // as far as the siblings read them. Of a type of the JDK's, its supertypes
 // are known (jdkNames), not their type arguments: it reaches the method where
-// it or one of them declares a method of the name and erased parameters that
-// takes a type variable (jdknames.txt lists them), `Comparable` above `Calendar` for
-// `compareTo(Calendar)`, `Comparator<Order>` for `compare(Order, Order)`;
-// `Number` and `RuntimeException` reach nothing, nor does `Supplier<String>`
-// a `handle(String)`. A library's type is taken to reach it where it or its
+// it or one of them has a method of the name and erased parameters that
+// takes a type variable in the class's release (jdknames.txt lists them),
+// `Comparable` above `Calendar` for `compareTo(Calendar)`,
+// `Comparator<Order>` for `compare(Order, Order)`; `Number` and
+// `RuntimeException` reach nothing, nor does `Supplier<String>` a
+// `handle(String)`. A library's type is taken to reach it where it or its
 // type arguments name a class the bridge narrows a parameter to (an element's
 // class for an array): what a type extends with type arguments is mostly
 // about itself. A package-private method is inherited only through classes
@@ -9685,7 +9686,7 @@ func declaresAbove(classFile *ClassFile, supertype, name, parameters string, nar
 		read, ok := SiblingClass(classFile.Siblings, erased)
 		if !ok {
 			if _, jdk := jdkNames()[erased]; jdk {
-				if reachesGenericJDK(erased, name+parameters) {
+				if reachesGenericJDK(erased, name+parameters, int(classFile.Major)-44) {
 					return true
 				}
 			} else if slices.ContainsFunc(signatureClasses(one.signature), func(class string) bool { return narrowed[class] }) {
@@ -9746,9 +9747,10 @@ func takesTypeVariable(signature string) bool {
 }
 
 // reachesGenericJDK reports whether class, of the JDK's, or a type above it
-// declares a method of that name and parameters that takes a type variable
-// (`compareTo(Ljava/lang/Object;)`), as jdknames.txt lists them.
-func reachesGenericJDK(class, method string) bool {
+// has a method of that name and parameters that takes a type variable
+// (`compareTo(Ljava/lang/Object;)`) in that release, as jdknames.txt lists
+// them: `ArrayList` an `addFirst(Object)` from 21 on (jdkMethodIn).
+func reachesGenericJDK(class, method string, release int) bool {
 	seen, next := map[string]bool{}, []string{class}
 	for len(next) > 0 {
 		one := next[0]
@@ -9757,7 +9759,7 @@ func reachesGenericJDK(class, method string) bool {
 			continue
 		}
 		seen[one] = true
-		if slices.Contains(jdkNames()[one].methods, method) {
+		if in, ok := jdkNames()[one].methods[method]; ok && jdkMethodIn(in, release) {
 			return true
 		}
 		next = append(next, jdkNames()[one].supers...)

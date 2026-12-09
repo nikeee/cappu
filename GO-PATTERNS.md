@@ -1679,9 +1679,10 @@ plain interface's `m(String)` asks for one instead, and a package-private
 method is inherited only through classes of the class's own package, all
 the way up. Of a type they do not read, the JDK's have their supertypes in
 `jdkNames`, though not their type arguments: one reaches the method where
-it or a type above it declares one of the name and erased parameters that
-takes a type variable, as jdknames.txt lists them off the jmods with the
-names (`Comparable` above `Calendar`, `Comparator<Order>`,
+it or a type above it has one of the name and erased parameters that
+takes a type variable in the class's release, as jdknames.txt lists them
+off the jmods with the names (`Comparable` above `Calendar`, `ArrayList`'s
+`addFirst` from 21 on, `Comparator<Order>`,
 `Function<String[], Integer>`, `EnumMap.put(Enum, Object)`), and not
 otherwise (`Runnable`, `Number`, `Supplier<String>` for a `handle(String)`).
 A library's type, which is any `jdkNames` does not list (`com.sun.*` and
@@ -1697,10 +1698,16 @@ interface that needs the bridge beside a plain supertype that
 reaches a generic method of the same erasure has no text that compiles,
 with the bridge or without. That is the class compiled against the classes
 it was read beside: a whole program decompiled at once writes those
-supertypes raw too, where the bridges are then missing (an enum
-implementing an interface that extends `Comparator<Order>`, classes
-implementing ones that extend `Function<String[], Integer>` or
-`Function<Leo, Integer>`), a trade for the classes decompiled alone. Not a bridge
+supertypes raw too, where the bridges are then missing, for every generic
+method of the JDK's (an enum implementing an interface that extends
+`Comparator<Order>`, classes implementing ones that extend
+`Function<String[], Integer>` or `ListIterator<String>`), a trade for the
+classes decompiled alone. Missing on an interface, the text does not
+compile; missing on a class, it does and runs differently: a call through
+the JDK's type takes the JDK's method, not the override (`addFirst` of a
+class below `ArrayDeque<String>` called through a `Deque<String>`). Writing
+a supertype's type arguments would serve both; the bodies, written against
+erased types, do not take them yet. Not a bridge
 that only narrows the return type, which source overrides as it is. One that
 hands a parameter on uncast, to a wider one, calls a method of the
 superclass: where the head writes that superclass raw, the argument is cast
@@ -1904,11 +1911,17 @@ generated from the jmods, checked in and embedded (`//go:embed`,
 `togo/internal/compiler/jdknames.txt`, read once through `sync.OnceValue`).
 Three rules keep such a table honest. It is the union over the releases its
 first line names, since a class may be compiled against any of them and a
-name too many only keeps a name qualified. Its test compares it with the JDK
-on PATH whenever that JDK is one of those releases (a subset check, so every
-leg of the CI matrix that has jmods runs it) and `UPDATE_BASELINES=1` merges
-that JDK in. And the code refuses to answer from it for a class file newer
-than its newest release, as it does for a class the table does not list.
+name too many only keeps a name qualified. A fact one too many is wrong
+about, it marks with the releases that hold it: a generic method, whose
+bridge javac writes only where the class's release has it, is listed with
+the releases that have it where not all do (`addFirst(..)@21,25`,
+`jdkMethodIn`), and checked exactly. Its test compares it with the JDK on
+PATH whenever that JDK is one of those releases (a subset check for the
+names, an exact one for the methods, so every leg of the CI matrix that has
+jmods runs it) and `UPDATE_BASELINES=1` merges that JDK in, so that one run
+under each of the releases, in any order, writes it. And the code refuses to
+answer from it for a class file newer than its newest release, as it does
+for a class the table does not list.
 
 ## Nested class names: from InnerClasses, never from the `$`
 
