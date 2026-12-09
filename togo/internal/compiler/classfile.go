@@ -133,6 +133,10 @@ type ClassFile struct {
 	// nested are the classes InnerClasses lists, by their binary names with
 	// `.` between the packages (scopeOf), once read.
 	nested map[string]bool
+	// nestedClasses are what nestedClass found out about the classes it was
+	// asked of, by the same names: whether each is nested, and whether that is
+	// known.
+	nestedClasses map[string][2]bool
 	// written are the classes whose bodies the file being written holds: the
 	// class at its top, the ones it declares and the anonymous ones read back
 	// where they were created. All of them share the list.

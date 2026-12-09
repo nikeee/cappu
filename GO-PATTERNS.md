@@ -1691,5 +1691,16 @@ the simple-name pass cuts the top-level class out of a name at the same place
 (`namedClasses`). The list is the one of the class file whose constant pool
 holds the name: the supertypes of an anonymous class are listed in the
 anonymous class's own, not in the one of the class that creates it, so its
-`new Super() {` is written with both (`typeScope.with`). A class file without
-InnerClasses has nothing to go by, and there the `$` still splits.
+`new Super() {` is written with both (`typeScope.with`).
+
+That list is not the whole answer (#96). javac writes no InnerClasses at all
+into a class that names no nested class, so a file without one may well name
+`$` classes, which are then top-level. And the spec asks for the entries of
+the classes the class constants name only: a file may leave out a nested
+class only its descriptors and signatures name, where javac would list it. So
+a class the list does not hold is asked itself (`typeScope.member`,
+`ClassFile.nestedClass`): a nested class lists itself in its own
+InnerClasses, read through the siblings, and a member class of the JDK's is
+among the names its outer class has in the table of the JDK's. Only a class
+neither knows falls back on the list: not in it is top-level, and with no
+list at all the `$` still splits.

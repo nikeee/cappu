@@ -1,6 +1,9 @@
 package compiler
 
 import (
+	"bytes"
+	"encoding/binary"
+	"os"
 	"strings"
 	"testing"
 )
@@ -227,6 +230,116 @@ public class Lib {
 	wantText(t, got, "f(Lib$Gen arg0)", "Lib$Gen.v()", "Map.Entry ", "Lib.In.w()",
 		"new AbstractMap.SimpleEntry<Integer, Integer>(")
 	wantNoText(t, got, "Lib.Gen")
+}
+
+// javac writes no InnerClasses into a class that names no nested class, so a
+// file without one may still name `$` classes, which are top-level then. The
+// named class's own file says so: a nested class lists itself in its
+// InnerClasses (#96).
+func TestDecompileKeepsTheDollarWithoutInnerClasses(t *testing.T) {
+	if !hasTool("javac") || !hasTool("java") {
+		t.Skip("no JDK (javac/java)")
+	}
+	sources := map[string]string{
+		"A$B.java":  "package dl;\npublic class A$B {}\n",
+		"A$Ex.java": "package dl;\npublic class A$Ex extends Exception {\n  public A$Ex(String m) { super(m); }\n}\n",
+		"Q.java": `package dl;
+public class Q {
+  public static int q(Object o) throws A$Ex {
+    if (o instanceof A$B) throw new A$Ex("q");
+    return 1;
+  }
+  public static void main(String[] args) throws Exception {
+    System.out.println(q("x"));
+  }
+}
+`,
+	}
+	classes, decompiled := decompileProgram(t, sources)
+	q, err := ReadClassFile(readClass(t, classes, "dl/Q"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := FindAttribute(q.Attributes, "InnerClasses"); ok {
+		t.Fatal("javac wrote an InnerClasses into Q: the test no longer covers a file without one")
+	}
+	got := decompiled["Q"]
+	wantText(t, got, "throws A$Ex", "instanceof A$B", `new A$Ex("q")`)
+	wantNoText(t, got, "A.Ex", "A.B")
+	again := recompile(t, map[string]string{"Q": got, "A$B": sources["A$B.java"], "A$Ex": sources["A$Ex.java"]})
+	if actual, expected := runJava(t, again, "dl.Q"), runJava(t, classes, "dl.Q"); actual != expected {
+		t.Errorf("the decompiled program runs differently: %q vs %q", actual, expected)
+	}
+}
+
+// The spec asks InnerClasses to list only the nested classes the class
+// constants name; javac lists every one, but a file may leave out one only its
+// descriptors and signatures name. The named class is nested all the same: the
+// JDK's table says so for `java.util.Map$Entry` (#96).
+func TestDecompileNamesANestedClassInnerClassesLeavesOut(t *testing.T) {
+	if !hasTool("javac") || !hasTool("java") {
+		t.Skip("no JDK (javac/java)")
+	}
+	classes, _ := decompileProgram(t, map[string]string{"Sig.java": `package dl;
+import java.util.*;
+public class Sig {
+  static class N { static int n() { return 4; } }
+  public static Object loc() { Map.Entry<String, String> e = null; Object o = e; return o; }
+  public static int pick(Map.Entry<String, Integer> e) { return e == null ? N.n() : 0; }
+  public static void main(String[] a) { System.out.println(loc() + " " + pick(null)); }
+}
+`})
+	file := classes + "/dl/Sig.class"
+	if err := os.WriteFile(file, withoutInnerClass(t, readFile(t, file), "java/util/Map$Entry"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := DecompileWith(readFile(t, file), siblingsIn(classes+"/dl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, got, "Map.Entry")
+	wantNoText(t, got, "Map$Entry")
+	again := recompile(t, map[string]string{"Sig": got})
+	if actual, expected := runJava(t, again, "dl.Sig"), runJava(t, classes, "dl.Sig"); actual != expected {
+		t.Errorf("the decompiled program runs differently: %q vs %q", actual, expected)
+	}
+}
+
+// withoutInnerClass is the class file b with the entry for inner left out of
+// its InnerClasses, which the JVM does not check against the constant pool.
+// That attribute is the class's own, after every member, so nothing else of the
+// file moves.
+func withoutInnerClass(t *testing.T, b []byte, inner string) []byte {
+	t.Helper()
+	read, err := ReadClassFile(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attribute, ok := FindAttribute(read.Attributes, "InnerClasses")
+	if !ok {
+		t.Fatal("no InnerClasses")
+	}
+	at := bytes.Index(b, attribute.Bytes)
+	if at < 4 || bytes.Contains(b[at+1:], attribute.Bytes) {
+		t.Fatal("the InnerClasses attribute is not where it can be cut")
+	}
+	kept := []byte{0, 0}
+	count := 0
+	for entry := attribute.Bytes[2:]; len(entry) >= 8; entry = entry[8:] {
+		if PoolClassName(read.Pool, binary.BigEndian.Uint16(entry)) == inner {
+			continue
+		}
+		kept = append(kept, entry[:8]...)
+		count++
+	}
+	if count == int(binary.BigEndian.Uint16(attribute.Bytes)) {
+		t.Fatalf("InnerClasses lists no %s", inner)
+	}
+	binary.BigEndian.PutUint16(kept, uint16(count))
+	out := append([]byte{}, b[:at-4]...)
+	out = binary.BigEndian.AppendUint32(out, uint32(len(kept)))
+	out = append(out, kept...)
+	return append(out, b[at+len(attribute.Bytes):]...)
 }
 
 func TestJavaTokensLeaveOutLiteralsAndComments(t *testing.T) {

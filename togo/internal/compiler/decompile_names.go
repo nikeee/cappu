@@ -109,10 +109,10 @@ func inherited(classFile *ClassFile, major uint16, siblings Siblings, names, see
 // namedClasses are the classes a class file names, each as the text writes
 // the top-level class it belongs to: `java.util.Map` for `java/util/Map$Entry`.
 // A class without a package is written by its simple name, and listed as that.
-// A `$` ends the top-level name only before a class InnerClasses lists, as
-// sourceTypeText writes it.
+// A `$` ends the top-level name only before a member class (typeScope.member),
+// as sourceTypeText writes it.
 func namedClasses(classFile *ClassFile, into map[string]bool) {
-	nested := scopeOf(classFile).nested
+	scope := scopeOf(classFile)
 	add := func(internal string) {
 		slash := strings.LastIndexByte(internal, '/')
 		simple := internal[slash+1:]
@@ -124,7 +124,7 @@ func namedClasses(classFile *ClassFile, into map[string]bool) {
 			if next := strings.IndexByte(simple[at+1:], '$'); next >= 0 {
 				end = at + 1 + next
 			}
-			if nested == nil || nested[strings.ReplaceAll(internal[:slash+1], "/", ".")+simple[:end]] {
+			if scope.member(strings.ReplaceAll(internal[:slash+1], "/", ".") + simple[:end]) {
 				simple = simple[:at]
 				break
 			}

@@ -663,10 +663,7 @@ func sourceTypeText(text string, self typeScope) string {
 	for _, part := range parts[1:] {
 		binary += "$" + part
 		unnamed = unnamed || part == "" || (part[0] >= '0' && part[0] <= '9')
-		// `$` is a legal character of a top-level class's name: only what
-		// InnerClasses lists is a member, and with no InnerClasses at all
-		// there is nothing to go by but the `$`.
-		if unnamed || self.nested != nil && !self.nested[binary] {
+		if unnamed || !self.member(binary) {
 			out += "$" + part
 		} else {
 			out += "." + part
@@ -676,16 +673,65 @@ func sourceTypeText(text string, self typeScope) string {
 }
 
 // typeScope is the class whose text a type is written into: its name as a
-// reference to itself spells it (selfOf), and the classes its InnerClasses
-// lists, nil when it has none.
+// reference to itself spells it (selfOf), the classes its InnerClasses lists,
+// nil when it has none, and the class itself, whose siblings read the classes
+// it names.
 type typeScope struct {
 	name   string
 	nested map[string]bool
+	from   *ClassFile
+}
+
+// member reports whether the `$` that ends binary, a binary name with `.`
+// between the packages, stands before the simple name of a member class: `$`
+// is a legal character of a top-level class's name as well. What the scope's
+// InnerClasses lists is a member. Of a class it does not list, the class's
+// own file says it (nestedClass) - javac writes no InnerClasses into a class
+// that names no nested class, and the spec asks for the entries of the classes
+// the class constants name only (#96). A class nothing says anything of is a
+// member if the scope has no InnerClasses at all: there is nothing else to go
+// by but the `$`.
+func (s typeScope) member(binary string) bool {
+	if s.nested[binary] {
+		return true
+	}
+	if nested, known := s.from.nestedClass(binary); known {
+		return nested
+	}
+	return s.nested == nil
+}
+
+// nestedClass reports whether the class with that binary name (`.` between the
+// packages) is a nested one, and whether that is known: a nested class lists
+// itself in its own InnerClasses, read through the siblings, and a member
+// class of the JDK's is in its table among the names of its outer class.
+func (classFile *ClassFile) nestedClass(binary string) (nested, known bool) {
+	if classFile == nil {
+		return false, false
+	}
+	if answer, ok := classFile.nestedClasses[binary]; ok {
+		return answer[0], answer[1]
+	}
+	internal := strings.ReplaceAll(binary, ".", "/")
+	if read, ok := SiblingClass(classFile.Siblings, internal); ok {
+		_, nested = InnerClassFlags(read)[internal]
+		known = true
+	} else if cut := strings.LastIndexByte(internal, '$'); cut > 0 {
+		if _, ok := jdkNames()[internal]; ok {
+			nested = slices.Contains(jdkNames()[internal[:cut]].names, internal[cut+1:])
+			known = nested
+		}
+	}
+	if classFile.nestedClasses == nil {
+		classFile.nestedClasses = map[string][2]bool{}
+	}
+	classFile.nestedClasses[binary] = [2]bool{nested, known}
+	return nested, known
 }
 
 // scopeOf is the typeScope of classFile.
 func scopeOf(classFile *ClassFile) typeScope {
-	scope := typeScope{name: selfOf(classFile)}
+	scope := typeScope{name: selfOf(classFile), from: classFile}
 	if _, ok := FindAttribute(classFile.Attributes, "InnerClasses"); !ok {
 		return scope
 	}
