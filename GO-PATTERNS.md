@@ -1439,8 +1439,16 @@ calls changes at most whether a chain runs into the bound, which refuses,
 never whether an exit is seen. `caughtAround` sees only the method itself: a
 caller that catches RuntimeException around a call of a body refused whole
 or in part swallows the throw just the same, so there the refusal is silent
-too. When the answer is no, the refusal is raised again for the statement
-around it, and the next pass leaves that one out instead. A
+too. A `try` around the part has to throw still what its clauses catch:
+javac refuses a clause for a checked exception its body cannot throw, and the
+part throws an unchecked one. So a call outside every statement cut from the
+`try` has to declare the class, a subclass or a superclass of it
+(`throwsWhatItCatches`), going by the classes the siblings read and the JDK's
+table. What neither tells is taken to be thrown, or a library, whose siblings
+never read the JDK, would lose most such cuts. The sweep sees these errors
+only since it runs javac's flow analysis in spite of other errors. When the
+answer is no, the refusal is raised again for the statement around it, and
+the next pass leaves that one out instead. A
 constructor whose left-out statement holds its `super(...)` is refused whole:
 only the implicit `super()` would stand in for the call.
 

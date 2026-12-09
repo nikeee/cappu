@@ -70,7 +70,8 @@ func (d *bodyDecompiler) statementAt(at, stop int, kind string, write func() (in
 // the code after it begins. The rest of the body is written around it, which
 // holds only when it is one statement (cutRegion), entered with nothing on
 // the stack, no variable read after it is one it stores first
-// (storesStayInside), and no `try` around it catches the throw (caughtAround).
+// (storesStayInside), no `try` around it catches the throw (caughtAround),
+// and every one still throws what it catches (throwsWhatItCatches).
 // Otherwise the refusal stands, and the statement around this one takes it.
 func (d *bodyDecompiler) cutAt(at, stop int, kind, reason string) (int, error) {
 	stands := &notDecompilable{reason: reason}
@@ -78,9 +79,13 @@ func (d *bodyDecompiler) cutAt(at, stop int, kind, reason string) (int, error) {
 		return 0, stands
 	}
 	region, follow, ok := d.cutRegion(at, stop, kind)
-	if !ok || !d.storesStayInside(at, region) || d.caughtAround(region) {
+	if !ok || !d.storesStayInside(at, region) || d.caughtAround(region) || !d.throwsWhatItCatches(region) {
 		return 0, stands
 	}
+	if d.cutBlocks == nil {
+		d.cutBlocks = map[int]bool{}
+	}
+	maps.Copy(d.cutBlocks, region)
 	var instructions []Instruction
 	pcs := map[int]bool{}
 	leaves := false
@@ -303,6 +308,110 @@ func (d *bodyDecompiler) caughtAround(region map[int]bool) bool {
 	return false
 }
 
+// throwsWhatItCatches reports whether every `try` being written around region
+// still throws, outside the statements cut from it, what each of its clauses
+// catches. javac refuses a clause for a checked exception the body cannot
+// throw (`exception X is never thrown`), and the throw a part is written as
+// is unchecked. So a call outside the cut statements has to declare the
+// class, a subclass or a superclass of it; a `throw` there is not looked at.
+// A class the siblings do not read is the JDK table's (jdkNames). What
+// neither knows is taken to be checked and thrown - a clause's class, a
+// call's method, a class between two of them: the program
+// may then not compile, which a cut taken back for nothing would not change,
+// and refusing every such cut would refuse most of them in a library, whose
+// siblings never read the JDK.
+func (d *bodyDecompiler) throwsWhatItCatches(region map[int]bool) bool {
+	cut := maps.Clone(region)
+	maps.Copy(cut, d.cutBlocks)
+	read := map[string]*ClassFile{}
+	find := func(name string) (*ClassFile, bool) {
+		if name == d.classFile.ThisClass {
+			return d.classFile, true
+		}
+		found, ok := read[name]
+		if !ok {
+			found, _ = SiblingClass(d.classFile.Siblings, name)
+			read[name] = found
+		}
+		return found, found != nil
+	}
+	// extends reports whether class a is b or a subclass of it, and whether
+	// what the siblings read and the JDK's table lists tells.
+	extends := func(a, b string) (bool, bool) {
+		known, seen, next := true, map[string]bool{}, []string{a}
+		for len(next) > 0 {
+			name := next[0]
+			next = next[1:]
+			if name == b {
+				return true, true
+			}
+			if name == "java/lang/Object" || seen[name] {
+				continue
+			}
+			seen[name] = true
+			if found, ok := find(name); ok {
+				next = append(append(next, found.SuperClass), found.Interfaces...)
+			} else if entry, ok := jdkNames()[name]; ok && int(d.classFile.Major)-44 <= jdkNamesNewest() {
+				next = append(next, entry.supers...)
+			} else {
+				known = false
+			}
+		}
+		return false, known
+	}
+	related := func(a, b string) bool {
+		down, known := extends(a, b)
+		up, knownToo := extends(b, a)
+		return down || up || !known || !knownToo
+	}
+	starts := slices.Collect(maps.Keys(region))
+	for try := range d.activeTries {
+		if !slices.ContainsFunc(starts, try.covers) {
+			continue
+		}
+		var outside []MemberRef
+		for start, b := range d.blocks {
+			if cut[start] {
+				continue
+			}
+			for _, one := range b.Instructions {
+				if !invokes[one.Mnemonic] || !try.covers(one.Pc) {
+					continue
+				}
+				if target, ok := PoolMemberRef(d.classFile.Pool, uint16(one.Arg)); ok {
+					outside = append(outside, target)
+				}
+			}
+		}
+		thrown := func(caught string) bool {
+			for _, target := range outside {
+				called := calledMethods(target, find)
+				if len(called) == 0 {
+					return true
+				}
+				for _, one := range called {
+					for _, declared := range ReadThrownExceptions(one.method, one.declaring.Pool) {
+						if related(declared, caught) {
+							return true
+						}
+					}
+				}
+			}
+			return false
+		}
+		for _, c := range try.Clauses {
+			for _, caught := range c.Classes {
+				runtime, _ := extends(caught, "java/lang/RuntimeException")
+				isError, _ := extends(caught, "java/lang/Error")
+				if !runtime && !isError && !thrown(caught) {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
 // exitsTheProgram reports whether instructions call System.exit,
 // Runtime.exit or Runtime.halt, which end the program where they run - or a
 // method that does, followed up to exitCalls calls deep (#96). A call past
@@ -339,7 +448,8 @@ func exits(classFile *ClassFile, instructions []Instruction, depth int, seen map
 			target.Owner == "java/lang/Runtime" && (target.Name == "exit" || target.Name == "halt") {
 			return true
 		}
-		for _, called := range calledMethods(classFile, target, read) {
+		follow := func(owner string) (*ClassFile, bool) { return followedClass(classFile, owner, read) }
+		for _, called := range calledMethods(target, follow) {
 			// Which methods a call reaches depends on the caller (followedClass),
 			// so what is followed once is the method, not the call.
 			method := MemberRef{Owner: called.declaring.ThisClass, Name: called.method.Name, Descriptor: called.method.Descriptor}
@@ -369,15 +479,15 @@ type calledMethod struct {
 	method    Member
 }
 
-// calledMethods are the methods a call from classFile may run, of the classes
-// followedClass reads: the one the named class or the first of its
+// calledMethods are the methods a call may run, of the classes find reads:
+// the one the named class or the first of its
 // superclasses declares - a static method is called through the class source
 // named, which may only inherit it - or else every default or abstract one
 // their interfaces declare. The JVM runs the most specific of those; following
 // a less specific one as well is only louder.
-func calledMethods(classFile *ClassFile, target MemberRef, read map[string]*ClassFile) []calledMethod {
+func calledMethods(target MemberRef, find func(owner string) (*ClassFile, bool)) []calledMethod {
 	declared := func(owner string) (*ClassFile, *Member) {
-		declaring, ok := followedClass(classFile, owner, read)
+		declaring, ok := find(owner)
 		if !ok {
 			return nil, nil
 		}

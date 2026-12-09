@@ -311,6 +311,171 @@ public class Caught {
 	}
 }
 
+// javac refuses a clause for a checked exception the body of its `try` cannot
+// throw, and the throw a part is written as is unchecked: a cut that takes
+// the last call that throws it takes the whole `try` (#96). Cut are the
+// `try` whose body is the part alone, whose rest calls only what throws
+// nothing, or something else, and the one whose two parts are its only
+// throwers. A part stays where a call outside it throws a subclass or a
+// superclass of the clause's class, or calls what the siblings do not read,
+// and in a `try` that catches only an unchecked exception or an error.
+func TestDecompileCutsTheWholeTryThatNoLongerThrowsWhatItCatches(t *testing.T) {
+	source := roundTrip(t, "Thrown", `import java.io.FileReader;
+import java.io.IOException;
+public class Thrown {
+  static class Base extends Exception {}
+  static class Sub extends Base {}
+  static class Other extends Exception {}
+  static class Bad extends IllegalStateException {}
+  static class Fatal extends Error {}
+  static int plain(int v) { return v + 1; }
+  static int base(int v) throws Base { if (v < 0) throw new Base(); return v; }
+  static int sub(int v) throws Sub { if (v < 0) throw new Sub(); return v; }
+  static int other(int v) throws Other { if (v < 0) throw new Other(); return v; }
+  static int only(String p) {
+    if (p == null) return -1;
+    int r = 0;
+    try {
+      if (p.length() > 2) {
+        class R { int r(String s) throws IOException { if (s.isEmpty()) throw new IOException(); return 5; } }
+        r = new R().r(p);
+      }
+    } catch (IOException e) {
+      r = -201;
+    }
+    return r;
+  }
+  static int quiet(int v) {
+    if (v < -100) return -1;
+    int r = 0;
+    try {
+      if (v > 2) {
+        class Q { int q(int x) throws Base { return base(x); } }
+        r = new Q().q(v);
+      }
+      r = plain(r);
+    } catch (Base e) {
+      r = -202;
+    }
+    return r;
+  }
+  static int unrelated(int v) {
+    if (v < -100) return -1;
+    int r = 0;
+    try {
+      if (v > 2) {
+        class U { int u(int x) throws Base { return base(x); } }
+        r = new U().u(v);
+      }
+      r = other(r);
+    } catch (Base e) {
+      r = -203;
+    } catch (Other e) {
+      r = 1;
+    }
+    return r;
+  }
+  static int subclass(int v) {
+    if (v < -100) return -1;
+    int r = 0;
+    try {
+      if (v > 2) {
+        class S { int s(int x) throws Base { return base(x); } }
+        r = new S().s(v);
+      }
+      r = sub(r);
+    } catch (Base e) {
+      r = -204;
+    }
+    return r;
+  }
+  static int superclass(int v) {
+    if (v < -100) return -1;
+    int r = 0;
+    try {
+      if (v > 2) {
+        class P { int p(int x) throws Sub { return sub(x); } }
+        r = new P().p(v);
+      }
+      r = base(r);
+    } catch (Sub e) {
+      r = -205;
+    } catch (Base e) {
+      r = 2;
+    }
+    return r;
+  }
+  static int unread(String p) {
+    if (p == null) return -1;
+    int r = 0;
+    try {
+      if (p.length() > 2) {
+        class F { int f(String s) throws IOException { if (s.isEmpty()) throw new IOException(); return 6; } }
+        r = new F().f(p);
+      }
+      new FileReader(p).close();
+    } catch (IOException e) {
+      r = -206;
+    }
+    return r;
+  }
+  static int unchecked(int v) {
+    if (v < -100) return -1;
+    int r = 0;
+    try {
+      if (v > 2) {
+        class B { int b(int x) { if (x > 9) throw new Bad(); return x; } }
+        r = new B().b(v);
+      }
+    } catch (Bad e) {
+      r = -207;
+    }
+    return r;
+  }
+  static int error(int v) {
+    if (v < -100) return -1;
+    int r = 0;
+    try {
+      if (v > 2) {
+        class E { int e(int x) { if (x > 9) throw new Fatal(); return x; } }
+        r = new E().e(v);
+      }
+    } catch (Fatal e) {
+      r = -209;
+    }
+    return r;
+  }
+  static int twice(int v) {
+    if (v < -100) return -1;
+    int r = 0;
+    try {
+      if (v > 2) {
+        class T1 { int t(int x) throws Base { return base(x); } }
+        r = new T1().t(v);
+      }
+      if (v > 3) {
+        class T2 { int t(int x) throws Base { return base(x); } }
+        r = new T2().t(v);
+      }
+    } catch (Base e) {
+      r = -208;
+    }
+    return r;
+  }
+  public static void main(String[] args) {
+    System.out.println(only(null) + quiet(-200) + unrelated(-200) + subclass(-200) + superclass(-200)
+        + unread(null) + unchecked(-200) + twice(-200) + error(-200));
+  }
+}
+`)
+	for _, caught := range []string{"-201;", "-202;", "-203;", "-208;"} {
+		if strings.Contains(source, caught) {
+			t.Errorf("a clause nothing written throws for is written (%s):\n%s", caught, source)
+		}
+	}
+	wantText(t, source, "-204;", "-205;", "-206;", "-207;", "-209;")
+}
+
 // A `finally` that ends the program through a method of another class would
 // let no throw out, the same as one that calls System.exit itself (#96). Each
 // shape sits in a `finally` of its own, so that each check is the only one that

@@ -1885,7 +1885,9 @@ func containsString(values []string, wanted string) bool {
 
 // clause is one `catch`: the types that reach the handler, and where it begins.
 type clause struct {
-	Types     []string
+	Types []string
+	// Classes are Types as internal names.
+	Classes   []string
 	HandlerPc int
 }
 
@@ -2469,8 +2471,8 @@ func (r *tryRegion) covers(pc int) bool {
 // statement, in source order.
 func tryRegions(exceptions []ExceptionEntry, blocks map[int]*block, self typeScope) ([]*tryRegion, error) {
 	type clauseRanges struct {
-		types  []string
-		ranges [][2]int
+		types, classes []string
+		ranges         [][2]int
 	}
 	byHandler := map[int]*clauseRanges{}
 	var order []int
@@ -2495,6 +2497,7 @@ func tryRegions(exceptions []ExceptionEntry, blocks map[int]*block, self typeSco
 		caught := typeName(entry.CatchType, self)
 		if !containsString(found.types, caught) {
 			found.types = append(found.types, caught)
+			found.classes = append(found.classes, entry.CatchType)
 		}
 		// A multi-catch is one entry per type over the same range: one clause,
 		// one range.
@@ -2551,7 +2554,7 @@ func tryRegions(exceptions []ExceptionEntry, blocks map[int]*block, self typeSco
 			// the clause order.
 			return nil, bail("clauses that guard different ranges")
 		}
-		region.Clauses = append(region.Clauses, &clause{Types: found.types, HandlerPc: handlerPc})
+		region.Clauses = append(region.Clauses, &clause{Types: found.types, Classes: found.classes, HandlerPc: handlerPc})
 	}
 
 	for _, region := range regions {
@@ -3672,6 +3675,8 @@ type bodyDecompiler struct {
 	// cuts are the statements an earlier pass over the body refused, with the
 	// reason: each is written as its bytecode instead (cutAt).
 	cuts map[regionCut]string
+	// cutBlocks are the blocks of the statements cutAt has written so far.
+	cutBlocks map[int]bool
 	// lambdaArgument is set once a lambda or a method reference is passed as
 	// it is, its interface not named (writtenInPart).
 	lambdaArgument bool
