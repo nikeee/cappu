@@ -1419,10 +1419,14 @@ for UnsupportedOperationException or a supertype, the catch-all of a
 `finally` that cannot complete normally, or a `finally` that calls
 System.exit, Runtime.exit or Runtime.halt before its rethrow): the program
 would go on in the handler, where the original never went, and compute a wrong
-value with no word of it. A `finally` exits through a method of this class or
-one nested with it as well: `exitsTheProgram` follows those calls a few levels
-deep, and one past that counts as exiting (loud); a call into any other class
-is taken to return. `caughtAround` sees only the method itself: a caller
+value with no word of it. A `finally` exits through a method of another class
+as well: `exitsTheProgram` follows every call into a class the siblings
+resolve (the class itself, its nested classes, the rest of its package and of
+its root), and into the superclass of one that only inherits the method, a few
+levels deep; one past that counts as exiting (loud). A call into a class the
+siblings do not resolve, the JDK's as a rule, is taken to return: on the JDK
+sweep, where the siblings resolve every class of the module, that costs a few
+more loud cuts. `caughtAround` sees only the method itself: a caller
 that catches RuntimeException around a call of a body refused whole or in part
 swallows the throw just the same, so there the refusal is silent too. When the
 answer is no, the refusal is raised again for

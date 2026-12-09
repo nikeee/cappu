@@ -304,9 +304,11 @@ func (d *bodyDecompiler) caughtAround(region map[int]bool) bool {
 
 // exitsTheProgram reports whether instructions call System.exit,
 // Runtime.exit or Runtime.halt, which end the program where they run - or a
-// method of this class or a class nested with it that does, followed up to
-// exitCalls methods deep. A call past that may exit too: the cut is refused,
-// which is loud. A call into any other class is taken to return.
+// method that does, of any class the siblings resolve: this one, one nested
+// with it, or any other of the package or under the same root (#96). Calls
+// are followed up to exitCalls methods deep. A call past that may exit too:
+// the cut is refused, which is loud. A call into a class the siblings do not
+// resolve - the JDK's, as a rule - is taken to return.
 func (d *bodyDecompiler) exitsTheProgram(instructions []Instruction) bool {
 	return exits(d.classFile, instructions, exitCalls, map[MemberRef]bool{})
 }
@@ -315,10 +317,6 @@ func (d *bodyDecompiler) exitsTheProgram(instructions []Instruction) bool {
 const exitCalls = 4
 
 func exits(classFile *ClassFile, instructions []Instruction, depth int, seen map[MemberRef]bool) bool {
-	top := classFile.ThisClass
-	if cut := strings.IndexByte(top, '$'); cut >= 0 {
-		top = top[:cut]
-	}
 	for _, one := range instructions {
 		if !invokes[one.Mnemonic] {
 			continue
@@ -331,34 +329,53 @@ func exits(classFile *ClassFile, instructions []Instruction, depth int, seen map
 			target.Owner == "java/lang/Runtime" && (target.Name == "exit" || target.Name == "halt") {
 			return true
 		}
-		if target.Owner != top && !strings.HasPrefix(target.Owner, top+"$") || seen[target] {
+		if seen[target] {
 			continue
 		}
 		seen[target] = true
+		declaring, method, ok := calledMethod(classFile, target)
+		if !ok {
+			continue
+		}
 		if depth == 0 {
 			return true
 		}
-		declaring := classFile
-		if target.Owner != classFile.ThisClass {
-			if declaring, ok = SiblingClass(classFile.Siblings, target.Owner); !ok {
-				continue
-			}
+		code, err := ReadCode(method, declaring.Pool)
+		if err != nil || code == nil {
+			continue
 		}
-		for _, method := range declaring.Methods {
-			if method.Name != target.Name || method.Descriptor != target.Descriptor {
-				continue
-			}
-			code, err := ReadCode(method, declaring.Pool)
-			if err != nil || code == nil {
-				break
-			}
-			called, err := DecodeInstructions(declaring, code.Code)
-			if err != nil || exits(declaring, called, depth-1, seen) {
-				return true
-			}
+		called, err := DecodeInstructions(declaring, code.Code)
+		if err != nil || exits(declaring, called, depth-1, seen) {
+			return true
 		}
 	}
 	return false
+}
+
+// calledMethod is the method a call from classFile runs, read through its
+// siblings: the one the named class declares, or the first of its
+// superclasses that declares one - a static method is called through the
+// class source named, which may only inherit it.
+func calledMethod(classFile *ClassFile, target MemberRef) (*ClassFile, Member, bool) {
+	tried := map[string]bool{}
+	for owner := target.Owner; owner != "" && !tried[owner]; {
+		tried[owner] = true
+		declaring := classFile
+		if owner != classFile.ThisClass {
+			read, ok := SiblingClass(classFile.Siblings, owner)
+			if !ok {
+				return nil, Member{}, false
+			}
+			declaring = read
+		}
+		for _, method := range declaring.Methods {
+			if method.Name == target.Name && method.Descriptor == target.Descriptor {
+				return declaring, method, true
+			}
+		}
+		owner = declaring.SuperClass
+	}
+	return nil, Member{}, false
 }
 
 // storesStayInside reports whether every value the region stores that is read

@@ -310,6 +310,111 @@ public class Caught {
 	}
 }
 
+// A `finally` that ends the program through a method of another class would
+// let no throw out, the same as one that calls System.exit itself (#96). Each
+// shape sits in a `finally` of its own, so that each check is the only one that
+// can see it: a call into another class of the package, one into a method
+// that class only inherits, one into a nested class, and a chain of calls
+// deeper than exitsTheProgram follows, which counts as exiting.
+func TestDecompileCutsTheWholeTryWhoseFinallyExitsThroughACall(t *testing.T) {
+	source := roundTrip(t, "Exits", `public class Exits {
+  static int code = 3;
+  static class Helper { static void down(int c) { System.out.println("down " + c); System.exit(c); } }
+  static void l1(int c) { l2(c); }
+  static void l2(int c) { l3(c); }
+  static void l3(int c) { l4(c); }
+  static void l4(int c) { l5(c); }
+  static void l5(int c) { Helper.down(c); }
+  static void other(int k) {
+    if (k < 0) return;
+    int r = 0;
+    try {
+      if (k > 1) {
+        class L { int g() { return 5; } }
+        r = new L().g();
+      }
+      r += 1;
+      System.out.println("other " + r);
+      code = 0;
+    } finally {
+      ExitsUtil.shutdown(code);
+    }
+  }
+  static void inherited(int k) {
+    if (k < 0) return;
+    int r = 0;
+    try {
+      if (k > 1) {
+        class I { int g() { return 5; } }
+        r = new I().g();
+      }
+      r += 1;
+      System.out.println("inherited " + r);
+      code = 0;
+    } finally {
+      ExitsUtil.halt(code);
+    }
+  }
+  static void nested(int k) {
+    if (k < 0) return;
+    int r = 0;
+    try {
+      if (k > 1) {
+        class M { int g() { return 5; } }
+        r = new M().g();
+      }
+      r += 1;
+      System.out.println("nested " + r);
+      code = 0;
+    } finally {
+      Helper.down(code);
+    }
+  }
+  static void deep(int k) {
+    if (k < 0) return;
+    int r = 0;
+    try {
+      if (k > 1) {
+        class N { int g() { return 5; } }
+        r = new N().g();
+      }
+      r += 1;
+      System.out.println("deep " + r);
+      code = 0;
+    } finally {
+      l1(code);
+    }
+  }
+  public static void main(String[] args) {
+    other(-1);
+    inherited(-1);
+    nested(-1);
+    deep(-1);
+    System.out.println("done");
+  }
+}
+
+class ExitsBase {
+  static void halt(int c) {
+    System.out.println("halt " + c);
+    Runtime.getRuntime().halt(c);
+  }
+}
+
+class ExitsUtil extends ExitsBase {
+  static void shutdown(int c) {
+    System.out.println("exit " + c);
+    System.exit(c);
+  }
+}
+`)
+	for _, caught := range []string{`"other "`, `"inherited "`, `"nested "`, `"deep "`} {
+		if strings.Contains(source, caught) {
+			t.Errorf("a finally that exits is written around the part (%s):\n%s", caught, source)
+		}
+	}
+}
+
 // Two tries that begin at one pc are two statements: the inner one that
 // catches the part is left out, and the outer one, which does not, is written
 // around it.
