@@ -1476,10 +1476,12 @@ constant, or calling its static method, is refused whole, as one making a
 local class is; so is one reading a static member of a class declared in a
 local or an anonymous class, or making one. InnerClasses says which: a local
 class has no outer class but a name, an anonymous one neither, and javac
-lists the classes around each it names (`inLocalClass`); of a file stripped
-of it, only the name tells, digits and a name after the last `$`. A class
-literal of one, a cast to one and an `instanceof` of one are still written
-by the binary name.)
+lists the classes around each it names (`inLocalClass`). A file without it
+names no nested class, unless an obfuscator stripped it: then only the name
+tells, of a class of the file's nest (NestHost) the scope cannot name and
+not all digits after the last `$`, which is javac's switch map. A class
+literal of one, a cast to one, an `instanceof` of one and a parameter,
+return or variable of its type are still written by the binary name.)
 `writtenInPart` refuses such a body whole: one that names anything but the
 class itself by a `$` name, or passes a lambda or method reference without
 its interface, also in the body of a lambda it writes. JDK methods that take
@@ -1533,12 +1535,18 @@ member from, as far as the siblings say) declares it private or without an
 access modifier, and a field a class from the instance's up to the owner
 hides (`hidden`, also an interface constant of the name, which would make
 the read ambiguous), is reached through an instance cast to the owner where
-the instance is of another type (`qualified`). Of this class's superclass a
-field is `super.f`, which reaches a protected one of another package too. A
-member of an anonymous class gets no cast, which could not name it: off the
-`new` it is read as it is. Still open: one read through a `var`
-(`((Af$1) o).f`), and a private member reached through an anonymous
-subclass's `new`, which is typed as its supertype (`new ASP() {}.m()`).
+the instance is of another type (`qualified`). Through `this`, a field of
+this class's superclass is `super.f`, which reaches a protected one of
+another package too; a method keeps its cast, which still dispatches. A
+`new Iface() { .. }` is of the class javac wrote for it (`Anonymous`), which
+no cast can name: its own members are read off it as they are, and a member
+of the type it extends is cast to that type where the body hides the field
+or the member is private (`((Base) new Base() { int p = 3; }).p` reads
+Base's). Still open: a `var` of one, whose member is read through a cast to
+the binary name that does not compile, rather than silently through the
+type it extends; and an interface constant `hidden` cannot read, a JDK
+interface's (`SwingConstants.TOP`) when a class below the owner implements
+it.
 
 The same bar holds for any rule that writes what used to be refused, since
 the bodies it lets through bring every gap they hold into the sweep. A null

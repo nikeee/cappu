@@ -1025,9 +1025,10 @@ public class Thrown {
 // reading it is refused, not written with the binary name nothing resolves.
 // So is one reading a class declared in it or in an anonymous class, making
 // one, or calling a local record's or enum's static method, also as a method
-// reference. A top-level class named like a local one is none. A local class
-// decompiled on its own would name its own members by the binary name too. A
-// file stripped of its InnerClasses tells a local class by its name.
+// reference. A top-level class named like a local one is none, beside or
+// not. A local class decompiled on its own would name its own members by the
+// binary name too. A file stripped of its InnerClasses tells a local class
+// by its name, also one declared in it, not javac's switch map.
 func TestDecompileRefusesABodyReadingALocalInterface(t *testing.T) {
 	source := roundTrip(t, "Lazy", `public class Lazy {
   static String get() {
@@ -1079,6 +1080,20 @@ func TestDecompileRefusesABodyReadingALocalInterface(t *testing.T) {
     }
     return Holder2.len();
   }
+  static int boxed() {
+    class Holder4 { static class Box4 { static int X = Integer.parseInt("4"); } }
+    return Holder4.Box4.X;
+  }
+  static int pick(java.util.concurrent.TimeUnit unit) {
+    switch (unit) { case SECONDS: return 1; default: return 0; }
+  }
+}
+`,
+		"Lw.java": `public class Lw {
+  static Object make() {
+    class Holder5 { static int Y = Integer.parseInt("5"); }
+    return new Object() { public String toString() { return "" + Holder5.Y; } };
+  }
 }
 `,
 	})
@@ -1089,13 +1104,31 @@ func TestDecompileRefusesABodyReadingALocalInterface(t *testing.T) {
 	}
 	wantText(t, text, "Top$1B.X + Top$1B.x()")
 	compileWithJavacOn(t, filepath.Join(t.TempDir(), "again"), "Use", text, classes)
+	beside := SiblingsBeside(at, "Use")
+	notBeside := func(binary string) ([]byte, bool) {
+		if binary == "Top$1B" {
+			return nil, false
+		}
+		return beside(binary)
+	}
+	if text, err = DecompileWith(readFile(t, at), notBeside); err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, text, "Top$1B.X + Top$1B.x()")
+	compileWithJavacOn(t, filepath.Join(t.TempDir(), "notBeside"), "Use", text, classes)
 	at = filepath.Join(classes, "Lz.class")
 	stripped := bytes.ReplaceAll(readFile(t, at), []byte("InnerClasses"), []byte("InnerClassez"))
 	if text, err = DecompileWith(stripped, SiblingsBeside(at, "Lz")); err != nil {
 		t.Fatal(err)
 	}
+	wantRefusedWhole(t, text, 2)
+	wantNoText(t, text, "Lz$1Holder2.len()", "Lz$1Holder4$Box4.X")
+	at = filepath.Join(classes, "Lw$1.class")
+	stripped = bytes.ReplaceAll(readFile(t, at), []byte("InnerClasses"), []byte("InnerClassez"))
+	if text, err = DecompileWith(stripped, SiblingsBeside(at, "Lw$1")); err != nil {
+		t.Fatal(err)
+	}
 	wantRefusedWhole(t, text, 1)
-	wantNoText(t, text, "Lz$1Holder2.len()")
 	at = filepath.Join(classes, "Lz$1Holder2.class")
 	if text, err = DecompileWith(readFile(t, at), SiblingsBeside(at, "Lz$1Holder2")); err != nil {
 		t.Fatal(err)

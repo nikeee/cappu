@@ -143,6 +143,10 @@ type expr struct {
 	// Allocated is set on a `new` of a class: it is of the class it names, not
 	// of what a generic method's call returns.
 	Allocated bool
+	// Anonymous is the class javac wrote for a `new Iface() { .. }`, which
+	// source reads its members off: the expression is of it, Type names the
+	// type it extends.
+	Anonymous string
 	// Pending is the id of the object `new` left on the stack, which is not a
 	// value until its constructor has run. Every copy carries the same id, so
 	// the call can put `new C(...)` in all of their places at once. Zero means
@@ -5531,14 +5535,19 @@ func (d *bodyDecompiler) staticCallee(owner, name string) (string, error) {
 // declaration is in a method, one this phase does not restore, and its
 // binary name resolves to nothing - also in a local class decompiled on its
 // own, which writes its members by it. Not an anonymous class itself,
-// javac's own (`Outer$1.$SwitchMap$...`). A file stripped of its
-// InnerClasses leaves only the name to go by: digits and then a name after
-// the last `$`, which the scope does not name.
+// javac's own (`Outer$1.$SwitchMap$...`). A file with no InnerClasses names
+// no nested class, unless it was stripped of it (by an obfuscator): only the
+// name is left to go by then, of a class of this file's nest (NestHost) that
+// the scope does not name and that is not all digits after the last `$`.
 func (d *bodyDecompiler) inLocalClass(owner string) bool {
 	if _, listed := FindAttribute(d.classFile.Attributes, "InnerClasses"); !listed {
+		host := d.classFile.ThisClass
+		if attribute, ok := FindAttribute(d.classFile.Attributes, "NestHost"); ok && len(attribute.Bytes) == 2 {
+			host = PoolClassName(d.classFile.Pool, uint16(attribute.Bytes[0])<<8|uint16(attribute.Bytes[1]))
+		}
 		tail := owner[strings.LastIndexByte(owner, '$')+1:]
 		_, named := sourceTypeName(strings.ReplaceAll(owner, "/", "."), d.scope())
-		return !named && tail != "" && tail[0] >= '0' && tail[0] <= '9' && strings.Trim(tail, "0123456789") != ""
+		return strings.HasPrefix(owner, host+"$") && !named && strings.Trim(tail, "0123456789") != ""
 	}
 	nested := innerClasses(d.classFile)
 	for class, depth := owner, 0; depth < 64; depth++ {
@@ -5612,21 +5621,25 @@ func (d *bodyDecompiler) receiverCallee(mnemonic string, target MemberRef, iface
 // subclass in another package, which may declare one of its own of that
 // name (`((AWTEvent) e).isPosted` on a FocusEvent), and a field of any
 // access is hidden by one a class below the owner or an interface it
-// implements declares (hidden). A field has no descriptor here. Of this
-// class's superclass, the field is `super.f`, which reaches a protected one
-// of another package too; an owner source cannot name, an anonymous class,
-// gets no cast.
+// implements declares (hidden). A field has no descriptor here. A
+// `new Iface() { .. }` is of the class javac wrote for it, which no cast can
+// name: its own members are read off it as it is, a member of the type it
+// extends through a cast to that type where the body declares one of the
+// name. Through `this`, a field of this class's superclass is `super.f`,
+// which reaches a protected one of another package too.
 func (d *bodyDecompiler) qualified(instance expr, owner, name, descriptor string) expr {
 	typ := typeName(owner, d.scope())
-	if instance.Type == "" || instance.Type == typ || instance.Lambda ||
-		!d.privateOrPackage(owner, name, descriptor) && (descriptor != "" || !d.hidden(d.internalOf(instance.Type), owner, name)) {
+	class := d.internalOf(instance.Type)
+	if instance.Anonymous != "" {
+		class = instance.Anonymous
+	}
+	if instance.Type == "" || instance.Lambda || instance.Anonymous == owner ||
+		instance.Anonymous == "" && instance.Type == typ ||
+		!d.privateOrPackage(owner, name, descriptor) && (descriptor != "" || !d.hidden(class, owner, name)) {
 		return instance
 	}
 	if descriptor == "" && instance.Text == "this" && owner == d.classFile.SuperClass {
 		return expr{Text: "super", Prec: precPrimary, Type: typ}
-	}
-	if _, named := sourceTypeName(strings.ReplaceAll(owner, "/", "."), d.scope()); !named {
-		return instance
 	}
 	return expr{Text: "(" + typ + ") " + at(instance, precUnary), Prec: precUnary, Type: typ}
 }
@@ -6529,6 +6542,9 @@ func (d *bodyDecompiler) construct(target MemberRef) error {
 		Type:      valueType,
 		Effects:   true,
 		Allocated: true,
+	}
+	if anonBody != "" {
+		value.Anonymous = target.Owner
 	}
 	// An enum constant's `new` carries the name and the ordinal javac added in
 	// front of what source wrote.

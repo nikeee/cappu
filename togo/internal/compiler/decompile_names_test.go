@@ -989,9 +989,14 @@ func TestDecompileRefusesAnAnonymousClassNamingItsOwnType(t *testing.T) {
 // (`((AWTEvent) e).isPosted` on a FocusEvent), also one the owner inherits
 // (Mid's n). So is a private one, of a nested class's subclass, and a field
 // of any access a subclass or an interface it implements hides, also where
-// only the decompiled variable is of the subclass. Of the superclass, the
-// field is `super.p`, a protected one of another package too; of an
-// anonymous class, which source cannot name, it is read off the `new`.
+// only the decompiled variable is of the subclass. Through `this`, a field
+// of the superclass is `super.p`, a protected one of another package too,
+// and only a field of it; a method keeps its cast, which still dispatches
+// (GSub's call). A `new Iface() { .. }` is of the class javac wrote for it:
+// its own members are read off it, the type it extends is cast to where
+// the body hides a field or the member is private. A `var` of one cannot be
+// written: its field is read through a cast that does not compile, not
+// silently through the type it extends.
 func TestDecompileCastsTheInstanceToTheOwnerOfAMember(t *testing.T) {
 	sources := map[string]string{
 		"Ev.java": `package a;
@@ -1034,10 +1039,24 @@ public class Mgr {
     Sub5 s5 = new Sub5();
     System.out.println(s.both() + " " + ((Ev5) s5).k + " " + new Object() { private int f = 3; }.f
         + new Object() { private int m() { return 4; } }.m() + new Object() { int g = 5; }.g);
+    GSub g = new GSub(), h = new GSub();
+    ((GBase) h).f = 9;
+    System.out.println(g.call() + " " + g.other(h) + " " + g.grand() + " " + ((Ev5) new Ev5() { public int k = 3; }).k
+        + ((Priv) new Priv() {}).r + new Ev5() {}.k);
   }
   static class Ev5 { public int k = 1; }
   interface I5 { int k = 3; }
-  static class Sub5 extends Ev5 implements I5 {}
+  interface J5 extends I5 {}
+  static class Sub5 extends Ev5 implements J5 {}
+  static class G { int f = 1; }
+  static class GBase extends G { int f = 2; String m() { return "base"; } }
+  static class GSub extends GBase {
+    int f = 3;
+    String m() { return "sub"; }
+    String call() { return ((GBase) this).m(); }
+    int other(GSub o) { return ((GBase) o).f; }
+    int grand() { return ((G) this).f; }
+  }
   static class Priv { private int r = 7; }
   static class PSub extends Priv { int r = 8; }
   static class PSub2 extends Priv {}
@@ -1049,4 +1068,15 @@ public class Mgr {
 		wantText(t, text, "(Ev) ", ").posted = true", ").copyInto(", ").n)", "(Mid) ", "(Mgr.Priv) ")
 		wantNoText(t, text, ").q)")
 	}
+	classes, _ := decompileProgram(t, map[string]string{"V.java": `public class V {
+  public static class Ev { public int k = 1; }
+  static int get() { var o = new Ev() { public int k = 3; }; return o.k; }
+}
+`})
+	at := filepath.Join(classes, "V.class")
+	text, err := DecompileWith(readFile(t, at), SiblingsBeside(at, "V"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, text, "(V$1) ")
 }
