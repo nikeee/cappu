@@ -56,8 +56,10 @@ func memberClasses(classFile *ClassFile) map[string]uint16 {
 // name hands to a class that extends it, its own and the ones it inherits. It
 // reports false for a class that cannot be read, or that extends one: the
 // table of the JDK's is not read for a class file of a release after the ones
-// it was written from, whose JDK may hand down more. major is the version of
-// the class file that is asking.
+// it was written from, whose JDK may hand down more, nor for a class the JDK
+// of the class file's release does not have, a library's there
+// (`javax.xml.bind` after 10). major is the version of the class file that is
+// asking.
 func handedDown(name string, major uint16, siblings Siblings, names, seen map[string]bool) bool {
 	if name == "" || name == "java/lang/Object" || seen[name] {
 		return true
@@ -79,13 +81,13 @@ func handedDown(name string, major uint16, siblings Siblings, names, seen map[st
 		return inherited(read, major, siblings, names, seen)
 	}
 	entry, ok := jdkNames()[name]
-	if !ok || int(major)-44 > jdkNamesNewest() {
+	if !ok || int(major)-44 > jdkNamesNewest() || !inReleases(entry.in, jdkRelease(major)) {
 		return false
 	}
 	for _, one := range entry.names {
 		names[one] = true
 	}
-	for _, super := range entry.supers {
+	for _, super := range entry.supersIn(jdkRelease(major)) {
 		if !handedDown(super, major, siblings, names, seen) {
 			return false
 		}

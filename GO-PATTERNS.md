@@ -1428,8 +1428,9 @@ JVM runs the most specific; following the others too is only louder). A call
 past the bound, and an abstract method, count as exiting (loud). An override
 of a concrete method is not followed. A call into a class the siblings do not
 read is taken to return, and so is one into the JDK's (`jdkClass`: java/,
-jdk/, sun/ and the packages of the JDK's table; a library may live under
-javax/ or com/sun/ as well), unless it is the class's own: the JDK seldom ends
+jdk/, sun/ and the packages of the JDK's table in its newest release; a
+library may live under javax/ or com/sun/ as well, also in a package the JDK
+has dropped, such as `javax.annotation`), unless it is the class's own: the JDK seldom ends
 the program but through the three above, and where the siblings read it (the
 sweep, a debugger's JDK sources) its call chains would only run into the bound
 and refuse more. That holds for an abstract method of the JDK's as well,
@@ -1692,7 +1693,7 @@ the way up. Of a type they do not read, the JDK's have their supertypes in
 `jdkNames`, though not their type arguments: one reaches the method where
 it or a type above it has one of the name and erased parameters that
 takes a type variable in the class's release, as jdknames.txt lists them
-off the jmods with the names (`Comparable` above `Calendar`, `ArrayList`'s
+off ct.sym with the names (`Comparable` above `Calendar`, `ArrayList`'s
 `addFirst` from 21 on, `Comparator<Order>`,
 `Function<String[], Integer>`, `EnumMap.put(Enum, Object)`), and not
 otherwise (`Runnable`, `Number`, `Supplier<String>` for a `handle(String)`).
@@ -1916,23 +1917,30 @@ literals, so a new tree spelled either way is hard to forget.
 
 cappu runs without a JDK, and what it decompiles must not depend on the one a
 machine happens to have. A fact it needs about the JDK's own classes - which
-member classes and fields `java.util.AbstractMap` hands down, so that a simple
-name is not written where an inherited one takes it - is therefore a table,
-generated from the jmods, checked in and embedded (`//go:embed`,
+member classes and fields `java.util.AbstractMap` hands down, so that a
+simple name is not written where an inherited one takes it, and which generic
+methods it has, whose bridges javac writes itself - is therefore a table,
+generated from `lib/ct.sym` of a JDK, checked in and embedded (`//go:embed`,
 `togo/internal/compiler/jdknames.txt`, read once through `sync.OnceValue`).
-Three rules keep such a table honest. It is the union over the releases its
-first line names, since a class may be compiled against any of them and a
-name too many only keeps a name qualified. A fact one too many is wrong
-about, it marks with the releases that hold it: a generic method, whose
-bridge javac writes only where the class's release has it, is listed with
-the releases that have it where not all do (`addFirst(..)@21,25`,
-`jdkMethodIn`), and checked exactly. Its test compares it with the JDK on
-PATH whenever that JDK is one of those releases (a subset check for the
-names, an exact one for the methods, so every leg of the CI matrix that has
-jmods runs it) and `UPDATE_BASELINES=1` merges that JDK in, so that one run
-under each of the releases, in any order, writes it. And the code refuses to
-answer from it for a class file newer than its newest release, as it does
-for a class the table does not list.
+ct.sym is javac's own record of the API of every release `--release` takes,
+so one JDK writes the table for all of them (8 to 25), which the jmods of a
+few JDKs never did: what came between them, or before the oldest, was
+guessed. Four rules keep such a table honest. A fact one too many only costs
+a little, it holds for any release: a name too many keeps a name qualified. A
+fact one too many is wrong about, it marks with the releases that hold it: a
+class, and of a class a supertype or a generic method, is listed with the
+releases that have it where not all do (`SequencedMap@21-25`,
+`ScheduledExecutorService@25` above ForkJoinPool), and read for the release
+of the class file asking (`jdkRelease`; an older one than the table's as its
+oldest, a newer one as its newest). Its test compares it with ct.sym of the
+JDK on PATH for every release both know (a subset check for the names, an
+exact one both ways for the rest, so every leg of the CI matrix with a JDK
+runs it), and `UPDATE_BASELINES=1` writes it anew from a JDK at least as new
+as its newest release. And the code refuses to answer names from it for a
+class file newer than its newest release, as it does for a class the table
+does not list; of its methods it reads the newest, where a method that
+release lacks writes a bridge that clashes rather than silently leaving one
+out.
 
 ## Nested class names: from InnerClasses, never from the `$`
 

@@ -1,10 +1,12 @@
 package compiler
 
 import (
+	"archive/zip"
+	"io"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -14,27 +16,54 @@ import (
 	"github.com/nikeee/cappu/internal/baselines"
 )
 
-// jdkNamesFrom reads the table of jdknames.txt off the jmods of the JDK at home.
-func jdkNamesFrom(t *testing.T, home string) map[string]jdkClassNames {
+// ctSymClasses are the classes lib/ct.sym of a JDK holds for each release
+// its javac's --release takes, by internal name: an entry
+// `9ABC/java.base/java/util/List.sig` is the class of releases 9 to 12.
+func ctSymClasses(t *testing.T, path string) map[int]map[string]*ClassFile {
 	t.Helper()
-	jmods, err := filepath.Glob(filepath.Join(home, "jmods", "*.jmod"))
-	if err != nil || len(jmods) == 0 {
-		t.Fatalf("no jmods under %s: %v", home, err)
+	archive, err := zip.OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
 	}
-	classes := map[string]*ClassFile{}
-	for _, jmod := range jmods {
-		for _, entry := range readJmodEntries(jmod) {
-			if !strings.HasPrefix(entry.Name, "classes/") || !strings.HasSuffix(entry.Name, ".class") ||
-				strings.HasSuffix(entry.Name, "module-info.class") {
-				continue
+	defer func() { _ = archive.Close() }()
+	out := map[int]map[string]*ClassFile{}
+	for _, file := range archive.File {
+		dir, rest, ok := strings.Cut(file.Name, "/")
+		if !ok || !strings.HasSuffix(rest, ".sig") || strings.HasSuffix(rest, "module-info.sig") ||
+			strings.Trim(dir, "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ") != "" {
+			continue
+		}
+		in, err := file.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(in)
+		in.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		read, err := ReadClassFile(b)
+		if err != nil {
+			t.Fatalf("%s: %v", file.Name, err)
+		}
+		for _, letter := range dir {
+			release := int(letter - '0')
+			if letter >= 'A' {
+				release = int(letter-'A') + 10
 			}
-			read, err := ReadClassFile(entry.Read())
-			if err != nil {
-				t.Fatalf("%s: %v", entry.Name, err)
+			if out[release] == nil {
+				out[release] = map[string]*ClassFile{}
 			}
-			classes[read.ThisClass] = read
+			out[release][read.ThisClass] = read
 		}
 	}
+	return out
+}
+
+// jdkNamesOf is the table of one release, of its classes: every generic
+// method in it, unmarked.
+func jdkNamesOf(t *testing.T, classes map[string]*ClassFile) map[string]jdkClassNames {
+	t.Helper()
 	const reachable = accPublic | accProtected
 	// accessible: public or protected, and so is every class around it.
 	var accessible func(name string) bool
@@ -110,19 +139,90 @@ func jdkNamesFrom(t *testing.T, home string) map[string]jdkClassNames {
 	return table
 }
 
+// jdkNamesMerged is the table of the tables of each release: a class marked
+// with the releases that have it, a supertype or a method with those of the
+// class's that have it, a name the class hands down in any.
+func jdkNamesMerged(releases []int, byRelease map[int]map[string]jdkClassNames) map[string]jdkClassNames {
+	in, superIn, methodIn, names := map[string][]int{}, map[string]map[string][]int{}, map[string]map[string][]int{}, map[string]map[string]bool{}
+	for _, release := range releases {
+		for name, entry := range byRelease[release] {
+			if in[name] == nil {
+				superIn[name], methodIn[name], names[name] = map[string][]int{}, map[string][]int{}, map[string]bool{}
+			}
+			in[name] = append(in[name], release)
+			for _, super := range entry.supers {
+				superIn[name][super] = append(superIn[name][super], release)
+			}
+			for method := range entry.methods {
+				methodIn[name][method] = append(methodIn[name][method], release)
+			}
+			for _, one := range entry.names {
+				names[name][one] = true
+			}
+		}
+	}
+	table := map[string]jdkClassNames{}
+	for name, classIn := range in {
+		entry := jdkClassNames{names: slices.Sorted(maps.Keys(names[name])), superIn: map[string][]int{}, methods: map[string][]int{}}
+		if !slices.Equal(classIn, releases) {
+			entry.in = classIn
+		}
+		for super, at := range superIn[name] {
+			entry.supers = append(entry.supers, super)
+			if !slices.Equal(at, classIn) {
+				entry.superIn[super] = at
+			}
+		}
+		slices.Sort(entry.supers)
+		for method, at := range methodIn[name] {
+			entry.methods[method] = nil
+			if !slices.Equal(at, classIn) {
+				entry.methods[method] = at
+			}
+		}
+		table[name] = entry
+	}
+	return table
+}
+
+// releasesText writes releases as jdknames.txt holds them, a run of them as a
+// range (`9,17-25`).
+func releasesText(releases []int) string {
+	var parts []string
+	for i := 0; i < len(releases); i++ {
+		first := releases[i]
+		for i+1 < len(releases) && releases[i+1] == releases[i]+1 {
+			i++
+		}
+		part := strconv.Itoa(first)
+		if releases[i] != first {
+			part += "-" + strconv.Itoa(releases[i])
+		}
+		parts = append(parts, part)
+	}
+	return strings.Join(parts, ",")
+}
+
 // jdkNamesFile writes a table as jdknames.txt holds it.
 func jdkNamesFile(releases []int, table map[string]jdkClassNames) string {
+	marked := func(text string, in []int) string {
+		if in == nil {
+			return text
+		}
+		return text + "@" + releasesText(in)
+	}
 	byPackage := map[string][]string{}
 	for name, entry := range table {
 		cut := strings.LastIndexByte(name, '/')
-		pkg, line := name[:cut], " "+name[cut+1:]
+		pkg, line := name[:cut], " "+marked(name[cut+1:], entry.in)
 		if len(entry.supers) > 0 {
 			short := make([]string, len(entry.supers))
 			for i, super := range entry.supers {
+				written := super
 				if strings.HasPrefix(super, pkg+"/") && !strings.Contains(super[len(pkg)+1:], "/") {
-					super = super[len(pkg)+1:]
+					written = super[len(pkg)+1:]
 				}
-				short[i] = super
+				short[i] = marked(written, entry.superIn[super])
 			}
 			sort.Strings(short)
 			line += ":" + strings.Join(short, ",")
@@ -131,10 +231,7 @@ func jdkNamesFile(releases []int, table map[string]jdkClassNames) string {
 			line += " " + one
 		}
 		for _, one := range slices.Sorted(maps.Keys(entry.methods)) {
-			line += " " + one
-			for i, release := range entry.methods[one] {
-				line += string(",@"[min(i, 1)^1]) + strconv.Itoa(release)
-			}
+			line += " " + marked(one, entry.methods[one])
 		}
 		byPackage[pkg] = append(byPackage[pkg], line)
 	}
@@ -151,107 +248,88 @@ func jdkNamesFile(releases []int, table map[string]jdkClassNames) string {
 	return out.String()
 }
 
-var javaVersionLine = regexp.MustCompile(`(?m)^JAVA_VERSION="(\d+)`)
-
-// jdknames.txt holds what the jmods of the JDK on PATH say, where that JDK is
-// of a release the table was written from. `UPDATE_BASELINES=1` adds what the
-// one on PATH says: run it once under each release the table is to know.
-func TestJdkNamesAreTheJdks(t *testing.T) {
-	jmod := jmodOf("java.base")
-	if jmod == "" {
-		t.Skip("no JDK with jmods/")
+// javaHome is the JDK of JAVA_HOME, or of the javac on PATH, "" for none.
+func javaHome() string {
+	if home := os.Getenv("JAVA_HOME"); home != "" {
+		return home
 	}
-	home := filepath.Dir(filepath.Dir(jmod))
-	file, err := os.ReadFile(filepath.Join(home, "release"))
+	javac, err := exec.LookPath("javac")
 	if err != nil {
-		t.Skipf("no release file: %v", err)
+		return ""
 	}
-	match := javaVersionLine.FindSubmatch(file)
-	if match == nil {
-		t.Skip("the release file names no JAVA_VERSION")
+	resolved, err := filepath.EvalSymlinks(javac)
+	if err != nil {
+		return ""
 	}
-	release, _ := strconv.Atoi(string(match[1]))
-	releases := jdkNamesReleases()
-	if !slices.Contains(releases, release) && !baselines.Update {
-		t.Skipf("jdknames.txt is of the releases %v, the JDK on PATH is %d", releases, release)
+	return filepath.Dir(filepath.Dir(resolved))
+}
+
+// jdknames.txt holds what lib/ct.sym of the JDK on PATH says of each release
+// both know, exactly but for the names, which are those of any release.
+// `UPDATE_BASELINES=1` writes it anew from that JDK, which has to know every
+// release the table does.
+func TestJdkNamesAreTheJdks(t *testing.T) {
+	sym := filepath.Join(javaHome(), "lib", "ct.sym")
+	if _, err := os.Stat(sym); javaHome() == "" || err != nil {
+		t.Skip("no JDK with lib/ct.sym")
 	}
-	got := jdkNamesFrom(t, home)
+	classes := ctSymClasses(t, sym)
+	releases := slices.Sorted(maps.Keys(classes))
+	byRelease := map[int]map[string]jdkClassNames{}
+	for _, release := range releases {
+		byRelease[release] = jdkNamesOf(t, classes[release])
+	}
 	if baselines.Update {
-		both := func(a, b []string) []string {
-			return slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(a), b...))))
+		if releases[len(releases)-1] < jdkNamesNewest() {
+			t.Fatalf("the JDK on PATH knows releases up to %d, jdknames.txt up to %d: update it under a newer one",
+				releases[len(releases)-1], jdkNamesNewest())
 		}
-		// A method is marked with the releases that have it, unless all do:
-		// this one has those its classes have.
-		had := releases
-		if !slices.Contains(releases, release) {
-			releases = append(slices.Clone(releases), release)
-			slices.Sort(releases)
-		}
-		merged := map[string]jdkClassNames{}
-		for name, entry := range jdkNames() {
-			methods := map[string][]int{}
-			for method, in := range entry.methods {
-				if in == nil {
-					in = had
-				}
-				methods[method] = slices.DeleteFunc(slices.Clone(in), func(one int) bool { return one == release })
-			}
-			merged[name] = jdkClassNames{supers: entry.supers, names: entry.names, methods: methods}
-		}
-		for name, entry := range got {
-			one := merged[name]
-			one.supers, one.names = both(one.supers, entry.supers), both(one.names, entry.names)
-			if one.methods == nil {
-				one.methods = map[string][]int{}
-			}
-			for method := range entry.methods {
-				one.methods[method] = append(one.methods[method], release)
-			}
-			merged[name] = one
-		}
-		for _, entry := range merged {
-			for method, in := range entry.methods {
-				if slices.Sort(in); slices.Equal(in, releases) {
-					entry.methods[method] = nil
-				}
-			}
-		}
-		if err := os.WriteFile("jdknames.txt", []byte(jdkNamesFile(releases, merged)), 0o644); err != nil {
+		if err := os.WriteFile("jdknames.txt", []byte(jdkNamesFile(releases, jdkNamesMerged(releases, byRelease))), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		return
 	}
-	for name, entry := range got {
-		had, ok := jdkNames()[name]
-		if !ok {
-			t.Fatalf("jdknames.txt does not list %s of JDK %d; run with UPDATE_BASELINES=1", name, release)
+	update := "; run with UPDATE_BASELINES=1"
+	for _, release := range releases {
+		if !slices.Contains(jdkNamesReleases(), release) {
+			t.Logf("jdknames.txt does not know release %d", release)
+			continue
 		}
-		for _, one := range entry.supers {
-			if !slices.Contains(had.supers, one) {
-				t.Fatalf("jdknames.txt: %s does not extend %s as in JDK %d; run with UPDATE_BASELINES=1", name, one, release)
+		got := byRelease[release]
+		for name, entry := range got {
+			had, ok := jdkNames()[name]
+			if !ok || !inReleases(had.in, release) {
+				t.Fatalf("jdknames.txt does not list %s of release %d%s", name, release, update)
+			}
+			if supers := slices.Sorted(slices.Values(had.supersIn(release))); !slices.Equal(supers, entry.supers) {
+				t.Fatalf("jdknames.txt: %s extends %v in release %d, not %v%s", name, supers, release, entry.supers, update)
+			}
+			for _, one := range entry.names {
+				if !slices.Contains(had.names, one) {
+					t.Fatalf("jdknames.txt: %s does not hand down %s as in release %d%s", name, one, release, update)
+				}
+			}
+			for method := range entry.methods {
+				if !had.hasMethod(method, release) {
+					t.Fatalf("jdknames.txt: %s does not have %s in release %d%s", name, method, release, update)
+				}
+			}
+			for method := range had.methods {
+				if _, ok := entry.methods[method]; !ok && had.hasMethod(method, release) {
+					t.Fatalf("jdknames.txt: %s has %s, which release %d does not%s", name, method, release, update)
+				}
 			}
 		}
-		for _, one := range entry.names {
-			if !slices.Contains(had.names, one) {
-				t.Fatalf("jdknames.txt: %s does not hand down %s as in JDK %d; run with UPDATE_BASELINES=1", name, one, release)
-			}
-		}
-		// The methods are exact, as a class compiled for the release reads
-		// them.
-		for method := range entry.methods {
-			if in, ok := had.methods[method]; !ok || !jdkMethodIn(in, release) {
-				t.Fatalf("jdknames.txt: %s does not have %s as in JDK %d; run with UPDATE_BASELINES=1", name, method, release)
-			}
-		}
-		for method, in := range had.methods {
-			if _, ok := entry.methods[method]; !ok && jdkMethodIn(in, release) {
-				t.Fatalf("jdknames.txt: %s has %s, which JDK %d does not; run with UPDATE_BASELINES=1", name, method, release)
+		for name, had := range jdkNames() {
+			if _, ok := got[name]; !ok && inReleases(had.in, release) {
+				t.Fatalf("jdknames.txt lists %s, which release %d does not have%s", name, release, update)
 			}
 		}
 	}
 }
 
-// A class file of a release after the ones the table knows is told nothing.
+// A class file of a release after the ones the table knows is told nothing,
+// nor one asking for a class its release does not have.
 func TestJdkNamesAreNotReadForALaterRelease(t *testing.T) {
 	newest := uint16(jdkNamesNewest() + 44)
 	if !handedDown("java/lang/Runnable", newest, nil, map[string]bool{}, map[string]bool{}) {
@@ -260,26 +338,68 @@ func TestJdkNamesAreNotReadForALaterRelease(t *testing.T) {
 	if handedDown("java/lang/Runnable", newest+1, nil, map[string]bool{}, map[string]bool{}) {
 		t.Error("a release after the table's is answered from it")
 	}
+	// XmlAdapter is the JDK's up to 10, a library's after.
+	adapter := "javax/xml/bind/annotation/adapters/XmlAdapter"
+	if !handedDown(adapter, 52, nil, map[string]bool{}, map[string]bool{}) {
+		t.Error("a class of release 8 is not answered for it")
+	}
+	if handedDown(adapter, 61, nil, map[string]bool{}, map[string]bool{}) {
+		t.Error("a class release 17 does not have is answered from the table")
+	}
 }
 
-// A method the table has in some of its releases (17, 21 and 25) is one of
-// a release as the newest of them not after it has it, of an older one as
-// the oldest.
+// The table reads a class's generic methods and its supertypes for the
+// release a class was compiled for, one outside its releases for the nearest
+// of them.
 func TestJdkNamesReadAMethodByRelease(t *testing.T) {
+	schedule := "schedule(Ljava/util/concurrent/Callable;JLjava/util/concurrent/TimeUnit;)"
 	for _, c := range []struct {
-		in      []int
-		release int
-		want    bool
+		class, method string
+		release       int
+		want          bool
 	}{
-		{nil, 8, true}, {[]int{21, 25}, 17, false}, {[]int{21, 25}, 21, true}, {[]int{21, 25}, 23, true},
-		{[]int{21}, 25, false}, {[]int{21}, 24, true}, {[]int{17}, 11, true}, {[]int{21, 25}, 26, true},
+		{"java/util/ArrayList", "addFirst(Ljava/lang/Object;)", 17, false},
+		{"java/util/ArrayList", "addFirst(Ljava/lang/Object;)", 21, true},
+		{"java/util/concurrent/ForkJoinPool", schedule, 21, false},
+		{"java/util/concurrent/ForkJoinPool", schedule, 25, true},
+		{"java/util/stream/Gatherer$Downstream", "push(Ljava/lang/Object;)", 24, true},
+		{"java/util/concurrent/CompletableFuture", "completeOnTimeout(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;)", 8, false},
+		{"java/util/concurrent/CompletableFuture", "completeOnTimeout(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;)", 9, true},
+		{"java/util/SequencedCollection", "addFirst(Ljava/lang/Object;)", 17, false},
+		{"java/util/SequencedCollection", "add(Ljava/lang/Object;)", 17, false},
+		{"java/util/SequencedCollection", "add(Ljava/lang/Object;)", 21, true},
+		{"java/lang/Comparable", "compareTo(Ljava/lang/Object;)", jdkRelease(50), true},
+		{"java/util/ArrayList", "addFirst(Ljava/lang/Object;)", jdkRelease(99), true},
 	} {
-		if got := jdkMethodIn(c.in, c.release); got != c.want {
-			t.Errorf("jdkMethodIn(%v, %d) = %v", c.in, c.release, got)
+		if got := reachesGenericJDK(c.class, c.method, c.release); got != c.want {
+			t.Errorf("%s %s in %d: %v", c.class, c.method, c.release, got)
 		}
 	}
-	if in, ok := jdkNames()["java/util/ArrayList"].methods["addFirst(Ljava/lang/Object;)"]; !ok || !slices.Equal(in, []int{21, 25}) {
-		t.Errorf("ArrayList's addFirst is of %v, not 21 and 25", in)
+	if jdkRelease(52) != 8 || jdkRelease(44+17) != 17 || jdkRelease(50) != 8 || jdkRelease(99) != jdkNamesNewest() {
+		t.Error("jdkRelease reads a class file's release wrong")
+	}
+}
+
+// A class compiled for 17 sees ForkJoinPool below AbstractExecutorService
+// only, one compiled for 25 below ScheduledExecutorService too; SequencedMap
+// is not known before 21.
+func TestJdkNamesReachTheSupertypesOfTheRelease(t *testing.T) {
+	pool, scheduled := "java/util/concurrent/ForkJoinPool", "java/util/concurrent/ScheduledExecutorService"
+	for _, c := range []struct {
+		major              uint16
+		class, want        string
+		reached, wantKnown bool
+	}{
+		{61, pool, scheduled, false, true},
+		{69, pool, scheduled, true, true},
+		{61, pool, "java/util/concurrent/ExecutorService", true, true},
+		{61, "java/util/SequencedMap", "java/util/Map", false, false},
+		{65, "java/util/SequencedMap", "java/util/Map", true, true},
+	} {
+		d := &bodyDecompiler{classFile: &ClassFile{Major: c.major}}
+		if reached, known := d.reaches(c.class, c.want); reached != c.reached || known != c.wantKnown {
+			t.Errorf("%s reaches %s for major %d: %v, %v", c.class, c.want, c.major, reached, known)
+		}
 	}
 }
 

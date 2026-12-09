@@ -619,42 +619,80 @@ public class PVY extends Mid implements G<String> { public String m(String s) { 
 	}
 }
 
-// A class reads the JDK's methods of the release it was compiled for:
-// ArrayList has an addFirst from 21 on. St, compiled for 17, needs the bridge
-// that Stack's addFirst asks for, which javac of 17 does not write.
+// A class reads the JDK's methods of the release it was compiled for, and
+// the supertypes of that release: ArrayList has an addFirst from 21 on, so
+// St, compiled for 17, needs the bridge Stack's addFirst asks for, which
+// javac of 17 does not write, and K21, compiled for 21, has javac write it.
+// ForkJoinPool is a ScheduledExecutorService only from 25, CompletableFuture
+// has a completeOnTimeout from 9.
 func TestDecompileWritesTheBridgeTheJDKOfItsReleaseNeeds(t *testing.T) {
-	dir := t.TempDir()
-	classes, again := filepath.Join(dir, "classes"), filepath.Join(dir, "again")
-	at := filepath.Join(dir, "St.java")
-	if err := os.WriteFile(at, []byte(`interface Stack<T> { void addFirst(T t); }
+	if !hasTool("javac") || !hasTool("java") {
+		t.Skip("no JDK (javac/java)")
+	}
+	for _, c := range []struct {
+		release, name, source, bridge string
+		written                       bool
+	}{
+		{"17", "St", `interface Stack<T> { void addFirst(T t); }
 class Base17 extends java.util.ArrayList<String> {}
 public class St extends Base17 implements Stack<String> {
   public void addFirst(String s) { System.out.print("st" + s); }
   public static void main(String[] args) { Stack<String> s = new St(); s.addFirst("x"); }
 }
-`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := exec.Command("javac", "--release", "17", "-d", classes, at).CombinedOutput(); err != nil {
-		t.Fatalf("javac: %v\n%s", err, out)
-	}
-	at = filepath.Join(classes, "St.class")
-	text, err := DecompileWith(readFile(t, at), SiblingsBeside(at, "St"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantText(t, text, "addFirst(Object")
-	if err := os.MkdirAll(again, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	at = filepath.Join(again, "St.java")
-	if err := os.WriteFile(at, []byte(text), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := exec.Command("javac", "--release", "17", "-d", again, "-cp", classes, at).CombinedOutput(); err != nil {
-		t.Fatalf("javac: %v\n%s\n%s", err, out, text)
-	}
-	if out := runJava(t, again+string(os.PathListSeparator)+classes, "St"); out != "stx" {
-		t.Errorf("want stx, not %q", out)
+`, "addFirst(Object", true},
+		{"21", "K21", `class BaseK21 extends java.util.ArrayList<String> {}
+public class K21 extends BaseK21 implements Comparable<K21> {
+  public void addFirst(String s) { System.out.print("k" + s); }
+  public int compareTo(K21 o) { return 0; }
+  public static void main(String[] a) { java.util.List<String> l = new K21(); l.addFirst("x"); }
+}
+`, "addFirst(Object", false},
+		{"17", "F17", `import java.util.concurrent.*;
+class MyCall implements Callable<String> { public String call() { return "x"; } }
+interface Sched<T extends Callable<?>> { void schedule(T c, long d, TimeUnit u); }
+public class F17 extends ForkJoinPool implements Sched<MyCall> {
+  public void schedule(MyCall c, long d, TimeUnit u) { System.out.print("f" + c.call()); }
+  public static void main(String[] a) { Sched<MyCall> s = new F17(); s.schedule(new MyCall(), 1, TimeUnit.SECONDS); }
+}
+`, "schedule(Callable", true},
+		{"8", "C8", `import java.util.concurrent.*;
+interface Timed<T> { CompletableFuture<T> completeOnTimeout(T v, long t, TimeUnit u); }
+class Base8 extends CompletableFuture<String> {}
+public class C8 extends Base8 implements Timed<String> {
+  public CompletableFuture<String> completeOnTimeout(String v, long t, TimeUnit u) { System.out.print("c" + v); return this; }
+  public static void main(String[] a) { Timed<String> x = new C8(); x.completeOnTimeout("x", 1, TimeUnit.SECONDS); }
+}
+`, "completeOnTimeout(Object", true},
+	} {
+		dir := t.TempDir()
+		classes, again := filepath.Join(dir, "classes"), filepath.Join(dir, "again")
+		at := filepath.Join(dir, c.name+".java")
+		if err := os.WriteFile(at, []byte(c.source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command("javac", "--release", c.release, "-d", classes, at).CombinedOutput(); err != nil {
+			t.Fatalf("javac: %v\n%s", err, out)
+		}
+		at = filepath.Join(classes, c.name+".class")
+		text, err := DecompileWith(readFile(t, at), SiblingsBeside(at, c.name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(text, c.bridge) != c.written {
+			t.Errorf("%s: want the bridge %s written %v:\n%s", c.name, c.bridge, c.written, text)
+		}
+		if err := os.MkdirAll(again, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		at = filepath.Join(again, c.name+".java")
+		if err := os.WriteFile(at, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command("javac", "--release", c.release, "-d", again, "-cp", classes, at).CombinedOutput(); err != nil {
+			t.Fatalf("%s: javac: %v\n%s\n%s", c.name, err, out, text)
+		}
+		if out, want := runJava(t, again+string(os.PathListSeparator)+classes, c.name), runJava(t, classes, c.name); out != want {
+			t.Errorf("%s: want %q, not %q", c.name, want, out)
+		}
 	}
 }

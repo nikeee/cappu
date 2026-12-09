@@ -4713,7 +4713,7 @@ func (d *bodyDecompiler) accessible(class string) bool {
 
 // reaches reports whether want, an internal name, is class or a type above
 // it, and whether the siblings and the JDK's names know every type on the
-// way.
+// way: the JDK's as the class file's release has them.
 func (d *bodyDecompiler) reaches(class, want string) (reached, known bool) {
 	if want == "java/lang/Object" {
 		return true, true
@@ -4741,11 +4741,11 @@ func (d *bodyDecompiler) reaches(class, want string) (reached, known bool) {
 			continue
 		}
 		entry, ok := jdkNames()[one]
-		if !ok {
+		if !ok || !inReleases(entry.in, jdkRelease(d.classFile.Major)) {
 			known = false
 			continue
 		}
-		next = append(next, entry.supers...)
+		next = append(next, entry.supersIn(jdkRelease(d.classFile.Major))...)
 	}
 	return false, known
 }
@@ -9766,7 +9766,7 @@ func declaresAbove(classFile *ClassFile, supertype, name, parameters string, nar
 		read, ok := SiblingClass(classFile.Siblings, erased)
 		if !ok {
 			if _, jdk := jdkNames()[erased]; jdk {
-				if reachesGenericJDK(erased, name+parameters, int(classFile.Major)-44) {
+				if reachesGenericJDK(erased, name+parameters, jdkRelease(classFile.Major)) {
 					return true
 				}
 			} else if slices.ContainsFunc(signatureClasses(one.signature), func(class string) bool { return narrowed[class] }) {
@@ -9829,7 +9829,8 @@ func takesTypeVariable(signature string) bool {
 // reachesGenericJDK reports whether class, of the JDK's, or a type above it
 // has a method of that name and parameters that takes a type variable
 // (`compareTo(Ljava/lang/Object;)`) in that release, as jdknames.txt lists
-// them: `ArrayList` an `addFirst(Object)` from 21 on (jdkMethodIn).
+// them, through the supertypes of that release: `ArrayList` an
+// `addFirst(Object)` from 21 on, `ForkJoinPool` a `schedule` from 25.
 func reachesGenericJDK(class, method string, release int) bool {
 	seen, next := map[string]bool{}, []string{class}
 	for len(next) > 0 {
@@ -9839,10 +9840,10 @@ func reachesGenericJDK(class, method string, release int) bool {
 			continue
 		}
 		seen[one] = true
-		if in, ok := jdkNames()[one].methods[method]; ok && jdkMethodIn(in, release) {
+		if jdkNames()[one].hasMethod(method, release) {
 			return true
 		}
-		next = append(next, jdkNames()[one].supers...)
+		next = append(next, jdkNames()[one].supersIn(release)...)
 	}
 	return false
 }

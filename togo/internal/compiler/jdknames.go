@@ -16,49 +16,35 @@ import (
 // overriding it needs, and the class files being decompiled do not hold the
 // JDK's.
 //
-// jdknames.txt is generated from the jmods of the JDK releases its first line
-// names (TestJdkNamesAreTheJdks adds the one on PATH under UPDATE_BASELINES=1)
-// and checked in, so that what is decompiled does not depend on the JDK of the
-// machine. It holds what any of those releases says: a name one of them hands
-// down is taken in a class compiled against it. It lists every public or
-// protected class of the `java.`, `javax.` and `org.` packages: a line that
-// names a package, then one line per class of it,
+// jdknames.txt is generated from lib/ct.sym of a JDK, which holds the API of
+// every release javac's --release takes (TestJdkNamesAreTheJdks writes it
+// under UPDATE_BASELINES=1, from a JDK at least as new as the table's newest
+// release), and checked in, so that what is decompiled does not depend on the
+// JDK of the machine. Its first line names the releases. It lists every
+// public or protected class of the `java.`, `javax.` and `org.` packages: a
+// line that names a package, then one line per class of it,
 //
-//	 ArrayList:AbstractList,List,... modCount add(Ljava/lang/Object;) addFirst(Ljava/lang/Object;)@21,25
+//	 SequencedMap@21-25:Map firstEntry() putFirst(Ljava/lang/Object;Ljava/lang/Object;)
 //
-// which is the class, the classes it extends and implements among those listed
-// (one of the same package without it), and the public and protected member
-// classes and fields it declares itself - or takes from a type that is not
-// listed, a superclass internal to the JDK. `java/lang/Object` declares nothing
-// and is left out of every list. Then, by name and erased parameters, the
-// public and protected instance methods it declares or takes from a type not
-// listed whose generic signature gives a parameter a type variable, also in a
-// type argument or the method's own: as declaresAbove asks a sibling's. A
-// method not all of the releases have is marked with those that do
-// (`@21,25`), of which a class compiled for a release reads the newest not
-// after it, or the oldest (jdkMethodIn).
+// which is the class, with the releases that have it where not all do, the
+// classes it extends and implements among those listed (one of the same
+// package without it), and the public and protected member classes and
+// fields it declares itself - or takes from a type that is not listed, a
+// superclass internal to the JDK - in any release: a name one of them hands
+// down is taken in a class compiled against it. `java/lang/Object` declares
+// nothing and is left out of every list. Then, by name and erased
+// parameters, the public and protected instance methods it declares or takes
+// from a type not listed whose generic signature gives a parameter a type
+// variable, also in a type argument or the method's own: as declaresAbove
+// asks a sibling's. A supertype or a method not all of the class's releases
+// have is marked with those that do (`ScheduledExecutorService@25`): they are
+// read for the release a class was compiled for, an older one than the
+// table's as its oldest, a newer one as its newest (jdkRelease).
 
 //go:embed jdknames.txt
 var jdkNamesText string
 
-// jdkMethodIn reports whether a method the table has in releases (nil for
-// all of its) is one of release: as the newest of the table's releases not
-// after it has it, or for an older release, the oldest.
-func jdkMethodIn(releases []int, release int) bool {
-	if releases == nil {
-		return true
-	}
-	all := jdkNamesReleases()
-	at := all[0]
-	for _, one := range all {
-		if one <= release {
-			at = one
-		}
-	}
-	return slices.Contains(releases, at)
-}
-
-// jdkNamesReleases are the JDK releases the table was written from.
+// jdkNamesReleases are the JDK releases the table was written for.
 func jdkNamesReleases() []int {
 	header, _, _ := strings.Cut(jdkNamesText, "\n")
 	var releases []int
@@ -72,18 +58,65 @@ func jdkNamesReleases() []int {
 
 // jdkNamesNewest is the newest of them.
 var jdkNamesNewest = sync.OnceValue(func() int {
-	newest := 0
-	for _, release := range jdkNamesReleases() {
-		newest = max(newest, release)
-	}
-	return newest
+	return slices.Max(jdkNamesReleases())
 })
 
+// jdkRelease is the table's release a class file of that major version reads:
+// its own, or the table's oldest or newest outside them.
+func jdkRelease(major uint16) int {
+	return min(max(int(major)-44, slices.Min(jdkNamesReleases())), jdkNamesNewest())
+}
+
 type jdkClassNames struct {
+	// supers are the class's supertypes in any release, names what it hands
+	// down in any.
 	supers, names []string
-	// methods are the generic methods by name and erased parameters, each
-	// with the table's releases that have it, nil for all of them.
+	// in are the releases that have the class, nil for all of the table's;
+	// superIn and methods are, by supertype and by generic method (its name
+	// and erased parameters), the releases of those that have it, nil for all
+	// of in.
+	in      []int
+	superIn map[string][]int
 	methods map[string][]int
+}
+
+// inReleases reports whether release is one of in, nil for all.
+func inReleases(in []int, release int) bool {
+	return in == nil || slices.Contains(in, release)
+}
+
+// hasMethod reports whether the class has the generic method in release.
+func (entry jdkClassNames) hasMethod(method string, release int) bool {
+	in, ok := entry.methods[method]
+	return ok && inReleases(entry.in, release) && inReleases(in, release)
+}
+
+// supersIn are the class's supertypes in release.
+func (entry jdkClassNames) supersIn(release int) []string {
+	if !inReleases(entry.in, release) {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(entry.supers), func(super string) bool { return !inReleases(entry.superIn[super], release) })
+}
+
+// parseReleases reads a list of releases and ranges of them (`9,17-25`).
+func parseReleases(text string) []int {
+	var releases []int
+	for _, one := range strings.Split(text, ",") {
+		from, to, ranged := strings.Cut(one, "-")
+		first, err := strconv.Atoi(from)
+		last, err2 := strconv.Atoi(to)
+		if err != nil || ranged && err2 != nil {
+			panic("jdknames.txt: no releases " + text)
+		}
+		if !ranged {
+			last = first
+		}
+		for release := first; release <= last; release++ {
+			releases = append(releases, release)
+		}
+	}
+	return releases
 }
 
 var jdkNames = sync.OnceValue(func() map[string]jdkClassNames {
@@ -98,28 +131,33 @@ var jdkNames = sync.OnceValue(func() map[string]jdkClassNames {
 			continue
 		}
 		fields := strings.Fields(line)
-		name, supers, _ := strings.Cut(fields[0], ":")
-		entry := jdkClassNames{methods: map[string][]int{}}
+		head, supers, _ := strings.Cut(fields[0], ":")
+		name, in, marked := strings.Cut(head, "@")
+		entry := jdkClassNames{superIn: map[string][]int{}, methods: map[string][]int{}}
+		if marked {
+			entry.in = parseReleases(in)
+		}
 		for _, one := range fields[1:] {
-			method, in, marked := strings.Cut(one, "@")
-			if !strings.Contains(method, "(") {
+			if !strings.Contains(one, "(") {
 				entry.names = append(entry.names, one)
 				continue
 			}
-			var releases []int
-			for _, release := range strings.Split(in, ",") {
-				if number, err := strconv.Atoi(release); marked && err == nil {
-					releases = append(releases, number)
-				}
+			method, in, marked := strings.Cut(one, "@")
+			entry.methods[method] = nil
+			if marked {
+				entry.methods[method] = parseReleases(in)
 			}
-			entry.methods[method] = releases
 		}
 		if supers != "" {
 			for _, one := range strings.Split(supers, ",") {
-				if !strings.Contains(one, "/") {
-					one = pkg + one
+				super, in, marked := strings.Cut(one, "@")
+				if !strings.Contains(super, "/") {
+					super = pkg + super
 				}
-				entry.supers = append(entry.supers, one)
+				entry.supers = append(entry.supers, super)
+				if marked {
+					entry.superIn[super] = parseReleases(in)
+				}
 			}
 		}
 		table[pkg+name] = entry

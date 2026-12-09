@@ -646,6 +646,7 @@ func TestJdkClassIsTheJdksPackages(t *testing.T) {
 		"org/w3c/dom/Node":                 true,
 		"javax/servlet/Servlet":            false,
 		"javax/annotation/Nullable":        false,
+		"javax/xml/bind/JAXBContext":       false,
 		"com/sun/jna/Native":               false,
 		"Foo":                              false,
 		"javax/annotation/processing/Junk": true,

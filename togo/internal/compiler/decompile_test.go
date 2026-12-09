@@ -6298,17 +6298,9 @@ func TestDecompileDoesNotWriteAConstantValueOnAnInstanceField(t *testing.T) {
 // jmodOf is a module of the JDK on PATH (or JAVA_HOME), when it ships the jmods/
 // a class corpus needs.
 func jmodOf(module string) string {
-	home := os.Getenv("JAVA_HOME")
+	home := javaHome()
 	if home == "" {
-		javac, err := exec.LookPath("javac")
-		if err != nil {
-			return ""
-		}
-		resolved, err := filepath.EvalSymlinks(javac)
-		if err != nil {
-			return ""
-		}
-		home = filepath.Dir(filepath.Dir(resolved))
+		return ""
 	}
 	jmod := filepath.Join(home, "jmods", module+".jmod")
 	if _, err := os.Stat(jmod); err != nil {

@@ -462,9 +462,10 @@ func followedClass(classFile *ClassFile, owner string, read map[string]*ClassFil
 }
 
 // jdkClass reports whether the class of that internal name is the JDK's: of a
-// package under java/, jdk/ or sun/, or of one the JDK's table lists, which
-// are the public ones of javax. and org. too. Others under javax/ or com/sun/
-// may be a library's.
+// package under java/, jdk/ or sun/, or of one the JDK's table lists in its
+// newest release, which are the public ones of javax. and org. too. Others
+// under javax/ or com/sun/ may be a library's, as is one of a package the JDK
+// has dropped (`javax.annotation`, JAXB, CORBA).
 func jdkClass(name string) bool {
 	if strings.HasPrefix(name, "java/") || strings.HasPrefix(name, "jdk/") || strings.HasPrefix(name, "sun/") {
 		return true
@@ -472,11 +473,14 @@ func jdkClass(name string) bool {
 	return jdkPackages()[name[:strings.LastIndexByte(name, '/')+1]]
 }
 
-// jdkPackages are the packages the JDK's table lists, each with its `/`.
+// jdkPackages are the packages the JDK's table lists in its newest release,
+// each with its `/`.
 var jdkPackages = sync.OnceValue(func() map[string]bool {
 	packages := map[string]bool{}
-	for name := range jdkNames() {
-		packages[name[:strings.LastIndexByte(name, '/')+1]] = true
+	for name, entry := range jdkNames() {
+		if inReleases(entry.in, jdkNamesNewest()) {
+			packages[name[:strings.LastIndexByte(name, '/')+1]] = true
+		}
 	}
 	return packages
 })
