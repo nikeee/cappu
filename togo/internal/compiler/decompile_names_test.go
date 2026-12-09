@@ -458,8 +458,9 @@ func TestDecompileCreatesATopLevelDollarClassByItsName(t *testing.T) {
 	wantNoText(t, source, "new Object()")
 }
 
-// A `$` before a digit may be part of a top-level class's name too, and a
-// class nested in it is named through it: `Top$1.X`, not `Top$1$X` (#96).
+// A `$` before a digit or another `$` may be part of a top-level class's name
+// too, and a class nested in it is named through it: `Top$1.X`, not
+// `Top$1$X`, and `A$.B`, not `A$$B` (#96).
 func TestDecompileNamesANestedClassOfADigitDollarClass(t *testing.T) {
 	source := roundTripWith(t, "Main", map[string]string{
 		"Top$1.java": `public class Top$1 {
@@ -480,20 +481,37 @@ func TestDecompileNamesANestedClassOfADigitDollarClass(t *testing.T) {
   }
 }
 `,
+		"A$.java": `public class A$ {
+  public static class B {
+    int v = 2;
+    B self() { return this; }
+    int viaAnon() {
+      java.util.function.IntSupplier s = new java.util.function.IntSupplier() {
+        public int getAsInt() { return v + 1; }
+      };
+      return s.getAsInt();
+    }
+  }
+}
+`,
 		"Main.java": `public class Main {
   public static void main(String[] args) {
     Top$1.X x = Top$1.X.make();
-    System.out.println((x.self() == x) + " " + x.viaAnon() + " " + new Top$1().new In().g());
+    A$.B b = new A$.B();
+    System.out.println((x.self() == x) + " " + x.viaAnon() + " " + new Top$1().new In().g() + " " +
+        (b.self() == b) + " " + b.viaAnon());
   }
 }
-`}, "Top$1")["Top$1"]
-	wantNoText(t, source, "Top$1$X", "Top.1", "cappu:")
+`}, "Top$1", "A$")
+	wantNoText(t, source["Top$1"], "Top$1$X", "Top.1", "cappu:")
+	wantNoText(t, source["A$"], "A$$B", "A..B", "cappu:")
 }
 
 // A class nested in a local class has no name source can write, so a body of
 // it written around a part may not name it (writtenInPart) - not even itself,
 // which its binary name, `Outer$1Loc$Deep`, would not compile as in the file
-// of the local class (#96).
+// of the local class (#96). Where it is written, it is written so that the
+// file still parses.
 func TestDecompileKeepsAClassNestedInALocalOneFromNamingItself(t *testing.T) {
 	if !hasTool("javac") {
 		t.Skip("no JDK (javac)")
@@ -504,6 +522,16 @@ func TestDecompileKeepsAClassNestedInALocalOneFromNamingItself(t *testing.T) {
       class Deep {
         int k = 1;
         Deep make() { return new Deep(); }
+        int viaAnon() {
+          java.util.function.IntSupplier s = new java.util.function.IntSupplier() {
+            public int getAsInt() { return k + 1; }
+          };
+          return s.getAsInt();
+        }
+        int local() {
+          Deep d = this;
+          return d.k + 5;
+        }
         int around(int[] a) {
           Deep d = make();
           int sum = d.k;
@@ -526,5 +554,43 @@ func TestDecompileKeepsAClassNestedInALocalOneFromNamingItself(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantText(t, got, `"cappu: not decompiled"`)
-	wantNoText(t, got, "Outer$1Loc$Deep var", "part not decompiled")
+	wantNoText(t, got, "Outer$1Loc$Deep var2", "part not decompiled", "Outer.1Loc")
+	if diagnostics := ParseSourceFile("Outer$1Loc.java", got).AsSourceFile().ParseDiagnostics; len(diagnostics) > 0 {
+		t.Errorf("Outer$1Loc does not parse: %s\n%s", diagnostics[0].MessageText, got)
+	}
+}
+
+// Only a local or an anonymous class has an EnclosingMethod: one whose files
+// have lost their InnerClasses is still no top-level class to create by its
+// name, which nothing would write a file for (#96).
+func TestDecompileTakesAClassWithAnEnclosingMethodForANestedOne(t *testing.T) {
+	if !hasTool("javac") {
+		t.Skip("no JDK (javac)")
+	}
+	classes, _ := decompileProgram(t, map[string]string{"Sw.java": `public class Sw {
+  int anon() {
+    java.util.function.IntSupplier s = new java.util.function.IntSupplier() {
+      public int getAsInt() { return 7; }
+    };
+    return s.getAsInt();
+  }
+}
+`})
+	for _, name := range []string{"Sw", "Sw$1"} {
+		at := filepath.Join(classes, name+".class")
+		b := readFile(t, at)
+		stripped := bytes.Replace(b, []byte("InnerClasses"), []byte("InnerClassez"), 1)
+		if bytes.Equal(stripped, b) {
+			t.Fatalf("%s has no InnerClasses", name)
+		}
+		if err := os.WriteFile(at, stripped, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := filepath.Join(classes, "Sw.class")
+	got, err := DecompileWith(readFile(t, at), SiblingsBeside(at, "Sw"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantNoText(t, got, "new Sw$1(")
 }

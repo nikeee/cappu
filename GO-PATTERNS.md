@@ -1713,17 +1713,19 @@ the classes the class constants name only: a file may leave out a nested
 class only its descriptors and signatures name, where javac would list it. So
 a class the list does not hold is asked itself (`typeScope.topLevel`,
 `typeScope.member`, `ClassFile.nestedClass`): a nested class lists itself in
-its own InnerClasses, read through the siblings, and a member class of the
+its own InnerClasses, read through the siblings, or keeps an EnclosingMethod,
+which only a local or an anonymous class has; and a member class of the
 JDK's is among the names its outer class has in the table of the JDK's. The
 whole name is asked first: a top-level `A$C$Ex` keeps every `$` though
-`A$C`, which is no class, knows nothing. A class written inside its outer
-one names itself by the same rule (`selfOf`): `Lib$Gen.X`; one nested in a
-local or an anonymous class, which has no such name, is spelled so that no
-reference matches it. Then each `$` is asked of the name up to it, also one
-before a digit (`Top$1.X`), and a top-level class is created by its name, not
-written as an anonymous class's body. Only a class neither knows falls back
-on the list: not in it is
-top-level, and with no list at all the `$` still splits. Two gaps remain: a
+`A$C`, which is no class, knows nothing. Then each `$` is asked of the name
+up to it, also one before a digit or another `$` (`Top$1.X`, `A$.B`), and a
+top-level class is created by its name, not written as an anonymous class's
+body. A class written inside its outer one names itself by the same rule
+(`selfName`): `Lib$Gen.X`. One nested in a local or an anonymous class has
+no name source can write and keeps its binary one, which `writtenInPart`
+lets no body name, not even its own. Only a class neither knows falls back
+on the list: not in it is top-level, and with no list at all the `$` still
+splits. Two gaps remain: a
 member class whose own simple name holds a `$` (`A.B$C`) is written
 `A$B.C`, since the outer class an entry names is not read; and a type
 annotation inside a nested name (`annotationSet.piece`) still requires every

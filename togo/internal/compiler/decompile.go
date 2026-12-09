@@ -652,7 +652,7 @@ var conversions = map[string]string{
 // to it keep the `$` and still resolve. Which `$` stands before a member class
 // is typeScope.member's to say: any other is part of a top-level class's name,
 // and so is every `$` of a class that says it is top-level itself - also one
-// before a digit (`Top$1.X`, #96).
+// before a digit or another `$` (`Top$1.X`, `A$.B`, #96).
 func sourceTypeText(text string, self typeScope) string {
 	out, _ := sourceTypeName(text, self)
 	return out
@@ -674,7 +674,7 @@ func sourceTypeName(text string, self typeScope) (string, bool) {
 	out, binary, unnamed := parts[0], parts[0], false
 	for _, part := range parts[1:] {
 		binary += "$" + part
-		unnamed = unnamed || part == "" || (part[0] >= '0' && part[0] <= '9' && !self.topLevel(binary))
+		unnamed = unnamed || ((part == "" || (part[0] >= '0' && part[0] <= '9')) && !self.topLevel(binary))
 		if unnamed || !self.member(binary) {
 			out += "$" + part
 		} else {
@@ -739,7 +739,12 @@ func (classFile *ClassFile) nestedClass(binary string) (nested, known bool) {
 	}
 	internal := strings.ReplaceAll(binary, ".", "/")
 	if read, ok := SiblingClass(classFile.Siblings, internal); ok {
+		// Only a local or an anonymous class has an EnclosingMethod (JVMS
+		// 4.7.7), which a file stripped of its InnerClasses may still keep.
 		_, nested = InnerClassFlags(read)[internal]
+		if !nested {
+			_, nested = FindAttribute(read.Attributes, "EnclosingMethod")
+		}
 		known = true
 	} else if cut := strings.LastIndexByte(internal, '$'); cut > 0 {
 		if _, ok := jdkNames()[internal]; ok {
@@ -1243,20 +1248,23 @@ func descriptorSourceType(descriptor string, self typeScope) string {
 
 // selfOf is the class being decompiled, as its own references have to spell it.
 func selfOf(classFile *ClassFile) string {
+	self, _ := selfName(classFile)
+	return self
+}
+
+// selfName is selfOf, and whether source can write that name: a class nested
+// in a local or an anonymous one has none, and its binary one does not
+// compile in the file it is written in (writtenInPart).
+func selfName(classFile *ClassFile) (string, bool) {
 	name := strings.ReplaceAll(classFile.ThisClass, "/", ".")
 	if classFile.DeclaredNested {
 		// The file declares it under the name source wrote, so a reference to
 		// itself is converted like any other - `Outer$Inner` resolves to
 		// nothing where the declaration says `Inner` - and so is its outer
-		// class's name, whose `$` may be its own (`Lib$Gen.X`, #96). A class
-		// nested in a local or an anonymous one has no name source can write:
-		// it is spelled so that no reference matches it (writtenInPart).
-		if self, named := sourceTypeName(name, nestingScope(classFile)); named {
-			return self
-		}
-		return strings.ReplaceAll(name, "$", ".")
+		// class's name, whose `$` may be its own (`Lib$Gen.X`, #96).
+		return sourceTypeName(name, nestingScope(classFile))
 	}
-	return name
+	return name, true
 }
 
 func intLiteral(value int) expr {
