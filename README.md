@@ -153,52 +153,15 @@ echo "cappu.json" >> .git/info/exclude
 cappu dap
 # optional --port: TCP on 127.0.0.1 instead of stdio (no authentication, the first connection gets the session)
 ```
-In VS Code, the development extension in `vscode-extension/` (open that folder in VS Code and start "Run javalsp extension on examples/debug-app") contributes the `cappu` debugger type and runs `cappu dap` out of `togo/dist/cappu` (`cd togo && make build`). F5 on a Java file under `src/main/java` debugs its `main` (any other file: `compilerOptions.mainClass`); a launch configuration takes the launch request's fields:
-```jsonc
-{
-  "type": "cappu",
-  "request": "launch",
-  "name": "Debug (cappu)",
-  "mainClass": "example.App", // default: compilerOptions.mainClass, else the one class with a main
-  "args": [], "vmArgs": [], "classPath": [], "env": {},
-  "cwd": "${workspaceFolder}", // cappu dap runs in the project containing it
-  "stopOnEntry": false,
-  "console": "internalConsole" // "integratedTerminal" or "externalTerminal" for a program that reads stdin
-}
-```
-A launch builds the program like `cappu compile` does (annotation processors included) and starts it like `cappu run`. "Run Without Debugging" (`noDebug`) starts a plain `java` without the debugger. In a terminal the program's exit code is not reported.
-
-With `"test": true` a launch debugs the JUnit tests instead: it builds them like `cappu test` does (in a tree of its own, so a `cappu test` meanwhile does not rebuild under it) and runs them under the debugger, all of them, those of `"testClass"` (a name or `*` pattern, like `--class`) or its one method `"testMethod"`. The exit code is the test run's (1 when a test fails); `vmArgs` and `env` come after `testOptions.jvmArgs` and `testOptions.env`, and `mainClass`, `args`, `classPath` and `stopOnEntry` do not apply.
-
-An attach configuration debugs a JVM that is already running with the JDWP agent listening (`java -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=5005 ...`, or `suspend=y` to have it wait for the debugger). Nothing is built; disconnecting leaves the program running, unless the client asks to end it (`terminateDebuggee`):
-```jsonc
-{
-  "type": "cappu",
-  "request": "attach",
-  "name": "Attach (cappu)",
-  "hostName": "localhost", // the default
-  "port": 5005,
-  "cwd": "${workspaceFolder}" // cappu dap runs in the project containing it: the sources the frames show
-}
-```
-For the sources of library and JDK frames an attach looks in the VM's own class path as far as it exists on this machine, then in the project's test class path (for a VM in a container or behind a tunnel), and in the JDK cappu would start `java` from only when that is the VM's Java version; otherwise JDK frames have no source.
-
-The language server puts code lenses above a `main` method ("Run", "Debug": the extension launches that class this way, "Run" without debugging) and above a test class and a test method ("Run test": `cappu test --class` / `--method` for it, run as a task; "Debug test": a test launch of the same tests). The `main` lenses appear in the `sourcePaths` (what a launch compiles), the test lenses in `src/test/java`. The client has to run their commands (`cappu.run` and `cappu.debug` with the document URI and the main class, `cappu.runTest` and `cappu.debugTest` with the document URI, the class and, for one method, its name), so the server sends these lenses only to a client that asks for them with `"runLenses": true` in its `initializationOptions`; the extension does.
-
-Breakpoints take a condition (a Java expression), a hit count (`5`, `> 5`, `% 5`) and a log message (`i={i}`: a logpoint, it prints and goes on; `\{` is a literal brace, `\\` a backslash). The "Uncaught Exceptions" and "Caught Exceptions" breakpoints stop where an exception is thrown; an unverified breakpoint says why on hover.
-
-Watch expressions, hovers and the debug console evaluate Java expressions in the selected stack frame: names and field paths (`order.customer.name`, `arr[3]`, `arr.length`, `Config.DEFAULT`), operators, and method calls (`list.size()`, `order.total()`), which run in the program with the other threads suspended and are given up on after 5 seconds. A hover never calls a method. Assignments, `new` and lambdas are not evaluated.
-
-Steps do not stop in the JDK's classes. `dapOptions.stepFilters` in `cappu.json` replaces that list (default `["java.*", "javax.*", "jdk.*", "sun.*"]`, `[]` to step into everything); a breakpoint in such a class still stops. A breakpoint or exception that stops the stepping thread, or a pause, ends the step.
-
-Frames of the project's classes show their files, those the annotation processors generated too. A frame in a dependency or in the JDK shows the class's source as well, greyed out in VS Code: the dependency's `-sources.jar` when the package store holds it (cappu does not download it for the debugger; the build server's dependency sources do), the JDK's `lib/src.zip` for a JDK class, else the top-level class it is written in as cappu's decompiler writes it. A frame in such a text shows the text's line, breakpoints can be set in it (on a line of a lambda or of an anonymous class too; one in a class that is not loaded yet binds when it loads), and a step goes on until the text's line changes, so a statement the text writes on one line is one step. A class of the same name that another class loader loads with other lines is not the text's (one a java agent such as JaCoCo instruments still is): its frames have no source, and the text's breakpoints do not bind in it.
+For the remaining bits, point your agent to [DAP.md](./DAP.md).
 
 ### BSP Server
-[BSP](https://build-server-protocol.github.io) lets an IDE (IntelliJ, Metals, ...) import the project and drive its builds through cappu. The project shows up as two build targets, `main` and `test`; the server compiles them (diagnostics go to the IDE; cancelling a build stops javac), runs the JUnit tests (all of them, or the class or method you run from the gutter) and runs the application. Each compile and each test run shows up in the IDE as a task with its report: errors and warnings per target, and for a test run every test class and test with its result, failure message and source line, read from the JUnit launcher's XML reports when the run ends (so they arrive together, not one by one). With `testOptions.outputFormat` `"junit"` those reports stay in `reportsDir`, whose `TEST-*.xml` from an earlier run are removed first; a cancelled run reports no results. The IDE gets the javac options of each target as the build passes them, the JDK the build uses (for the project SDK), and for running a main class or a test itself the classpath, `jvmArgs` and `env` that `buildTarget/run` and `buildTarget/test` would use, in the project directory. cappu does not watch the files: after you edit `cappu.json`, install dependencies or create `src/test/java`, reload the project in the IDE (`workspace/reload`), and cappu tells it which targets changed. A reload sent while a build runs waits for that build to finish. The IDE also sees the annotation processors' output as generated sources, the resource directories, the installed dependencies (Maven coordinates from `cappu-lock.json`) and `.cappu/` and `dist/` as build output to leave unindexed. When the IDE asks for dependency sources, cappu downloads each dependency's `-sources.jar` into the package store (a dependency without one is skipped). Cleaning a target in the IDE runs `cappu clean`, for the whole project: main and test share the build output. cappu also debugs through the build server, for Java (`debugProvider` `languageIds: ["java"]`): a client that sends `debugSession/start` gets the address of cappu's debug adapter. On the `main` target it runs the main class `buildTarget/run` would, or the one the IDE names with its arguments, JVM options and environment; on the `test` target it runs the JUnit tests, all of them or one class or method, under the debugger (a request for several classes, methods or targets fails with invalid params). Either runs in the project directory, and with no main class named a launch that finds none or several says to name one in the request's `scala-main-class` data. The IDE's own launch request only starts that program (and says whether to debug it); an attach goes where the IDE's attach request says. The address is a port on 127.0.0.1 that takes one connection within a minute, without authentication: whoever connects first gets the session, as with a JDWP port or Bloop's debug adapter. Ending the server ends the programs its debug sessions launched and detaches from those they attached to. Metals does not debug this way: it sends `debugSession/start` only to a server whose `debugProvider` names `scala` (or to sbt), and otherwise runs its own debug adapter with the classpath, `jvmArgs` and `env` of the run and test environments above.
+[BSP](https://build-server-protocol.github.io) lets an IDE (IntelliJ, Metals, ...) import the project and drive its builds through cappu.
 ```sh
 cappu bsp --install # writes .bsp/cappu.json, which the IDE discovers
 ```
 The IDE then starts `cappu bsp` itself (BSP over stdio).
+Again, point your agent to [BSP.md](./BSP.md) to see how it is used. No human will probably set up this by hand anyways.
 
 ### Use in Docker
 Having a deterministic build + docker-managed cache is as simple as:
@@ -239,7 +202,7 @@ I didn't want to just say "build a java compiler and LSP server, make no mistake
 
 The result is a Java LSP server. Also a compiler built on the same foundation, just like the TypeScript compiler. The compiler is entirely optional and an even crazier experiment than this toolchain itself.
 
-You probably shouldn't use this. I haven't read most of the source, since this is an experiment. **This readme is the only file that wasn't edited by AI.**
+You probably shouldn't use this. I haven't read most of the source, since this is an experiment. ~~**This readme is the only file that wasn't edited by AI.**~~ that's not true any more. Some session edit this file.
 
 ### Contributing
 I'm happy to accept contributions in the form of issues, ideas, bugs+reproductions. I won't take PRs, since they probably will be vibe-coded anyways (which is what I am going to do with your issue). **In this project** (not in my other projects), I don't really care if your issues are LLM-generated. Let's explore together how far we can get with 2026 LLM slop.
