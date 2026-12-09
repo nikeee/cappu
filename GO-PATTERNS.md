@@ -1449,8 +1449,10 @@ classes the file may not see; instead the part throws each class a `try`
 around it catches in an `if (false)`, which javac counts and compiles to
 nothing. Not where a clause throws what it caught again (`throw e;`, in the
 clause or a try inside it): javac takes that to throw only what the body can
-(precise rethrow), which the dead throw would widen, so unless the method
-declares the class or a try around catches it, the part is refused
+(precise rethrow), which the dead throw would widen, so unless the class is
+unchecked, the method declares it (`throws Exception` only where the
+superclasses the siblings read, or the JDK's, make it an Exception:
+`throwableKind`) or a try around catches it, the part is refused
 (`rethrownAround`) and the refusal climbs to the statements around, the try
 if it can be cut. The sweep sees these errors only since
 it runs javac's flow analysis in spite of other errors. A

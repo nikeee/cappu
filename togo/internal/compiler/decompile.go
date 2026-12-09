@@ -1902,9 +1902,11 @@ func containsString(values []string, wanted string) bool {
 	return false
 }
 
-// clause is one `catch`: the types that reach the handler, and where it begins.
+// clause is one `catch`: the types that reach the handler, as written and as
+// internal names, and where it begins.
 type clause struct {
 	Types     []string
+	Classes   []string
 	HandlerPc int
 }
 
@@ -2488,8 +2490,9 @@ func (r *tryRegion) covers(pc int) bool {
 // statement, in source order.
 func tryRegions(exceptions []ExceptionEntry, blocks map[int]*block, self typeScope) ([]*tryRegion, error) {
 	type clauseRanges struct {
-		types  []string
-		ranges [][2]int
+		types   []string
+		classes []string
+		ranges  [][2]int
 	}
 	byHandler := map[int]*clauseRanges{}
 	var order []int
@@ -2514,6 +2517,7 @@ func tryRegions(exceptions []ExceptionEntry, blocks map[int]*block, self typeSco
 		caught := typeName(entry.CatchType, self)
 		if !containsString(found.types, caught) {
 			found.types = append(found.types, caught)
+			found.classes = append(found.classes, entry.CatchType)
 		}
 		// A multi-catch is one entry per type over the same range: one clause,
 		// one range.
@@ -2570,7 +2574,7 @@ func tryRegions(exceptions []ExceptionEntry, blocks map[int]*block, self typeSco
 			// the clause order.
 			return nil, bail("clauses that guard different ranges")
 		}
-		region.Clauses = append(region.Clauses, &clause{Types: found.types, HandlerPc: handlerPc})
+		region.Clauses = append(region.Clauses, &clause{Types: found.types, Classes: found.classes, HandlerPc: handlerPc})
 	}
 
 	for _, region := range regions {

@@ -485,9 +485,9 @@ var jdkPackages = sync.OnceValue(func() map[string]bool {
 // what it caught again as it is - `catch (IOException e) { ..; throw e; }` -
 // which javac takes to throw only what the body can (JLS 11.2.2): a part's
 // throw of the clause's class would widen that to the class, which is fine
-// only where the method declares it or a try around the clause catches it.
+// only where the method declares it, a try around the clause catches it or
+// it is unchecked.
 func (d *bodyDecompiler) rethrownAround(pc int) bool {
-	scope := d.scope()
 	for _, try := range d.regions {
 		if !d.activeTries[try] || !try.covers(pc) {
 			continue
@@ -497,22 +497,26 @@ func (d *bodyDecompiler) rethrownAround(pc int) bool {
 			if !ok || len(handler.Instructions) == 0 || opBase(handler.Instructions[0].Mnemonic) != "astore" {
 				continue
 			}
-			passes := func(typ string) bool {
+			passes := func(class string) bool {
+				kind := d.throwableKind(class)
+				if kind == "java/lang/RuntimeException" || kind == "java/lang/Error" {
+					return true
+				}
 				for _, one := range d.throws {
-					if one == "java/lang/Throwable" || typeName(one, scope) == typ ||
-						one == "java/lang/Exception" && typ != typeName("java/lang/Throwable", scope) {
+					if one == "java/lang/Throwable" || one == class ||
+						one == "java/lang/Exception" && (kind == "java/lang/Exception" || kind == "jdk") {
 						return true
 					}
 				}
 				for _, around := range d.regions {
 					if around != try && d.activeTries[around] && around.covers(c.HandlerPc) &&
-						slices.ContainsFunc(around.Clauses, func(c *clause) bool { return slices.Contains(c.Types, typ) }) {
+						slices.ContainsFunc(around.Clauses, func(c *clause) bool { return slices.Contains(c.Classes, class) }) {
 						return true
 					}
 				}
 				return false
 			}
-			if !slices.ContainsFunc(c.Types, func(typ string) bool { return !passes(typ) }) {
+			if !slices.ContainsFunc(c.Classes, func(class string) bool { return !passes(class) }) {
 				continue
 			}
 			if d.rethrows(c.HandlerPc, slotOf(handler.Instructions[0])) {
@@ -523,9 +527,32 @@ func (d *bodyDecompiler) rethrownAround(pc int) bool {
 	return false
 }
 
+// throwableKind is the first of Exception, RuntimeException, Error and
+// Throwable among class and its superclasses, which says whether a throw of
+// it must be declared: "jdk" for a class of the JDK the siblings do not read,
+// which is an Exception or an Error, and "" for any other class they do not.
+// A chain longer than any javac wrote goes nowhere.
+func (d *bodyDecompiler) throwableKind(class string) string {
+	for range 64 {
+		switch class {
+		case "java/lang/Exception", "java/lang/RuntimeException", "java/lang/Error", "java/lang/Throwable":
+			return class
+		}
+		read, ok := SiblingClass(d.classFile.Siblings, class)
+		if !ok {
+			if jdkClass(class) {
+				return "jdk"
+			}
+			return ""
+		}
+		class = read.SuperClass
+	}
+	return ""
+}
+
 // rethrows reports whether the code the handler at start leads to - through
-// the handlers of tries inside it too - throws the variable in slot before
-// anything else is stored there.
+// the handlers of the tries around each block too - throws the variable in
+// slot before anything else is stored there.
 func (d *bodyDecompiler) rethrows(start, slot int) bool {
 	seen, next := map[int]bool{}, []int{start}
 	for len(next) > 0 {
@@ -541,8 +568,9 @@ func (d *bodyDecompiler) rethrows(start, slot int) bool {
 			if at == start && i == 0 {
 				continue
 			}
-			if singleSlotStore.MatchString(one.Mnemonic) && slotOf(one) == slot ||
-				wideStore.MatchString(one.Mnemonic) && (slotOf(one) == slot || slotOf(one)+1 == slot) {
+			base := opBase(one.Mnemonic)
+			if (base == "astore" || base == "istore" || base == "fstore") && slotOf(one) == slot ||
+				(base == "lstore" || base == "dstore") && (slotOf(one) == slot || slotOf(one)+1 == slot) {
 				stored = true
 				break
 			}

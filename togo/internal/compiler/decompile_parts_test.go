@@ -591,11 +591,16 @@ func TestJdkClassIsTheJdksPackages(t *testing.T) {
 // try whose clause throws what it caught again, there or in a try inside it:
 // javac takes that to throw only what the body can, which the part's throw
 // would widen past what the method declares, so the try is cut instead. Where
-// the method declares the class, or the variable's slot is only taken over
-// by another one that is thrown, the try stays.
+// the method declares the class or Exception, the class is unchecked, a try
+// around catches it, or the variable's slot is only taken over by another one
+// that is thrown, the try stays - not for a class that is a Throwable and no
+// Exception, which `throws Exception` does not cover.
 func TestDecompileKeepsTheClausesOfATryAroundAPart(t *testing.T) {
 	source := roundTrip(t, "Thrown", `import java.io.IOException;
 public class Thrown {
+  static class Odd extends Throwable {}
+  static class OddSub extends Odd {}
+  static int oddSub(int v) throws OddSub { if (v < 0) throw new OddSub(); return v; }
   static class Base extends Exception {}
   static class Other extends Exception {}
   static int plain(int v) { return v + 1; }
@@ -760,14 +765,78 @@ public class Thrown {
     }
     return r;
   }
-  public static void main(String[] args) throws Exception {
+  static int general(String p) throws Exception {
+    if (p == null) return -1;
+    int r = 0;
+    try {
+      if (p.length() > 2) {
+        class G { int g(String s) { return s.length(); } }
+        r = new G().g(p);
+      }
+      new java.io.FileInputStream(p).close();
+    } catch (IOException e) {
+      r = -211;
+      throw e;
+    }
+    return r;
+  }
+  static int odd(int v) throws Exception, OddSub {
+    if (v < -100) return -1;
+    int r = 0;
+    try {
+      if (v > 2) {
+        class O { int o(int x) { return x; } }
+        r = new O().o(v);
+      }
+      r = oddSub(r);
+    } catch (Odd e) {
+      r = -212;
+      throw e;
+    }
+    return r;
+  }
+  static int errored(int v) {
+    if (v < -100) return -1;
+    int r = 0;
+    try {
+      if (v > 2) {
+        class E { int e(int x) { return x; } }
+        r = new E().e(v);
+      }
+      r = plain(r);
+    } catch (Error e) {
+      r = -213;
+      throw e;
+    }
+    return r;
+  }
+  static int wrapped(String p) {
+    if (p == null) return -1;
+    int r = 0;
+    try {
+      try {
+        if (p.length() > 2) {
+          class W { int w(String s) { return s.length(); } }
+          r = new W().w(p);
+        }
+        new java.io.FileInputStream(p);
+      } catch (IOException e) {
+        r = -214;
+        throw e;
+      }
+    } catch (IOException o) {
+      r = -215;
+    }
+    return r;
+  }
+  public static void main(String[] args) throws Throwable {
     System.out.println(only(null) + quiet(-200) + multi(-200) + rethrown(-200) + nested(-200) + handled(null) + again(null) +
-        declared(null) + inner(null) + reused(-200));
+        declared(null) + inner(null) + reused(-200) + general(null) + odd(-200) + errored(-200) + wrapped(null));
   }
 }
 `)
 	wantText(t, source, "if (false) throw (IOException) null;", "if (false) throw (Thrown.Base) null;",
 		"if (false) throw (Thrown.Other) null;", "-201;", "-202;", "-203;", "-204;", "-205;", "-206;", "+= 7;",
-		"-208;", "-210;")
-	wantNoText(t, source, "-207;", "-209;")
+		"-208;", "-210;", "-211;", "-213;", "-214;", "-215;")
+	wantNoText(t, source, "-207;", "-209;", "-212;")
 }
