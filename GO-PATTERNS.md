@@ -1497,6 +1497,15 @@ one with a signature the cast to its erased parameter may not compile
 (`Box<Integer>.put((Object) x)`), and of a library's methods the overloads
 are not known.
 
+javac names the type of the instance source wrote as a member's owner, and a
+package-private member is none of a subclass in another package, which may
+declare one of its own of the name: `((AWTEvent) e).isPosted` on a
+FocusEvent reads AWTEvent's, `e.isPosted` does not compile or reads the
+subclass's. A field or virtual call whose owner (or the superclass it
+inherits the member from, as far as the siblings say) declares it without an
+access modifier is reached through an instance cast to the owner where the
+instance is of another type (`qualified`).
+
 The same bar holds for any rule that writes what used to be refused, since
 the bodies it lets through bring every gap they hold into the sweep. A null
 argument to a method of a call's result is written with the receiver cast to

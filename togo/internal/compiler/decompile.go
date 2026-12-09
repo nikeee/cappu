@@ -5408,7 +5408,8 @@ func (d *bodyDecompiler) staticCallee(owner, name string) string {
 
 // receiverCallee names an instance call, with the receiver the bytecode pushed
 // before the arguments.
-func (d *bodyDecompiler) receiverCallee(mnemonic, owner, name string, iface bool) (string, error) {
+func (d *bodyDecompiler) receiverCallee(mnemonic string, target MemberRef, iface bool) (string, error) {
+	owner, name := target.Owner, target.Name
 	receiver, err := d.pop()
 	if err != nil {
 		return "", err
@@ -5437,6 +5438,9 @@ func (d *bodyDecompiler) receiverCallee(mnemonic, owner, name string, iface bool
 	if receiver.Lambda {
 		return "(" + namedLambda(receiver).Text + ")." + name, nil
 	}
+	if mnemonic == "invokevirtual" {
+		receiver = d.qualified(receiver, owner, name, target.Descriptor)
+	}
 	if mnemonic != "invokespecial" || owner == d.classFile.ThisClass {
 		return at(receiver, precPrimary) + "." + name, nil
 	}
@@ -5451,6 +5455,48 @@ func (d *bodyDecompiler) receiverCallee(mnemonic, owner, name string, iface bool
 		return typeName(owner, d.scope()) + ".super." + name, nil
 	}
 	return "super." + name, nil
+}
+
+// qualified is the instance a member of owner is reached through, cast to
+// owner where the member is package-private and the instance is of another
+// type: javac names the type of the instance source wrote as the member's
+// owner, and a package-private member is none of a subclass in another
+// package, which may declare one of its own of that name
+// (`((AWTEvent) e).isPosted` on a FocusEvent). A field has no descriptor
+// here.
+func (d *bodyDecompiler) qualified(instance expr, owner, name, descriptor string) expr {
+	typ := typeName(owner, d.scope())
+	if instance.Type == "" || instance.Type == typ || instance.Lambda || !d.packagePrivate(owner, name, descriptor) {
+		return instance
+	}
+	return expr{Text: "(" + typ + ") " + at(instance, precUnary), Prec: precUnary, Type: typ}
+}
+
+// packagePrivate reports whether the field (no descriptor) or method of owner,
+// or of the superclass it inherits it from, has no access modifier, as far as
+// the siblings read them.
+func (d *bodyDecompiler) packagePrivate(owner, name, descriptor string) bool {
+	for depth := 0; owner != "" && depth < 64; depth++ {
+		declaring := d.classFile
+		if owner != d.classFile.ThisClass {
+			read, ok := SiblingClass(d.classFile.Siblings, owner)
+			if !ok {
+				return false
+			}
+			declaring = read
+		}
+		members := declaring.Methods
+		if descriptor == "" {
+			members = declaring.Fields
+		}
+		for _, one := range members {
+			if one.Name == name && (descriptor == "" || one.Descriptor == descriptor) {
+				return one.Flags&(accPublic|accProtected|accPrivate) == 0
+			}
+		}
+		owner = declaring.SuperClass
+	}
+	return false
 }
 
 // anonymousBody is the body of `new Iface() { .. }`: javac compiles it to a
@@ -11486,7 +11532,7 @@ func (d *bodyDecompiler) step(
 			}
 			target = primary(entry.Name, entry.Type)
 		}
-		read := primary(at(target, precPrimary)+"."+field.Name, fieldType)
+		read := primary(at(d.qualified(target, field.Owner, field.Name, ""), precPrimary)+"."+field.Name, fieldType)
 		read.ReadOf = target.Shared
 		d.push(read)
 		return nil
@@ -11565,7 +11611,7 @@ func (d *bodyDecompiler) step(
 			if err != nil {
 				return err
 			}
-			target = at(receiver, precPrimary) + "." + field.Name
+			target = at(d.qualified(receiver, field.Owner, field.Name, ""), precPrimary) + "." + field.Name
 			if receiver.Shared != 0 {
 				return d.compoundAssign(target, receiver.Shared, value, fieldType)
 			}
@@ -11871,7 +11917,7 @@ func (d *bodyDecompiler) step(
 			callee = superOf + ".super." + target.Name
 		} else if mnemonic == "invokestatic" {
 			callee = d.staticCallee(target.Owner, target.Name)
-		} else if callee, err = d.receiverCallee(mnemonic, target.Owner, target.Name, target.Interface); err != nil {
+		} else if callee, err = d.receiverCallee(mnemonic, target, target.Interface); err != nil {
 			return err
 		}
 		text := callee + "(" + strings.Join(args, ", ") + ")"

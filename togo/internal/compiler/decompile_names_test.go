@@ -981,3 +981,35 @@ func TestDecompileRefusesAnAnonymousClassNamingItsOwnType(t *testing.T) {
 	wantNoText(t, source, "Own$1", "Own$2")
 	wantText(t, source, "an anonymous class whose body names its own type", `return "w" + this.n;`)
 }
+
+// javac names the type of the instance source wrote as a member's owner. A
+// package-private member is none of a subclass in another package, and that
+// subclass may declare one of its own of the name: read through an instance
+// of it, the member is cast to the owner, as source wrote it
+// (`((AWTEvent) e).isPosted` on a FocusEvent).
+func TestDecompileCastsTheInstanceOfAPackagePrivateMember(t *testing.T) {
+	sources := map[string]string{
+		"Ev.java": `package a;
+public class Ev { boolean posted; int n = 1; void copyInto(Ev o) { o.n = n + 10; } }
+`,
+		"Sub.java": `package a.b;
+public class Sub extends a.Ev { public boolean posted = true; }
+`,
+		"Mgr.java": `package a;
+import a.b.Sub;
+public class Mgr {
+  public static void main(String[] args) {
+    Sub s = new Sub();
+    Sub t = new Sub();
+    ((Ev) s).posted = true;
+    ((Ev) s).copyInto(t);
+    System.out.println(((Ev) s).posted + " " + s.posted + " " + ((Ev) t).n);
+  }
+}
+`,
+	}
+	for _, flags := range [][]string{nil, {"-g"}} {
+		text := roundTripAll(t, "a.Mgr", sources, flags...)["Mgr"]
+		wantText(t, text, "(Ev) ", ").posted = true", ").copyInto(", ").n)")
+	}
+}
