@@ -156,4 +156,8 @@ may only go down for a reason that is sound ("refuse, not guess").
 written otherwise; they are not in `refused_bodies`. A package
 whose first error is a syntax error is never attributed by javac, so a fix
 there can uncover errors that were hidden before: compare `errors.txt`, not
-only the count.
+only the count. Flow analysis (a catch of what nothing throws, a variable
+read before it is assigned) javac runs in spite of other errors
+(`-XDshould-stop.ifError=FLOW`): without it, a flow error the decompiler adds
+to a package that fails already would go unseen. With it the counts were 786
+and 548 (2026-12-09), against 576 and 513 before.

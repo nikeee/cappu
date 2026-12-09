@@ -675,3 +675,4 @@ maybe the path should just be a directory and default to ./dist?
 - 2026-12-09 08:18 — work on https://github.com/nikeee/cappu/issues/96 in steps
 - 2026-12-09 08:18 — dont forget reviews
 - 2026-12-09 09:46 — /loop
+- 2026-12-09 13:13 — kommentar und weiter bauen

@@ -140,8 +140,12 @@ func sweepModule(t *testing.T, home, module, out string) {
 			return
 		}
 		written, _ := filepath.Glob(filepath.Join(sources, pkg, "*.java"))
+		// javac leaves out flow analysis (a catch of what nothing throws, a
+		// missing return, a final assigned twice) in a run with other errors;
+		// should-stop.ifError=FLOW runs it anyway, or a flow error the
+		// decompiler adds to a package that fails already goes unseen.
 		args := []string{
-			"-proc:none", "-nowarn", "-XDignore.symbol.file", "-Xmaxerrs", "100000", "-Xmaxwarns", "0",
+			"-proc:none", "-nowarn", "-XDignore.symbol.file", "-XDshould-stop.ifError=FLOW", "-Xmaxerrs", "100000", "-Xmaxwarns", "0",
 			"--patch-module", module + "=" + filepath.Join(patch, "patch"), "-d", filepath.Join(patch, "out"),
 		}
 		for _, file := range written {
