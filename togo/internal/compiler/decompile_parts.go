@@ -600,10 +600,11 @@ func (d *bodyDecompiler) rethrows(start, slot int) bool {
 
 // captures reports whether a value loaded just before code goes to a lambda or
 // to a local or an anonymous class: what follows it is loads, the other
-// values captured, up to an invokedynamic that is no string concatenation, or
-// up to the constructor of a class javac named for the method it sits in,
-// which keeps it (its last parameters are the values it captures, `val$`
-// fields; one before them is an argument of its superclass's constructor).
+// values captured, up to an invokedynamic that is no string concatenation and
+// takes it (as many values as its call site's parameters), or up to the
+// constructor of a class javac named for the method it sits in, which keeps
+// it (its last parameters are the values it captures, `val$` fields; one
+// before them is an argument of its superclass's constructor).
 func (d *bodyDecompiler) captures(code []Instruction) bool {
 	pool := d.classFile.Pool
 	loads := 0
@@ -621,7 +622,11 @@ func (d *bodyDecompiler) captures(code []Instruction) bool {
 				return true
 			}
 			factory, ok := PoolMemberRef(pool, handle.RefIndex)
-			return !ok || factory.Owner != "java/lang/invoke/StringConcatFactory"
+			if ok && factory.Owner == "java/lang/invoke/StringConcatFactory" {
+				return false
+			}
+			_, site, ok := PoolNameAndType(pool, entry.NameAndType)
+			return !ok || loads < len(descriptorParameters(site))
 		case one.Mnemonic == "invokespecial":
 			target, ok := PoolMemberRef(pool, uint16(one.Arg))
 			cut := strings.LastIndexByte(target.Owner, '$')
@@ -697,7 +702,8 @@ var madeUpName = regexp.MustCompile(`[\w$.]*\$[\w$.]*`)
 // this file does not have. `doPrivileged` takes a PrivilegedAction and a
 // PrivilegedExceptionAction, and a lambda fits both: one passed to it is
 // written with its interface (lambdaOverloaded). One passed in the body of a
-// lambda the body writes counts too.
+// lambda the body writes counts too, and in a method of an anonymous class it
+// writes (passesLambda).
 func (d *bodyDecompiler) writtenInPart(body []string) error {
 	if d.lambdaArgument {
 		return bail("a lambda passed as it is, in a body written around a part")

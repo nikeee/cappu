@@ -1621,13 +1621,14 @@ var enclosingChain = regexp.MustCompile(`^this(\.this\$\d+)+$`)
 // lambdaOverloaded names JDK methods with overloads that take one of two
 // functional interfaces a lambda fits alike: `doPrivileged` takes a
 // PrivilegedAction and a PrivilegedExceptionAction, both `T run()`, and so do
-// Subject's `doAs`. Source named the interface, which javac compiles to
-// nothing; a bare lambda passed to one is ambiguous.
+// Subject's `doAs` and Executors' `callable`. Source named the interface,
+// which javac compiles to nothing; a bare lambda passed to one is ambiguous.
 var lambdaOverloaded = map[string]bool{
 	"java/security/AccessController.doPrivileged":             true,
 	"java/security/AccessController.doPrivilegedWithCombiner": true,
 	"javax/security/auth/Subject.doAs":                        true,
 	"javax/security/auth/Subject.doAsPrivileged":              true,
+	"java/util/concurrent/Executors.callable":                 true,
 }
 
 // signaturePolymorphic names the methods the JVM links against the descriptor
@@ -5712,6 +5713,7 @@ func (d *bodyDecompiler) anonymousBody(
 	if err != nil {
 		return "", "", nil, err
 	}
+	d.lambdaArgument = d.lambdaArgument || anonymous.passesLambda
 	body := strings.Join(lines, "\n") + "\n"
 	// The body reads a captured value through its synthetic field; source read
 	// the variable the `new` was handed. A body that already uses that name
@@ -12975,6 +12977,7 @@ func decompileBody(
 			}
 		}
 	}
+	classFile.passesLambda = classFile.passesLambda || d.lambdaArgument
 	if len(cuts) > 0 || classFile.rawReceivers {
 		if err := d.writtenInPart(body); err != nil {
 			return nil, nil, "", err

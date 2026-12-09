@@ -97,6 +97,10 @@ type ClassFile struct {
 	// in when that body is decompiled: the constant list needs the arguments
 	// source wrote, which are only in there.
 	builtEnumConstants []builtEnumConstant
+	// passesLambda is set once a body of the class passes a lambda or a
+	// method reference as it is (lambdaArgument): an anonymous class written
+	// in a body around a part passes it in that body.
+	passesLambda bool
 	// initializers are the fields an interface's `<clinit>` assigns and the
 	// values, when it does nothing else: an interface declares no static
 	// initializer, only the fields' (initializedFields).

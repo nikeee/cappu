@@ -150,7 +150,8 @@ public class Outer extends p.Base {
 // overloads are known to take a lambda alike - doPrivileged takes a
 // PrivilegedAction and a PrivilegedExceptionAction, as does Subject.doAs -
 // the lambda is written with its interface, and the body around a part with
-// it, unless the lambda's own body passes another one as it is.
+// it, unless the lambda's own body passes another one as it is, or a method
+// of an anonymous class the body writes does.
 func TestDecompileRefusesAPartialBodyPassingALambda(t *testing.T) {
 	source := roundTrip(t, "Priv", `import java.security.AccessController;
 import java.security.PrivilegedAction;
@@ -186,6 +187,21 @@ public class Priv {
     }
     return v;
   }
+  static Object anon(String[] keys) throws Exception {
+    if (keys == null) return "-";
+    java.util.concurrent.Callable<Object> c = new java.util.concurrent.Callable<Object>() {
+      public Object call() { return Optional.of("x").map(s -> s + "!").orElse("?"); }
+    };
+    Object v = c.call();
+    for (String k : keys) {
+      class Join { String of(Object a, String b) { return a + b; } }
+      v = new Join().of(v, k);
+    }
+    return v;
+  }
+  static Object callable() throws Exception {
+    return java.util.concurrent.Executors.callable((PrivilegedAction<Object>) () -> "c").call();
+  }
   @SuppressWarnings("removal")
   static Object subject() {
     return Subject.doAs(new Subject(), (PrivilegedAction<Object>) () -> "doas");
@@ -194,15 +210,17 @@ public class Priv {
   static Object block() {
     return AccessController.doPrivileged((PrivilegedAction<Object>) () -> { System.out.print(""); return null; });
   }
-  public static void main(String[] args) {
-    System.out.println(args.length > 0 ? prop(null) + named(null) + nested(null) : "-" + block() + subject());
+  public static void main(String[] args) throws Exception {
+    System.out.println(args.length > 0 ? prop(null) + named(null) + nested(null) + anon(null) : "-" + block() + subject()
+        + callable());
   }
 }
 `)
-	if strings.Count(source, "cappu: part not decompiled") != 1 || strings.Count(source, `"cappu: not decompiled"`) != 2 {
-		t.Errorf("want prop and nested refused whole and a part of named:\n%s", source)
+	if strings.Count(source, "cappu: part not decompiled") != 1 || strings.Count(source, `"cappu: not decompiled"`) != 3 {
+		t.Errorf("want prop, nested and anon refused whole and a part of named:\n%s", source)
 	}
-	wantText(t, source, "doPrivileged((PrivilegedAction) () -> System.getProperty", "doPrivileged((PrivilegedAction) () -> {")
+	wantText(t, source, "doPrivileged((PrivilegedAction) () -> System.getProperty", "doPrivileged((PrivilegedAction) () -> {",
+		"callable((PrivilegedAction) () -> ")
 }
 
 // A part throws where the program went on. A `catch` around it that catches
@@ -949,16 +967,33 @@ public class Thrown {
     }
     return r;
   }
+  static void note(Object o, String s) {}
+  @SuppressWarnings("removal")
+  static int logged(String p) {
+    if (p == null) return -1;
+    int r = 0;
+    try {
+      if (p.length() > 2) {
+        class G { int g(String s) { return s.length(); } }
+        r = new G().g(p);
+      }
+      new java.io.FileInputStream(p);
+    } catch (IOException e) {
+      r = -221;
+      note(e, java.security.AccessController.doPrivileged((java.security.PrivilegedAction<String>) () -> "failed"));
+    }
+    return r;
+  }
   public static void main(String[] args) throws Throwable {
     System.out.println(only(null) + quiet(-200) + multi(-200) + rethrown(-200) + nested(-200) + handled(null) + again(null) +
         declared(null) + inner(null) + reused(-200) + general(null) + odd(-200) + errored(-200) + wrapped(null)
-        + captured(null) + handed(null) + reported(null) + stored(null) + superArgument(null));
+        + captured(null) + handed(null) + reported(null) + stored(null) + superArgument(null) + logged(null));
   }
 }
 `)
 	wantText(t, source, "if (false) throw (IOException) null;", "if (false) throw (Thrown.Base) null;",
 		"if (false) throw (Thrown.Other) null;", "-201;", "-202;", "-203;", "-204;", "-205;", "-206;", "+= 7;",
-		"-208;", "-210;", "-211;", "-213;", "-214;", "-215;", "-218;", "-219;", "-220;")
+		"-208;", "-210;", "-211;", "-213;", "-214;", "-215;", "-218;", "-219;", "-220;", "-221;")
 	wantNoText(t, source, "-207;", "-209;", "-212;", "-216;", "-217;")
 }
 

@@ -1529,12 +1529,13 @@ instance handed over is `Outer.this`, as is a field of the superclass the
 class around hides (`Outer.super.f`), also where an anonymous class reads
 that instance through its enclosing instances (`this.this$1.this$0`,
 `enclosingChain`); a `super` access on an instance read any other way is
-refused, as the accessor is not declared in the text. An instance of another type than the
-class around is cast to it, which the accessor took it as: a subclass's own
-field or method would bind instead, and a private member is none of a
-subclass's (`super.m()` of a private method before Java 11 is
-`((Outer) this).m()`). Anything
-else, an increment (`access$008`), stays a call.
+refused, as the accessor is not declared in the text. An instance of another
+type than the class around is cast to it, which the accessor took it as: a
+subclass's own field or method would bind instead, and a private member is
+none of a subclass's (`super.m()` of a private method before Java 11 is
+`((Outer) this).m()`). Anything else, an increment (`access$008`), stays a
+call, which a `super` one (`Hide.super.count++` from an anonymous class)
+leaves undeclared: a gap.
 
 Where a class's text sits is what `writes` records (`around`: the class
 that declares it, or the one whose body creates it), not what its names say:
@@ -1586,8 +1587,9 @@ written as it is, the field would be a constant variable whose reads javac
 inlines and that no longer initialize the interface, so it is written
 `true ? 0 : (Integer) null`, no constant and the same bytecode. Of
 `ON && false` javac leaves a test of ON for nothing, `if (ON) {}`, and then
-`false`: the two are the one initializer `ON && false`, or `!ON || true`,
-which read ON as javac's did, and the test's markers go in front of it.) A
+`false`, and of `ON || true` the test `if (!ON) {}` and then `true`: each
+two are the one initializer `ON && false`, or `!ON || true`, which read ON
+as javac's did, and the test's markers go in front of it.) A
 body refused whole maps every line to its throw, a refused part its lines to
 the part's throw, and so do the lambdas and the local and anonymous classes
 created in them, which the text writes nowhere (`madeLines`, following what
