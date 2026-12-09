@@ -1614,6 +1614,16 @@ func parameterSlots(descriptor string, isStatic bool) []paramSlot {
 	return out
 }
 
+// lambdaOverloaded names the JDK's methods with overloads that take one of two
+// functional interfaces a lambda fits alike: `doPrivileged` takes a
+// PrivilegedAction and a PrivilegedExceptionAction, both `T run()`. Source
+// named the interface, which javac compiles to nothing; a bare lambda passed
+// to one is ambiguous.
+var lambdaOverloaded = map[string]bool{
+	"java/security/AccessController.doPrivileged":             true,
+	"java/security/AccessController.doPrivilegedWithCombiner": true,
+}
+
 // signaturePolymorphic names the methods the JVM links against the descriptor
 // written at the call site rather than the one the method declares (JVMS
 // 2.9.3): what source wrote is the descriptor, so the arguments need the
@@ -4547,6 +4557,9 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 				}
 				text = "(" + typ + ") " + operand
 			}
+		}
+		if value.Lambda && text == value.Text && lambdaOverloaded[owner+"."+name] {
+			text = namedLambda(value).Text
 		}
 		d.lambdaArgument = d.lambdaArgument || value.Lambda && text == value.Text
 		// A variable whose type is only a guess - no debug table, and not a

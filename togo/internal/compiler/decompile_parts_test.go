@@ -146,14 +146,26 @@ public class Outer extends p.Base {
 }
 
 // Which overload a bare lambda argument binds is javac's choice among the
-// callee's overloads, which this file does not have: doPrivileged takes a
-// PrivilegedAction and a PrivilegedExceptionAction, and both fit (#76).
+// callee's overloads, which this file does not have (#76). Where the JDK's
+// overloads are known to take a lambda alike - doPrivileged takes a
+// PrivilegedAction and a PrivilegedExceptionAction - the lambda is written
+// with its interface, and the body around a part with it.
 func TestDecompileRefusesAPartialBodyPassingALambda(t *testing.T) {
 	source := roundTrip(t, "Priv", `import java.security.AccessController;
 import java.security.PrivilegedAction;
+import java.util.Optional;
 public class Priv {
-  @SuppressWarnings("removal")
   static String prop(String[] keys) {
+    if (keys == null) return "-";
+    String v = Optional.ofNullable(System.getProperty("java.version")).map(s -> s + "!").orElse("?");
+    for (String k : keys) {
+      class Join { String of(String a, String b) { return a + b; } }
+      v = new Join().of(v, k);
+    }
+    return v;
+  }
+  @SuppressWarnings("removal")
+  static String named(String[] keys) {
     if (keys == null) return "-";
     String v = AccessController.doPrivileged((PrivilegedAction<String>) () -> System.getProperty("java.version"));
     for (String k : keys) {
@@ -162,12 +174,19 @@ public class Priv {
     }
     return v;
   }
+  @SuppressWarnings("removal")
+  static Object block() {
+    return AccessController.doPrivileged((PrivilegedAction<Object>) () -> { System.out.print(""); return null; });
+  }
   public static void main(String[] args) {
-    System.out.println(args.length > 0 ? prop(null) : "-");
+    System.out.println(args.length > 0 ? prop(null) + named(null) : "-" + block());
   }
 }
 `)
-	wantRefusedWhole(t, source, 1)
+	if strings.Count(source, "cappu: part not decompiled") != 1 || strings.Count(source, `"cappu: not decompiled"`) != 1 {
+		t.Errorf("want prop refused whole and a part of named:\n%s", source)
+	}
+	wantText(t, source, "doPrivileged((PrivilegedAction) () -> System.getProperty", "doPrivileged((PrivilegedAction) () -> {")
 }
 
 // A part throws where the program went on. A `catch` around it that catches
