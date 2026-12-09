@@ -336,6 +336,7 @@ func TestDecompileCutsTheWholeTryWhoseFinallyExitsThroughACall(t *testing.T) {
 		{"bySpecific", "new ExitsSpecC().m(code);", true},
 		{"byOwn", "new ExitsOwn().bye(code);", false},
 		{"byStatic", "new ExitsR().m(code);", false},
+		{"byPrivate", "new ExitsR2().m(code);", false},
 		{"byAbstract", "closer.close(code);", true},
 		{"nested", "Helper.down(code);", true},
 		{"deep", "l1(code);", true},
@@ -443,6 +444,18 @@ interface ExitsQ {
 }
 
 class ExitsR implements ExitsP, ExitsQ {}
+
+interface ExitsP2 {
+  private void m(int c) {
+    System.exit(c);
+  }
+
+  default void z() {
+    m(0);
+  }
+}
+
+class ExitsR2 implements ExitsP2, ExitsQ {}
 
 abstract class ExitsCloser {
   abstract void close(int c);
