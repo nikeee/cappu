@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // regionCut names a statement of a body by the block it begins at and its
@@ -306,14 +307,15 @@ func (d *bodyDecompiler) caughtAround(region map[int]bool) bool {
 // Runtime.exit or Runtime.halt, which end the program where they run - or a
 // method that does, followed up to exitCalls calls deep (#96). A call past
 // that may exit too, and so may an abstract method, which whatever class the
-// call reaches implements: either refuses the cut, which is loud. The method
-// followed is the one the call names, looked up the way the JVM resolves it,
-// through the superclasses of its class and then the interfaces; an override
-// of it is not followed. A call into a class the siblings do not read is
-// taken to return, and so is one into the JDK's - its methods end the program
-// only through the three above - other than the class's own and those nested
-// with it: where the siblings can read the JDK, following its calls only runs
-// into the bound and refuses more.
+// call reaches implements: either refuses the cut, which is loud. The methods
+// followed are the ones the call may run (calledMethods); an override of a
+// concrete one is not. A call into a class the siblings do not read is taken
+// to return, and so is one into the JDK's (jdkClass) other than the class's
+// own and those nested with it: the JDK seldom ends the program but through
+// the three above, and where the siblings read it (the JDK sweep, a
+// debugger's JDK sources) its call chains only run into the bound and refuse
+// more. The same holds for an abstract method of the JDK's, though a class
+// that implements it may exit.
 func (d *bodyDecompiler) exitsTheProgram(instructions []Instruction) bool {
 	return exits(d.classFile, instructions, exitCalls, map[MemberRef]bool{}, map[string]*ClassFile{})
 }
@@ -322,8 +324,8 @@ func (d *bodyDecompiler) exitsTheProgram(instructions []Instruction) bool {
 const exitCalls = 4
 
 // exits is exitsTheProgram for the instructions of a method of classFile.
-// seen are the calls already followed, read the classes read for it, nil for
-// one that cannot be.
+// seen are the calls already followed, read the classes the siblings were
+// asked for, nil for one they do not have.
 func exits(classFile *ClassFile, instructions []Instruction, depth int, seen map[MemberRef]bool, read map[string]*ClassFile) bool {
 	for _, one := range instructions {
 		if !invokes[one.Mnemonic] {
@@ -341,50 +343,55 @@ func exits(classFile *ClassFile, instructions []Instruction, depth int, seen map
 			continue
 		}
 		seen[target] = true
-		declaring, method, ok := calledMethod(classFile, target, read)
-		if !ok {
-			continue
-		}
-		if depth == 0 || method.Flags&accAbstract != 0 {
-			return true
-		}
-		code, err := ReadCode(method, declaring.Pool)
-		if err != nil || code == nil {
-			continue
-		}
-		called, err := DecodeInstructions(declaring, code.Code)
-		if err != nil || exits(declaring, called, depth-1, seen, read) {
-			return true
+		for _, called := range calledMethods(classFile, target, read) {
+			if depth == 0 || called.method.Flags&accAbstract != 0 {
+				return true
+			}
+			code, err := ReadCode(called.method, called.declaring.Pool)
+			if err != nil || code == nil {
+				continue
+			}
+			body, err := DecodeInstructions(called.declaring, code.Code)
+			if err != nil || exits(called.declaring, body, depth-1, seen, read) {
+				return true
+			}
 		}
 	}
 	return false
 }
 
-// calledMethod is the method a call from classFile names, as the JVM resolves
-// it (JVMS 5.4.3.3): declared by the named class or the first of its
-// superclasses that declares one - a static method is called through the
-// class source named, which may only inherit it - or else by one of their
-// interfaces, a default method. Only the classes exits follows are read.
-func calledMethod(classFile *ClassFile, target MemberRef, read map[string]*ClassFile) (*ClassFile, Member, bool) {
-	declared := func(owner string) (*ClassFile, Member, bool) {
+// calledMethod is a method and the class that declares it.
+type calledMethod struct {
+	declaring *ClassFile
+	method    Member
+}
+
+// calledMethods are the methods a call from classFile may run, of the classes
+// followedClass reads: the one the named class or the first of its
+// superclasses declares - a static method is called through the class source
+// named, which may only inherit it - or else every default or abstract one
+// their interfaces declare. The JVM runs the most specific of those; following
+// a less specific one as well is only louder.
+func calledMethods(classFile *ClassFile, target MemberRef, read map[string]*ClassFile) []calledMethod {
+	declared := func(owner string) (*ClassFile, *Member) {
 		declaring, ok := followedClass(classFile, owner, read)
 		if !ok {
-			return nil, Member{}, false
+			return nil, nil
 		}
-		for _, method := range declaring.Methods {
+		for i, method := range declaring.Methods {
 			if method.Name == target.Name && method.Descriptor == target.Descriptor {
-				return declaring, method, true
+				return declaring, &declaring.Methods[i]
 			}
 		}
-		return declaring, Member{}, false
+		return declaring, nil
 	}
 	tried := map[string]bool{}
 	var interfaces []string
 	for owner := target.Owner; owner != "" && !tried[owner]; {
 		tried[owner] = true
-		declaring, method, ok := declared(owner)
-		if ok {
-			return declaring, method, true
+		declaring, method := declared(owner)
+		if method != nil {
+			return []calledMethod{{declaring, *method}}
 		}
 		if declaring == nil {
 			break
@@ -392,6 +399,7 @@ func calledMethod(classFile *ClassFile, target MemberRef, read map[string]*Class
 		interfaces = append(interfaces, declaring.Interfaces...)
 		owner = declaring.SuperClass
 	}
+	var called []calledMethod
 	for len(interfaces) > 0 {
 		owner := interfaces[0]
 		interfaces = interfaces[1:]
@@ -399,39 +407,55 @@ func calledMethod(classFile *ClassFile, target MemberRef, read map[string]*Class
 			continue
 		}
 		tried[owner] = true
-		declaring, method, ok := declared(owner)
-		if ok {
-			return declaring, method, true
+		declaring, method := declared(owner)
+		if declaring == nil {
+			continue
 		}
-		if declaring != nil {
-			interfaces = append(interfaces, declaring.Interfaces...)
+		if method != nil && method.Flags&(accStatic|accPrivate) == 0 {
+			called = append(called, calledMethod{declaring, *method})
 		}
+		interfaces = append(interfaces, declaring.Interfaces...)
 	}
-	return nil, Member{}, false
+	return called
 }
 
-// jdkPackages are the packages of the JDK's classes.
-var jdkPackages = []string{"java/", "javax/", "jdk/", "sun/", "com/sun/"}
-
 // followedClass reads the class called owner for exits, through the siblings
-// of classFile: a class of the JDK's only if it is classFile's own top-level
-// class or nested in it, which the JDK's `$` names always are.
+// of classFile - one of the JDK's only if it is classFile's own top-level
+// class or one nested in it, which a `$` name of the JDK's always is.
 func followedClass(classFile *ClassFile, owner string, read map[string]*ClassFile) (*ClassFile, bool) {
 	if owner == classFile.ThisClass {
 		return classFile, true
 	}
-	if known, ok := read[owner]; ok {
-		return known, known != nil
+	if top, _, _ := strings.Cut(classFile.ThisClass, "$"); jdkClass(owner) && owner != top && !strings.HasPrefix(owner, top+"$") {
+		return nil, false
 	}
-	top, _, _ := strings.Cut(classFile.ThisClass, "$")
-	var found *ClassFile
-	if !slices.ContainsFunc(jdkPackages, func(prefix string) bool { return strings.HasPrefix(owner, prefix) }) ||
-		owner == top || strings.HasPrefix(owner, top+"$") {
+	found, ok := read[owner]
+	if !ok {
 		found, _ = SiblingClass(classFile.Siblings, owner)
+		read[owner] = found
 	}
-	read[owner] = found
 	return found, found != nil
 }
+
+// jdkClass reports whether the class of that internal name is the JDK's: of a
+// package under java/, jdk/ or sun/, or of one the JDK's table lists, which
+// are the public ones of javax. and org. too. Others under javax/ or com/sun/
+// may be a library's.
+func jdkClass(name string) bool {
+	if strings.HasPrefix(name, "java/") || strings.HasPrefix(name, "jdk/") || strings.HasPrefix(name, "sun/") {
+		return true
+	}
+	return jdkPackages()[name[:strings.LastIndexByte(name, '/')+1]]
+}
+
+// jdkPackages are the packages the JDK's table lists, each with its `/`.
+var jdkPackages = sync.OnceValue(func() map[string]bool {
+	packages := map[string]bool{}
+	for name := range jdkNames() {
+		packages[name[:strings.LastIndexByte(name, '/')+1]] = true
+	}
+	return packages
+})
 
 // storesStayInside reports whether every value the region stores that is read
 // after it goes to a variable that held one when the region began. The store

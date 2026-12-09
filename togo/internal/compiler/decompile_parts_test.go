@@ -315,11 +315,15 @@ public class Caught {
 // let no throw out, the same as one that calls System.exit itself (#96). Each
 // shape sits in a `finally` of its own, so that each check is the only one that
 // can see it: a call into another class of the package, into a method that
-// class only inherits, into a default method, into an abstract one, into a
-// nested class, and a chain of calls deeper than exitsTheProgram follows, which
-// counts as exiting though it ends in nothing. A call into a helper that
-// returns leaves the `try` written around the part, and so does a chain as deep
-// into a package of the JDK's, whose calls are taken to return.
+// class only inherits, into a default method, one of a superinterface, the
+// more specific of two, into an abstract one, into a nested class, into a
+// library under javax., and a chain of calls deeper than exitsTheProgram
+// follows, which counts as exiting though it ends in nothing. A call into a
+// helper that returns leaves the `try` written around the part, and so do a
+// class's own method in front of an interface's default that exits and a
+// chain as deep into a package of the JDK's, whose calls are taken to return.
+// A class of the JDK's follows the calls into its own nested classes, also
+// after a call into another class has named them.
 func TestDecompileCutsTheWholeTryWhoseFinallyExitsThroughACall(t *testing.T) {
 	shapes := []struct {
 		name, finally string
@@ -328,11 +332,15 @@ func TestDecompileCutsTheWholeTryWhoseFinallyExitsThroughACall(t *testing.T) {
 		{"other", "ExitsUtil.shutdown(code);", true},
 		{"inherited", "ExitsUtil.halt(code);", true},
 		{"byDefault", "new ExitsImpl().bye(code);", true},
+		{"bySuperDefault", "new ExitsImpl2().bye(code);", true},
+		{"bySpecific", "new ExitsSpecC().m(code);", true},
+		{"byOwn", "new ExitsOwn().bye(code);", false},
 		{"byAbstract", "closer.close(code);", true},
 		{"nested", "Helper.down(code);", true},
 		{"deep", "l1(code);", true},
 		{"returns", "ExitsUtil.log(code);", false},
-		{"jdk", "javax.cappu.Deep.a(code);", false},
+		{"library", "javax.acme.Quit.quit(code);", true},
+		{"jdk", "sun.cappu.Deep.a(code);", false},
 	}
 	var source, calls strings.Builder
 	source.WriteString(`public class Exits {
@@ -394,13 +402,75 @@ interface ExitsBye {
 
 class ExitsImpl implements ExitsBye {}
 
+interface ExitsBye2 extends ExitsBye {}
+
+class ExitsImpl2 implements ExitsBye2 {}
+
+class ExitsOwn implements ExitsBye {
+  public void bye(int c) {
+    System.out.println("own " + c);
+  }
+}
+
+interface ExitsSpecA {
+  default void m(int c) {
+    System.out.println("a " + c);
+  }
+}
+
+interface ExitsSpecB extends ExitsSpecA {
+  default void m(int c) {
+    System.out.println("b " + c);
+    System.exit(c);
+  }
+}
+
+class ExitsSpecBase implements ExitsSpecB {}
+
+class ExitsSpecC extends ExitsSpecBase implements ExitsSpecA {}
+
 abstract class ExitsCloser {
   abstract void close(int c);
 }
 `)
-	text := roundTripAll(t, "Exits", map[string]string{
+	decompiled := roundTripAll(t, "Exits", map[string]string{
 		"Exits.java": source.String(),
-		"Deep.java": `package javax.cappu;
+		"Quit.java": `package javax.acme;
+public class Quit {
+  public static void quit(int c) { System.out.println("quit " + c); System.exit(c); }
+}
+`,
+		"Own.java": `package sun.cappu;
+public class Own {
+  static int code = 3;
+  public static class Inner {
+    public static void x(int c) { System.out.println("x " + c); }
+    static void y(int c) { System.out.println("y " + c); System.exit(c); }
+  }
+  public static void run(int k) {
+    if (k < 0) return;
+    int r = 0;
+    try {
+      if (k > 1) {
+        class L { int g() { return 5; } }
+        r = new L().g();
+      }
+      r += 1;
+      System.out.println("own " + r);
+      code = 0;
+    } finally {
+      acme.Helper.h(code);
+      Inner.y(code);
+    }
+  }
+}
+`,
+		"Helper.java": `package acme;
+public class Helper {
+  public static void h(int c) { sun.cappu.Own.Inner.x(c); }
+}
+`,
+		"Deep.java": `package sun.cappu;
 public class Deep {
   public static void a(int c) { b(c); }
   static void b(int c) { d(c); }
@@ -409,7 +479,8 @@ public class Deep {
   static void f(int c) { System.out.println("f " + c); }
 }
 `,
-	})["Exits"]
+	})
+	text := decompiled["Exits"]
 	for _, shape := range shapes {
 		if written := strings.Contains(text, `"`+shape.name+` "`); written == shape.exits {
 			t.Errorf("%s: the try around the part is written: %v, want %v", shape.name, written, !shape.exits)
@@ -417,6 +488,9 @@ public class Deep {
 	}
 	if parts := strings.Count(text, "cappu: part not decompiled"); parts != len(shapes) {
 		t.Errorf("want %d parts, one in each method, got %d:\n%s", len(shapes), parts, text)
+	}
+	if own := decompiled["Own"]; strings.Contains(own, `"own "`) || !strings.Contains(own, "cappu: part not decompiled") {
+		t.Errorf("the try of a JDK class whose finally exits through its own nested class is written:\n%s", own)
 	}
 }
 

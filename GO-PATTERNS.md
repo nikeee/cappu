@@ -1421,14 +1421,20 @@ System.exit, Runtime.exit or Runtime.halt before its rethrow): the program
 would go on in the handler, where the original never went, and compute a wrong
 value with no word of it. A `finally` exits through a method of another class
 as well: `exitsTheProgram` follows a few calls deep into whatever class the
-siblings read, to the method the JVM resolves the call to (a superclass's, a
-default method); a call past that, and an abstract method, count as exiting
-(loud). An override of the method the call names is not followed. A call
-into a class the siblings do not read is taken to return, and so is one into
-the JDK's packages, unless it is the class's own: where the siblings read
-the JDK (the sweep, a debugger's JDK sources), its call chains would only run
-into the bound and refuse more, and its methods end the program only through
-the three above. `caughtAround` sees only the method itself: a caller
+siblings read, to every method the call may run: the one of the class or a
+superclass, or else every default or abstract one of their interfaces (the
+JVM runs the most specific; following the others too is only louder). A call
+past the bound, and an abstract method, count as exiting (loud). An override
+of a concrete method is not followed. A call into a class the siblings do not
+read is taken to return, and so is one into the JDK's (`jdkClass`: java/,
+jdk/, sun/ and the packages of the JDK's table; a library may live under
+javax/ or com/sun/ as well), unless it is the class's own: the JDK seldom ends
+the program but through the three above, and where the siblings read it (the
+sweep, a debugger's JDK sources) its call chains would only run into the bound
+and refuse more. That holds for an abstract method of the JDK's as well,
+though a class implementing it may exit. Which classes count is decided before
+the read ones are looked up, so the order of the calls does not change the
+answer. `caughtAround` sees only the method itself: a caller
 that catches RuntimeException around a call of a body refused whole or in part
 swallows the throw just the same, so there the refusal is silent too. When the
 answer is no, the refusal is raised again for
