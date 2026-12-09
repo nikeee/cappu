@@ -579,10 +579,11 @@ func ternaryExpr(condition, thenValue, elseValue expr) (expr, bool) {
 	out := expr{
 		Text: at(condition, precTernary+1) + " ? " + at(whenTrue, precTernary) +
 			" : " + at(whenFalse, precTernary),
-		Prec:    precTernary,
-		Type:    typ,
-		Untyped: untyped,
-		Arms:    &[2]expr{whenTrue, whenFalse},
+		Prec:      precTernary,
+		Type:      typ,
+		Untyped:   untyped,
+		Arms:      &[2]expr{whenTrue, whenFalse},
+		Anonymous: anonymousOf(whenTrue, whenFalse),
 	}
 	// Two arms that are each a boolean javac erased make a value that is one
 	// too, and the int form is the conditional over their int forms - which is
@@ -5637,13 +5638,17 @@ func (d *bodyDecompiler) staticCallee(owner, name string) (string, error) {
 // javac's own (`Outer$1.$SwitchMap$...`). A file with no InnerClasses names
 // no nested class, unless it was stripped of it (by an obfuscator): only the
 // name is left to go by then, of a class of this file's nest (NestHost, or
-// without one the class this one's name begins with) that the scope does
+// without one this class's name up to a `$` and a digit, where it is local
+// or anonymous itself; a top-level `Top$X` is its own) that the scope does
 // not name and that is not all digits after the last `$`.
 func (d *bodyDecompiler) inLocalClass(owner string) bool {
 	if _, listed := FindAttribute(d.classFile.Attributes, "InnerClasses"); !listed {
 		host := d.classFile.ThisClass
-		if cut := strings.IndexByte(host[strings.LastIndexByte(host, '/')+1:], '$'); cut >= 0 {
-			host = host[:strings.LastIndexByte(host, '/')+1+cut]
+		for at := strings.LastIndexByte(host, '/') + 1; at+1 < len(host); at++ {
+			if host[at] == '$' && host[at+1] >= '0' && host[at+1] <= '9' {
+				host = host[:at]
+				break
+			}
 		}
 		if attribute, ok := FindAttribute(d.classFile.Attributes, "NestHost"); ok && len(attribute.Bytes) == 2 {
 			host = PoolClassName(d.classFile.Pool, uint16(attribute.Bytes[0])<<8|uint16(attribute.Bytes[1]))
@@ -5727,29 +5732,33 @@ func (d *bodyDecompiler) receiverCallee(mnemonic string, target MemberRef, iface
 // implements declares (hidden). A field has no descriptor here. A
 // `new Iface() { .. }` is of the class javac wrote for it (expr.Anonymous):
 // a member of the type it extends is reached through it as through an
-// instance of a subclass. An owner no cast can name, an anonymous or a local
-// class, is the type of the expression source wrote: a `new`, a conditional
-// or a call is read as it is, but a variable is declared as the type the
-// class extends, which may have a member of the name, or a method another
-// one binds: it gets the cast to the binary name, which does not compile,
-// rather than silently reading the other. Through `this`, a field of this
-// class's superclass is `super.f`, which reaches a protected one of another
-// package too.
+// instance of a subclass. An anonymous owner, as this file's InnerClasses
+// says, is the type of the expression source wrote, which the text has as
+// the type the class extends, but for the `new` itself, also as an arm of a
+// conditional or a switch (anonymousOf), and `this` in the class: a
+// variable, also one captured, a conditional or an assignment of one. A
+// member the class inherits or overrides binds the same through that type
+// and is read uncast; one it declares apart (bindsApart) gets the cast to
+// the binary name, which does not compile, rather than silently reading the
+// other. Through `this`, a field of this class's superclass is
+// `super.f`, which reaches a protected one of another package too.
 func (d *bodyDecompiler) qualified(instance expr, owner, name, descriptor string) expr {
 	typ := typeName(owner, d.scope())
 	class := d.internalOf(instance.Type)
 	if instance.Anonymous != "" {
 		class = instance.Anonymous
 	}
-	if instance.Type == "" || instance.Lambda || instance.Anonymous == owner ||
-		instance.Anonymous == "" && instance.Type == typ {
+	if instance.Type == "" || instance.Lambda || instance.Anonymous == owner {
 		return instance
 	}
 	cast := expr{Text: "(" + typ + ") " + at(instance, precUnary), Prec: precUnary, Type: typ}
-	if _, named := sourceTypeName(strings.ReplaceAll(owner, "/", "."), d.scope()); !named {
-		if _, variable := d.byName[instance.Text]; variable {
-			return cast
+	if entry, listed := innerClasses(d.classFile)[owner]; listed && entry.outer == "" && !entry.named {
+		if instance.Text == "this" && owner == d.classFile.ThisClass || !d.bindsApart(owner, name, descriptor) {
+			return instance
 		}
+		return cast
+	}
+	if instance.Anonymous == "" && instance.Type == typ {
 		return instance
 	}
 	if !d.privateOrPackage(owner, name, descriptor) && (descriptor != "" || !d.hidden(class, owner, name)) {
@@ -5759,6 +5768,70 @@ func (d *bodyDecompiler) qualified(instance expr, owner, name, descriptor string
 		return expr{Text: "super", Prec: precPrimary, Type: typ}
 	}
 	return cast
+}
+
+// bindsApart reports whether owner, an anonymous class, declares the field
+// of the name (no descriptor), not one javac added (`val$x`, `this$0`, which
+// later passes read back), or a method of the name and
+// descriptor that overrides none of a supertype's: through the type the
+// class extends, the member is another one or none. One that overrides a
+// generic method with its type arguments (javac's bridge beside it) binds
+// apart too: a whole program decompiled at once writes that method erased,
+// and the override is none. A supertype the siblings do not read, the JDK's,
+// is taken to have the method a public or protected one overrides, but
+// Object, whose methods are known. A class not read binds apart.
+func (d *bodyDecompiler) bindsApart(owner, name, descriptor string) bool {
+	read, ok := d.classFile, true
+	if owner != d.classFile.ThisClass {
+		read, ok = SiblingClass(d.classFile.Siblings, owner)
+	}
+	if !ok {
+		return true
+	}
+	if descriptor == "" {
+		return slices.ContainsFunc(read.Fields, func(field Member) bool { return field.Name == name && field.Flags&accSynthetic == 0 })
+	}
+	at := slices.IndexFunc(read.Methods, func(m Member) bool { return m.Name == name && m.Descriptor == descriptor })
+	if at < 0 {
+		return false
+	}
+	own := read.Methods[at]
+	seen, next := map[string]bool{}, append([]string{read.SuperClass}, read.Interfaces...)
+	for len(next) > 0 {
+		one := next[0]
+		next = next[1:]
+		if one == "" || seen[one] {
+			continue
+		}
+		seen[one] = true
+		super, ok := SiblingClass(d.classFile.Siblings, one)
+		switch {
+		case one == "java/lang/Object":
+			if objectMethods[name+descriptor] {
+				return false
+			}
+			continue
+		case !ok && own.Flags&(accPublic|accProtected) != 0:
+			return false
+		case !ok:
+			continue
+		}
+		if slices.ContainsFunc(super.Methods, func(m Member) bool {
+			return m.Name == name && m.Descriptor == descriptor && m.Flags&(accPrivate|accStatic) == 0 &&
+				(m.Flags&(accPublic|accProtected) != 0 || packageOf(one) == packageOf(owner))
+		}) {
+			return false
+		}
+		next = append(append(next, super.SuperClass), super.Interfaces...)
+	}
+	return true
+}
+
+// objectMethods are the methods of Object a class may override, by name and
+// descriptor.
+var objectMethods = map[string]bool{
+	"equals(Ljava/lang/Object;)Z": true, "hashCode()I": true, "toString()Ljava/lang/String;": true,
+	"clone()Ljava/lang/Object;": true, "finalize()V": true,
 }
 
 // privateOrPackage reports whether the field (no descriptor) or method of
@@ -10098,11 +10171,29 @@ func (d *bodyDecompiler) trySwitchExpression(selector expr, bodies []int, keysOf
 			}
 			return v.Text
 		}),
-		Prec:    precUnary,
-		Type:    typ,
-		Untyped: untyped,
-		Effects: true,
+		Prec:      precUnary,
+		Type:      typ,
+		Untyped:   untyped,
+		Effects:   true,
+		Anonymous: anonymousOf(values...),
 	}, true, nil
+}
+
+// anonymousOf is the anonymous class of a conditional's or a switch's values
+// where one is a `new` of it and every other is null: source's value is of
+// that class, as the `new` is (expr.Anonymous).
+func anonymousOf(values ...expr) string {
+	anonymous := ""
+	for _, value := range values {
+		switch {
+		case value.Text == "null":
+		case value.Anonymous != "" && anonymous == "":
+			anonymous = value.Anonymous
+		default:
+			return ""
+		}
+	}
+	return anonymous
 }
 
 // conditional writes one `if`, from the branch that ends b, and reports where

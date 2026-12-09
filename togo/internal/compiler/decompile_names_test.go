@@ -995,9 +995,10 @@ func TestDecompileRefusesAnAnonymousClassNamingItsOwnType(t *testing.T) {
 // (GSub's call). A `new Iface() { .. }` is of the class javac wrote for it:
 // its own members are read off it, the type it extends is cast to where
 // the body hides a field or the member is private or package-private, and
-// a conditional or a switch of one is read as it is. A `var` of one cannot
-// be written: its field or method is read through a cast that does not
-// compile, not silently through the type it extends, also a JDK one.
+// a conditional or a switch of one is read as it is. Through a `var` of
+// one, a conditional or an assignment of it or a capture, a field or method
+// the class declares apart is read through a cast that does not compile,
+// not silently through the type it extends, also a JDK one.
 func TestDecompileCastsTheInstanceToTheOwnerOfAMember(t *testing.T) {
 	sources := map[string]string{
 		"Ev.java": `package a;
@@ -1078,6 +1079,13 @@ public class Mgr {
   static int get() { var o = new Ev() { public int k = 3; }; return o.k; }
   static int call() { var o = new Ev() { public int m(String s) { return 3; } }; return o.m("x"); }
   static int point() { var o = new java.awt.Point(1, 2) { public int x = 5; }; return o.x; }
+  static int cond(boolean c) { var o = new Ev() { public int k = 3; }; return (c ? o : null).k; }
+  static int assign() { var o = new Ev() { public int k = 3; }; var q = o; return (q = o).k; }
+  static int captured() {
+    var o = new Ev() { public int k = 3; };
+    return new java.util.function.IntSupplier() { public int getAsInt() { return o.k; } }.getAsInt();
+  }
+  static int inherited() { var o = new Ev() { public int m(Object x) { return 2; } }; return o.k + o.m("x"); }
 }
 `})
 	at := filepath.Join(classes, "V.class")
@@ -1085,5 +1093,24 @@ public class Mgr {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantText(t, text, "(V$1) ", "(V$2) ", "(V$3) ")
+	wantText(t, text, "(V$1) ", "(V$2) ", "(V$3) ", "(V$4) ", "(V$5) ", "(V$6) ")
+	wantNoText(t, text, "(V$8) ")
+	// A member a class of a variable inherits or overrides, of a sibling or of
+	// the JDK's, binds the same through the type the text declares; a class's
+	// own field is read through `this`.
+	text = roundTripAll(t, "Run", map[string]string{"Run.java": `import java.util.*;
+public class Run {
+  static class Base<T> { int p = 1; String m() { return "base"; } }
+  public static void main(String[] args) {
+    var r = new Runnable() { public void run() { System.out.print("ran"); } };
+    r.run();
+    var list = new ArrayList<String>() {{ add("a"); }};
+    var b = new Base<String>() { String m() { return "anon"; } };
+    var e = new Base<String>() { int q = 4; };
+    System.out.println(list.size() + b.m() + b.p + e.p
+        + new Object() { int z = 2; int f() { return z; } }.f());
+  }
+}
+`})["Run"]
+	wantNoText(t, text, "(Run$")
 }
