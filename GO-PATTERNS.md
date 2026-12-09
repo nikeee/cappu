@@ -1521,9 +1521,14 @@ body refused whole maps every line to its throw, a refused part its lines to
 the part's throw, and so do the lambdas and the local and anonymous classes
 created in them, which the text writes nowhere (`madeLines`, following what
 those create in turn; a top-level class named like one, `Made$1`, is none).
-A method the text leaves out (a bridge, one of an anonymous class too,
-`values`, a record accessor, an implicit constructor) has no lines
-rather than a guess - except an anonymous class's constructor, whose lines
+A class's supertypes are written raw, so a generic one's methods take the
+erased types, which only javac's bridge overrides (`compareTo(Object)` beside
+`compareTo(File)`): a bridge for a supertype the class names with type
+arguments is written as a method of its own, unless it only narrows the
+return type, which source overrides as it is (`writtenBridge`). Written, it
+maps the line javac gave it, the class's. A method the text leaves out (any
+other bridge, one of an anonymous class too, `values`, a record accessor, an
+implicit constructor) has no lines rather than a guess - except an anonymous class's constructor, whose lines
 are the statement that creates it (`classLines`, which skips the bridges and
 the other methods javac made up, but not a lambda's).
 

@@ -254,3 +254,50 @@ public class Fields {
 		t.Errorf("an interface declares a static initializer:\n%s", source)
 	}
 }
+
+// A class's supertypes are written raw, so their methods take the erased
+// types, which only the bridges javac wrote override: without them a class
+// implementing `Comparable<Ver>` or `Function<String, Integer>` with methods
+// of the narrower types does not compile, and one extending `Base<String>`
+// does not override its method at all - a call through Base runs Base's. So
+// a bridge is written as a method of its own; one that only narrows the
+// return type is not, which source overrides as it is, also where it calls
+// an inherited method. Nor one of a class that names no generic supertype
+// itself: a File's compareTo is generic still, and javac writes the bridge.
+func TestDecompileWritesTheBridgeARawSupertypeNeeds(t *testing.T) {
+	source := roundTrip(t, "Ver", `import java.util.*;
+import java.util.function.*;
+public class Ver implements Comparable<Ver> {
+  final int v;
+  Ver(int v) { this.v = v; }
+  public int compareTo(Ver o) { return Integer.compare(v, o.v); }
+  @Override public Ver clone() { return new Ver(v); }
+  static class Base<T> { String set(T t) { return "base"; } }
+  static class Sub extends Base<String> { String set(String s) { return "sub" + s.length(); } }
+  static class Up implements Function<String, Integer>, Supplier<Number> {
+    public Integer apply(String s) { return s.length(); }
+    public Integer get() { return 5; }
+  }
+  interface Selfish<T> { T self(); }
+  static class A { public A self() { return this; } public String toString() { return "a"; } }
+  static class B extends A implements Selfish<A> {}
+  static class Shell extends java.io.File {
+    Shell() { super("s"); }
+    public int compareTo(java.io.File f) { return 7; }
+  }
+  public static void main(String[] args) {
+    List<Ver> l = new ArrayList<>(List.of(new Ver(3), new Ver(1)));
+    Collections.sort(l);
+    Base<String> b = new Sub();
+    Function<String, Integer> f = new Up();
+    Supplier<Number> g = new Up();
+    System.out.println(l.get(0).v + b.set("xy") + f.apply("abc") + g.get() + new Ver(2).clone().v);
+    Selfish<A> s = new B();
+    Comparable<java.io.File> c = new Shell();
+    System.out.println(s.self() + "" + c.compareTo(new java.io.File("x")));
+  }
+}
+`)
+	wantText(t, source, "public int compareTo(Object", "String set(Object", "public Object apply(Object")
+	wantNoText(t, source, "Object clone()", "Object get()", "Number get()")
+}

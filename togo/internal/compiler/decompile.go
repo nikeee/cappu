@@ -8807,6 +8807,60 @@ func takesAnEnclosingInstance(anonymous *ClassFile, innerFlags map[string]uint16
 	return false
 }
 
+// writtenBridge reports a bridge javac wrote that the text writes as a method
+// of its own. The class's supertypes are written raw, and a raw generic
+// supertype's methods take the erased types, which only the bridge overrides
+// - `compareTo(Object)` beside `compareTo(File)` of a class that implements
+// `Comparable<File>`. Written, it is what javac would have written for it.
+// Only where the class names a generic supertype (its signature gives one
+// type arguments): one it inherits through a class that is not generic is
+// generic still, and javac writes the bridge itself, which then clashes. And
+// not a bridge that calls a method of the same parameters, which differs
+// only in the return type: that cannot be written, and needs not be, as
+// source overrides with a narrower return type as it is.
+func writtenBridge(method Member, classFile *ClassFile) bool {
+	if method.Flags&accBridge == 0 || !namesAGenericSupertype(classFile) {
+		return false
+	}
+	code, err := ReadCode(method, classFile.Pool)
+	if err != nil || code == nil {
+		return false
+	}
+	instructions, err := DecodeInstructions(classFile, code.Code)
+	if err != nil {
+		return false
+	}
+	parameters := method.Descriptor[:strings.IndexByte(method.Descriptor, ')')+1]
+	for _, one := range instructions {
+		if invokes[one.Mnemonic] {
+			target, ok := PoolMemberRef(classFile.Pool, uint16(one.Arg))
+			return ok && target.Name == method.Name && !strings.HasPrefix(target.Descriptor, parameters)
+		}
+	}
+	return false
+}
+
+// namesAGenericSupertype reports a class whose signature gives a supertype
+// type arguments, past the type parameters it declares itself.
+func namesAGenericSupertype(classFile *ClassFile) bool {
+	signature := SignatureOf(classFile.Attributes, classFile.Pool)
+	if strings.HasPrefix(signature, "<") {
+		depth := 0
+		for i, c := range signature {
+			if c == '<' {
+				depth++
+			} else if c == '>' {
+				depth--
+				if depth == 0 {
+					signature = signature[i+1:]
+					break
+				}
+			}
+		}
+	}
+	return strings.Contains(signature, "<")
+}
+
 // hasBridge reports a class javac gave a bridge method: the body implements a
 // narrower signature than the one it overrides, which only the type arguments
 // of the supertype explain.
@@ -12904,7 +12958,9 @@ func decompileClassAt(classFile *ClassFile, depth int) (string, int, error) {
 	staticInitializerLost := false
 	for i := range classFile.Methods {
 		method := classFile.Methods[i]
-		if method.Flags&(accSynthetic|accBridge) != 0 || isGeneratedEnumMember(method, classFile) ||
+		// An outline is of what source declared, which no bridge is.
+		if method.Flags&(accSynthetic|accBridge) != 0 && (classFile.outline || !writtenBridge(method, classFile)) ||
+			isGeneratedEnumMember(method, classFile) ||
 			generated != nil && &classFile.Methods[i] == generated ||
 			// A record's accessors, its canonical constructor and the three
 			// members `ObjectMethods` builds are the header, written out.

@@ -120,8 +120,9 @@ var linesWanted = map[[2]string]map[int]string{
 
 // A debugger stops on a line of a method's LineNumberTable and shows the
 // decompiled text: the text says which of its lines each source line of each
-// method went to, and is the text Decompile writes. A method the text leaves
-// out - the bridge javac generates - has no lines in it.
+// method went to, and is the text Decompile writes. The bridge javac
+// generates is written as a method of its own, and the line javac gave it -
+// the class's - goes to it.
 func TestDecompileMapsTheSourceLines(t *testing.T) {
 	classes := compileJava(t, map[string]string{"Lines.java": linesSource})
 	b := readClass(t, classes, "Lines")
@@ -146,9 +147,8 @@ func TestDecompileMapsTheSourceLines(t *testing.T) {
 	if first == 0 || second == 0 || first == second {
 		t.Errorf("the field initializer maps to %d and %d, want one line per constructor:\n%s", first, second, text)
 	}
-	if bridge, ok := lines[MethodKey{"Lines$Inner", "compareTo", "(Ljava/lang/Object;)I"}]; ok {
-		t.Errorf("the bridge the text leaves out has lines: %v", bridge)
-	}
+	wantMappedLines(t, text, lines[MethodKey{"Lines$Inner", "compareTo", "(Ljava/lang/Object;)I"}],
+		map[int]string{30: "return this.compareTo((Lines.Inner) "})
 }
 
 // methodMap is what lines maps for the methods of class called name. A name
