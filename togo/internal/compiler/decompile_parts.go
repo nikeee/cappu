@@ -552,7 +552,8 @@ func (d *bodyDecompiler) throwableKind(class string) string {
 
 // rethrows reports whether the code the handler at start leads to - through
 // the handlers of the tries around each block too - throws the variable in
-// slot before anything else is stored there.
+// slot before anything else is stored there, or hands it to a lambda or a
+// local or anonymous class, whose body may throw it as precisely (captures).
 func (d *bodyDecompiler) rethrows(start, slot int) bool {
 	seen, next := map[int]bool{}, []int{start}
 	for len(next) > 0 {
@@ -578,6 +579,9 @@ func (d *bodyDecompiler) rethrows(start, slot int) bool {
 				slotOf(b.Instructions[i-1]) == slot {
 				return true
 			}
+			if base == "aload" && slotOf(one) == slot && d.captures(b.Instructions[i+1:]) {
+				return true
+			}
 		}
 		if stored {
 			continue
@@ -589,6 +593,34 @@ func (d *bodyDecompiler) rethrows(start, slot int) bool {
 					next = append(next, c.HandlerPc)
 				}
 			}
+		}
+	}
+	return false
+}
+
+// captures reports whether a value loaded just before code goes to a lambda or
+// to a local or an anonymous class: the first call after it is an
+// invokedynamic that is no string concatenation, or the constructor of a
+// class javac named for the method it sits in.
+func (d *bodyDecompiler) captures(code []Instruction) bool {
+	pool := d.classFile.Pool
+	for _, one := range code {
+		if one.Mnemonic == "invokedynamic" {
+			entry := PoolAt(pool, uint16(one.Arg))
+			if entry == nil || entry.Tag != TagInvokeDynamic || int(entry.Bootstrap) >= len(d.bootstraps) {
+				return true
+			}
+			handle := PoolAt(pool, d.bootstraps[entry.Bootstrap].HandleIndex)
+			if handle == nil || handle.Tag != TagMethodHandle {
+				return true
+			}
+			factory, ok := PoolMemberRef(pool, handle.RefIndex)
+			return !ok || factory.Owner != "java/lang/invoke/StringConcatFactory"
+		}
+		if invokes[one.Mnemonic] {
+			target, ok := PoolMemberRef(pool, uint16(one.Arg))
+			cut := strings.LastIndexByte(target.Owner, '$')
+			return ok && target.Name == "<init>" && cut > 0 && namedForAMethod.MatchString(target.Owner[cut+1:])
 		}
 	}
 	return false

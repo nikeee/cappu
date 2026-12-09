@@ -595,10 +595,14 @@ func TestJdkClassIsTheJdksPackages(t *testing.T) {
 // the method declares the class or Exception, the class is unchecked, a try
 // around catches it, or the variable's slot is only taken over by another one
 // that is thrown, the try stays - not for a class that is a Throwable and no
-// Exception, which `throws Exception` does not cover.
+// Exception, which `throws Exception` does not cover. A lambda or an
+// anonymous class the variable is handed to may throw it as precisely, and
+// cuts the try too; a concatenation or a constructor of another class does not.
 func TestDecompileKeepsTheClausesOfATryAroundAPart(t *testing.T) {
 	source := roundTrip(t, "Thrown", `import java.io.IOException;
 public class Thrown {
+  interface Opener { int open() throws java.io.FileNotFoundException; }
+  static Opener kept;
   static class Odd extends Throwable {}
   static class OddSub extends Odd {}
   static int oddSub(int v) throws OddSub { if (v < 0) throw new OddSub(); return v; }
@@ -830,14 +834,61 @@ public class Thrown {
     }
     return r;
   }
+  static int captured(String p) {
+    if (p == null) return -1;
+    int r = 0;
+    try {
+      if (p.length() > 2) {
+        class L { int l(String s) { return s.length(); } }
+        r = new L().l(p);
+      }
+      new java.io.FileInputStream(p);
+    } catch (IOException e) {
+      r = -216;
+      kept = () -> { throw e; };
+    }
+    return r;
+  }
+  static int handed(String p) {
+    if (p == null) return -1;
+    int r = 0;
+    try {
+      if (p.length() > 2) {
+        class H { int h(String s) { return s.length(); } }
+        r = new H().h(p);
+      }
+      new java.io.FileInputStream(p);
+    } catch (IOException e) {
+      r = -217;
+      kept = new Opener() { public int open() throws java.io.FileNotFoundException { throw e; } };
+    }
+    return r;
+  }
+  static int reported(String p) {
+    if (p == null) return -1;
+    int r = 0;
+    try {
+      if (p.length() > 2) {
+        class P { int p(String s) { return s.length(); } }
+        r = new P().p(p);
+      }
+      new java.io.FileInputStream(p);
+    } catch (IOException e) {
+      r = -218;
+      System.out.println("failed " + e);
+      throw new IllegalStateException(e);
+    }
+    return r;
+  }
   public static void main(String[] args) throws Throwable {
     System.out.println(only(null) + quiet(-200) + multi(-200) + rethrown(-200) + nested(-200) + handled(null) + again(null) +
-        declared(null) + inner(null) + reused(-200) + general(null) + odd(-200) + errored(-200) + wrapped(null));
+        declared(null) + inner(null) + reused(-200) + general(null) + odd(-200) + errored(-200) + wrapped(null)
+        + captured(null) + handed(null) + reported(null));
   }
 }
 `)
 	wantText(t, source, "if (false) throw (IOException) null;", "if (false) throw (Thrown.Base) null;",
 		"if (false) throw (Thrown.Other) null;", "-201;", "-202;", "-203;", "-204;", "-205;", "-206;", "+= 7;",
-		"-208;", "-210;", "-211;", "-213;", "-214;", "-215;")
-	wantNoText(t, source, "-207;", "-209;", "-212;")
+		"-208;", "-210;", "-211;", "-213;", "-214;", "-215;", "-218;")
+	wantNoText(t, source, "-207;", "-209;", "-212;", "-216;", "-217;")
 }
