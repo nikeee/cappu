@@ -12293,15 +12293,36 @@ func initializers(classFile *ClassFile, body []string) map[string]string {
 		field := classFile.Fields[slices.IndexFunc(classFile.Fields, func(field Member) bool {
 			return field.Name == one.name && field.Flags&accStatic != 0
 		})]
-		bare := castText.ReplaceAllString(value, "")
-		if box, ok := constantBoxes[field.Descriptor]; ok && bare != "null" &&
-			(isConstantText(bare) || noSpaceText.MatchString(bare)) {
-			value = "true ? " + value + " : (" + typeName(box, scopeOf(classFile)) + ") null"
+		if box, ok := constantBoxes[field.Descriptor]; ok && value != "null" && namesNothing(value) {
+			folded := value
+			if !noSpaceText.MatchString(folded) && !isConstantText(folded) {
+				folded = "(" + folded + ")"
+			}
+			value = "true ? " + folded + " : (" + typeName(box, scopeOf(classFile)) + ") null"
 		}
 		values[one.name] = marked + value
 	}
 	return values
 }
+
+// namesNothing reports whether text names nothing but literals and primitive
+// types: a constant expression, what javac leaves of one it folded part of
+// (`(DEBUG ? f() : 2) + 1` is `2 + 1`).
+func namesNothing(text string) bool {
+	for _, name := range javaName.FindAllString(literalsText.ReplaceAllString(text, " "), -1) {
+		if name != "true" && name != "false" && !primitiveTypeNames[name] {
+			return false
+		}
+	}
+	return true
+}
+
+var (
+	// literalsText matches the literals in a value: strings, characters,
+	// numbers and the non-finite constants written for them (nonFinite).
+	literalsText = regexp.MustCompile(`"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?:java\.lang\.)?(?:Float|Double)\.(?:NaN|POSITIVE_INFINITY|NEGATIVE_INFINITY)|\b\d[\w.]*`)
+	javaName     = regexp.MustCompile(`[A-Za-z_$][\w$]*`)
+)
 
 // constantBoxes are the types of a field that may be a constant variable, by
 // descriptor, each with a reference type that may hold its value.

@@ -1510,7 +1510,11 @@ line several are built on, the first's), and so does an interface's field,
 whose initializer is the statement of its `<clinit>` that assigns it: an
 interface declares no static initializer, so one that assigns its fields and
 nothing else is written as their initializers, and the markers in front of
-each statement go in front of its value. A
+each statement go in front of its value. (A value that names nothing but
+literals is what javac folded an initializer to, `DEBUG ? f() : 0` to `0`;
+written as it is, the field would be a constant variable whose reads javac
+inlines and that no longer initialize the interface, so it is written
+`true ? 0 : (Integer) null`, no constant and the same bytecode.) A
 body refused whole maps every line to its throw, a refused part its lines to
 the part's throw, and so do the lambdas and the local and anonymous classes
 created in them, which the text writes nowhere (`madeLines`, following what

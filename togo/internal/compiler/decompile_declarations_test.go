@@ -193,29 +193,38 @@ public class Marked {
 }
 
 // javac folds an initializer it can - a conditional on a constant, a `&&`
-// with a constant false - into the constant it comes to. Written as the
-// initializer, that constant would make the field a constant variable, whose
-// reads javac inlines: reading it would no longer initialize the interface,
-// and the program would print without "initialized" first.
+// with a constant false - into the constant it comes to, or into an
+// expression of constants. Written as the initializer, that would make the
+// field a constant variable, whose reads javac inlines: reading it would no
+// longer initialize its interface. Each interface prints when it is
+// initialized, and only its folded field is read. A field whose value names
+// something is no constant and stays as it is.
 func TestDecompileKeepsAFoldedInterfaceFieldNoConstant(t *testing.T) {
 	source := roundTrip(t, "Folded", `public class Folded {
-  interface Flags {
-    boolean DEBUG = false;
-    int LEVEL = DEBUG ? Integer.parseInt("7") : 0;
-    boolean LOG = DEBUG && Boolean.getBoolean("log");
-    String NAME = DEBUG ? String.valueOf(LEVEL) : "-";
-    char MARK = DEBUG ? (char) LEVEL : 'm';
-    double RATE = DEBUG ? Math.random() : Double.NaN;
-    Object INIT = Folded.init();
-  }
-  static Object init() { System.out.println("initialized"); return null; }
+  static final boolean DEBUG = false;
+  interface Level { int V = DEBUG ? Integer.parseInt("7") : 0; Object I = init("level"); }
+  interface Log { boolean V = DEBUG && Boolean.getBoolean("log"); Object I = init("log"); }
+  interface Name { String V = DEBUG ? String.valueOf(1) : "a b"; Object I = init("name"); }
+  interface Mark { char V = DEBUG ? (char) Integer.parseInt("7") : 'm'; Object I = init("mark"); }
+  interface Rate { double V = DEBUG ? Math.random() : Double.NaN; Object I = init("rate"); }
+  interface Sum { int V = (DEBUG ? Integer.parseInt("7") : 2) + 1; Object I = init("sum"); }
+  interface Flip { long V = ~(DEBUG ? Long.parseLong("7") : 2L) * 3; Object I = init("flip"); }
+  interface Plain { int[] SIZES = {16, 24}; int V = SIZES.length; Object I = init("plain"); }
+  static Object init(String name) { System.out.println(name); return null; }
   public static void main(String[] args) {
-    System.out.println(Flags.LEVEL);
-    System.out.println(Flags.LOG + Flags.NAME + Flags.MARK + Flags.RATE);
+    System.out.println(Level.V);
+    System.out.println(Log.V);
+    System.out.println(Name.V);
+    System.out.println(Mark.V);
+    System.out.println(Rate.V);
+    System.out.println(Sum.V);
+    System.out.println(Flip.V);
+    System.out.println(Plain.V);
   }
 }
 `)
-	wantText(t, source, "int LEVEL = true ? 0 : (", "Integer) null;", "char MARK = true ? 'm' : (", "Character) null;")
+	wantText(t, source, "int V = true ? 0 : (", "boolean V = true ? false : (", `String V = true ? "a b" : (`,
+		"char V = true ? 'm' : (", "int V = true ? (2 + 1) : (", "int V = SIZES.length;")
 }
 
 // An interface has no static initializer: what its `<clinit>` assigns its
