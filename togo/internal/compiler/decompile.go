@@ -5531,24 +5531,26 @@ func (d *bodyDecompiler) receiverCallee(mnemonic string, target MemberRef, iface
 }
 
 // qualified is the instance a member of owner is reached through, cast to
-// owner where the member is package-private and the instance is of another
-// type: javac names the type of the instance source wrote as the member's
-// owner, and a package-private member is none of a subclass in another
-// package, which may declare one of its own of that name
-// (`((AWTEvent) e).isPosted` on a FocusEvent). A field has no descriptor
-// here.
+// owner where the instance is of another type that may not have the member:
+// javac names the type of the instance source wrote as the member's owner. A
+// private member is none of a subclass, a package-private one none of a
+// subclass in another package, which may declare one of its own of that
+// name (`((AWTEvent) e).isPosted` on a FocusEvent), and a field of any
+// access is hidden by one a class below the owner declares (hidden). A field
+// has no descriptor here.
 func (d *bodyDecompiler) qualified(instance expr, owner, name, descriptor string) expr {
 	typ := typeName(owner, d.scope())
-	if instance.Type == "" || instance.Type == typ || instance.Lambda || !d.packagePrivate(owner, name, descriptor) {
+	if instance.Type == "" || instance.Type == typ || instance.Lambda ||
+		!d.notInherited(owner, name, descriptor) && (descriptor != "" || !d.hidden(d.internalOf(instance.Type), owner, name)) {
 		return instance
 	}
 	return expr{Text: "(" + typ + ") " + at(instance, precUnary), Prec: precUnary, Type: typ}
 }
 
-// packagePrivate reports whether the field (no descriptor) or method of owner,
-// or of the superclass it inherits it from, has no access modifier, as far as
-// the siblings read them.
-func (d *bodyDecompiler) packagePrivate(owner, name, descriptor string) bool {
+// notInherited reports whether the field (no descriptor) or method of owner,
+// or of the superclass it inherits it from, is private or has no access
+// modifier, as far as the siblings read them.
+func (d *bodyDecompiler) notInherited(owner, name, descriptor string) bool {
 	for depth := 0; owner != "" && depth < 64; depth++ {
 		declaring := d.classFile
 		if owner != d.classFile.ThisClass {
@@ -5564,10 +5566,31 @@ func (d *bodyDecompiler) packagePrivate(owner, name, descriptor string) bool {
 		}
 		for _, one := range members {
 			if one.Name == name && (descriptor == "" || one.Descriptor == descriptor) {
-				return one.Flags&(accPublic|accProtected|accPrivate) == 0
+				return one.Flags&(accPublic|accProtected) == 0
 			}
 		}
 		owner = declaring.SuperClass
+	}
+	return false
+}
+
+// hidden reports whether a class from class up to owner, not owner itself,
+// declares a field of the name, which an instance of class then reads
+// instead of owner's, as far as the siblings read them.
+func (d *bodyDecompiler) hidden(class, owner, name string) bool {
+	for depth := 0; class != "" && class != owner && depth < 64; depth++ {
+		declaring := d.classFile
+		if class != d.classFile.ThisClass {
+			read, ok := SiblingClass(d.classFile.Siblings, class)
+			if !ok {
+				return false
+			}
+			declaring = read
+		}
+		if slices.ContainsFunc(declaring.Fields, func(one Member) bool { return one.Name == name }) {
+			return true
+		}
+		class = declaring.SuperClass
 	}
 	return false
 }

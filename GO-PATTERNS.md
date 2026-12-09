@@ -1512,10 +1512,16 @@ javac names the type of the instance source wrote as a member's owner, and a
 package-private member is none of a subclass in another package, which may
 declare one of its own of the name: `((AWTEvent) e).isPosted` on a
 FocusEvent reads AWTEvent's, `e.isPosted` does not compile or reads the
-subclass's. A field or virtual call whose owner (or the superclass it
-inherits the member from, as far as the siblings say) declares it without an
-access modifier is reached through an instance cast to the owner where the
-instance is of another type (`qualified`).
+subclass's. A private member is no subclass's at all, and a field of any
+access is hidden by one of the name a class below the owner declares:
+`((A) b).x` reads A's, `b.x` B's, also where only the decompiled variable is
+of B. A field or virtual call whose owner (or the superclass it inherits the
+member from, as far as the siblings say) declares it private or without an
+access modifier, and a field a class from the instance's up to the owner
+hides (`hidden`), is reached through an instance cast to the owner where the
+instance is of another type (`qualified`). Still open: a member of an
+anonymous class read through a `var`, whose type source cannot name in the
+cast (`((Af$1) o).f`).
 
 The same bar holds for any rule that writes what used to be refused, since
 the bodies it lets through bring every gap they hold into the sweep. A null

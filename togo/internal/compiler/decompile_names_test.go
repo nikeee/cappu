@@ -986,14 +986,26 @@ func TestDecompileRefusesAnAnonymousClassNamingItsOwnType(t *testing.T) {
 // package-private member is none of a subclass in another package, and that
 // subclass may declare one of its own of the name: read through an instance
 // of it, the member is cast to the owner, as source wrote it
-// (`((AWTEvent) e).isPosted` on a FocusEvent).
+// (`((AWTEvent) e).isPosted` on a FocusEvent), also one the owner inherits
+// (Mid's n). So is a private one, of a nested class's subclass, and a field
+// of any access a subclass hides, also where only the decompiled variable is
+// of the subclass.
 func TestDecompileCastsTheInstanceOfAPackagePrivateMember(t *testing.T) {
 	sources := map[string]string{
 		"Ev.java": `package a;
-public class Ev { boolean posted; int n = 1; void copyInto(Ev o) { o.n = n + 10; } }
+public class Ev { boolean posted; int n = 1; protected int p = 1; public int q = 1; void copyInto(Ev o) { o.n = n + 10; } }
+`,
+		"Mid.java": `package a;
+public class Mid extends Ev {}
 `,
 		"Sub.java": `package a.b;
-public class Sub extends a.Ev { public boolean posted = true; }
+public class Sub extends a.Ev { public boolean posted = true; public int p = 2; public int q = 2; }
+`,
+		"Sub3.java": `package a.b;
+public class Sub3 extends a.Mid {}
+`,
+		"Sub4.java": `package a.b;
+public class Sub4 extends Sub {}
 `,
 		"Mgr.java": `package a;
 import a.b.Sub;
@@ -1004,12 +1016,26 @@ public class Mgr {
     ((Ev) s).posted = true;
     ((Ev) s).copyInto(t);
     System.out.println(((Ev) s).posted + " " + s.posted + " " + ((Ev) t).n);
+    ((Ev) s).p = 5;
+    Ev e = new Sub();
+    a.b.Sub3 m = new a.b.Sub3();
+    ((Mid) m).n = 6;
+    PSub ps = new PSub();
+    PSub2 ps2 = new PSub2();
+    Ev e4 = new a.b.Sub4();
+    Ev e5 = new a.b.Sub3();
+    System.out.println(((Ev) s).p + " " + s.p + " " + e.q + " " + ((Mid) m).n + " " + ((Priv) ps).r + " " + ps.r
+        + " " + ((Priv) ps2).r + " " + e4.q + " " + e5.q);
   }
+  static class Priv { private int r = 7; }
+  static class PSub extends Priv { int r = 8; }
+  static class PSub2 extends Priv {}
 }
 `,
 	}
 	for _, flags := range [][]string{nil, {"-g"}} {
 		text := roundTripAll(t, "a.Mgr", sources, flags...)["Mgr"]
-		wantText(t, text, "(Ev) ", ").posted = true", ").copyInto(", ").n)")
+		wantText(t, text, "(Ev) ", ").posted = true", ").copyInto(", ").n)", "(Mid) ", "(Mgr.Priv) ")
+		wantNoText(t, text, ").q)")
 	}
 }
