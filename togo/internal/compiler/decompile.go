@@ -1614,6 +1614,10 @@ func parameterSlots(descriptor string, isStatic bool) []paramSlot {
 	return out
 }
 
+// enclosingChain is an enclosing instance read through javac's fields of
+// them, `this.this$1.this$0`.
+var enclosingChain = regexp.MustCompile(`^this(\.this\$\d+)+$`)
+
 // lambdaOverloaded names the JDK's methods with overloads that take one of two
 // functional interfaces a lambda fits alike: `doPrivileged` takes a
 // PrivilegedAction and a PrivilegedExceptionAction, both `T run()`. Source
@@ -11665,9 +11669,15 @@ func (d *bodyDecompiler) step(
 				case op == "invokespecial" || (op == "getfield" || op == "putfield") && ref.Owner != around:
 					// Through `super`, of the class around's superclass on its
 					// instance: `Outer.super.m()`, `Outer.super.f` - a field the
-					// class around hides with one of its own.
-					if d.stack[first].Text != outer+".this" || ref.Interface {
-						break
+					// class around hides with one of its own. The instance is
+					// `Outer.this`, or in an anonymous class the chain of
+					// enclosing instances that reads it (`this.this$0`). On one
+					// read some other way there is no `super` to write, and the
+					// accessor is not declared in the text.
+					instance := d.stack[first]
+					if instance.Text != outer+".this" && (!enclosingChain.MatchString(instance.Text) || instance.Type != outer) ||
+						ref.Interface {
+						return bail("a `super` access through javac's accessor, on an instance not written as the class around's")
 					}
 					if op != "invokespecial" {
 						return d.accessField(target, op, ref, outer+".super")

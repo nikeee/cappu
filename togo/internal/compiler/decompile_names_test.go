@@ -884,6 +884,12 @@ public class Outer extends p.Base {
       int base() { return Hide.super.count; }
       void reset(int v) { Hide.super.count = v; }
     }
+    int direct() {
+      return new java.util.function.IntSupplier() { public int getAsInt() { return Hide.super.count; } }.getAsInt();
+    }
+    String named() {
+      return new java.util.function.Supplier<String>() { public String get() { return Hide.super.toString().substring(0, 2); } }.get();
+    }
   }
   void more() {
     Runnable r = new Runnable() {
@@ -901,6 +907,7 @@ public class Outer extends p.Base {
     Hide.In in = h.new In();
     in.reset(4);
     System.out.println(in.base() + " " + h.count + " " + i.viaOuter(new Sub()));
+    System.out.println(h.direct() + " " + h.named());
     System.out.println(i.read() + " " + i.sup() + " " + i.setValue(9) + " " + i.setBig(11L) + " "
         + i.lab() + " " + i.relabel("M") + " " + i.tw(5) + " " + o.count);
   }

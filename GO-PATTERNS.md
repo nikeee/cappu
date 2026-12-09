@@ -1494,9 +1494,12 @@ access (`accessor`): a field's is written as such (`accessField`), a
 method's becomes the call of the method itself, its arguments coerced to the
 method's parameters, and a `super` call is `Outer.super.m()` where the
 instance handed over is `Outer.this`, as is a field of the superclass the
-class around hides (`Outer.super.f`). An instance of a narrower type than
-the class around is cast to it, which the accessor took it as: a subclass's
-own field or method would bind instead, and a private member is none of a
+class around hides (`Outer.super.f`), also where an anonymous class reads
+that instance through its enclosing instances (`this.this$1.this$0`,
+`enclosingChain`); a `super` access on an instance read any other way is
+refused, as the accessor is not declared in the text. An instance of another type than the
+class around is cast to it, which the accessor took it as: a subclass's own
+field or method would bind instead, and a private member is none of a
 subclass's (`super.m()` of a private method before Java 11 is
 `((Outer) this).m()`). Anything
 else, an increment (`access$008`), stays a call.
