@@ -608,8 +608,10 @@ func TestDecompileTakesAClassWithAnEnclosingMethodForANestedOne(t *testing.T) {
 // qualified wherever the debug table names such a local, also that of the
 // methods a lambda is written into, and in a top-level class whose name has a
 // `$` - but a blank `static final` is assigned by its simple name, or javac
-// refuses that, and an anonymous class written inline has no name to qualify
-// its own field with, so its body is refused.
+// refuses that, which a local of its name declared before takes, so that
+// body is refused, and an anonymous class written inline has no name to
+// qualify its own field with, so its body is refused. An instance field is
+// assigned through `this` and stays as it is.
 func TestDecompileQualifiesAStaticFieldALocalOfItsNameShadows(t *testing.T) {
 	sources := roundTripWithFlags(t, "Shadow", map[string]string{"Made$1.java": `public class Made$1 {
   static String factory = "m";
@@ -686,8 +688,25 @@ func TestDecompileQualifiesAStaticFieldALocalOfItsNameShadows(t *testing.T) {
       }
     };
   }
+  static class Blank {
+    static final int LIMIT;
+    static {
+      if (System.nanoTime() > 0) {
+        int LIMIT = 4;
+        System.out.println(LIMIT);
+      }
+      LIMIT = 3;
+    }
+  }
+  static Object holder() {
+    return new Object() {
+      int x;
+      void set(int x) { this.x = x; }
+      public String toString() { set(2); return "h" + x; }
+    };
+  }
   public static void main(String[] args) {
-    System.out.println(make(true) + make(false) + hoisted(5) + hoisted(1) + LIMIT);
+    System.out.println(make(true) + make(false) + hoisted(5) + hoisted(1) + LIMIT + holder());
     System.out.println(pattern("t") + pattern(1) + lambda(true) + lambda(false) + nested(true));
     System.out.println(Made$1.make(true) + (anonymous() != null));
   }
@@ -695,7 +714,8 @@ func TestDecompileQualifiesAStaticFieldALocalOfItsNameShadows(t *testing.T) {
 `}, []string{"-g"}, "Made$1")
 	source := sources["Shadow"]
 	wantText(t, source, "factory = Shadow.factory;", "int count;\nShadow.count = n;", "\nLIMIT = 3;",
-		"r = Shadow.s;", "-> Shadow.factory", "a static field of an anonymous class a local of its name shadows")
+		"r = Shadow.s;", "-> Shadow.factory", "a static field of an anonymous class a local of its name shadows",
+		"a blank final a local of its name shadows", "this.x = x;")
 	wantNoText(t, source, "Shadow$1.count")
 	wantText(t, sources["Made$1"], "factory = Made$1.factory;")
 }
