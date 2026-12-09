@@ -5563,6 +5563,13 @@ func (d *bodyDecompiler) anonymousBody(
 	if last > 0 {
 		body = rewritten.String() + body[last:]
 	}
+	// Written where it is created, the class has no name: a body that still
+	// names it by its binary one - a variable of its type, a cast to it - does
+	// not compile.
+	simple := regexp.QuoteMeta(simpleClassName(anonymous.ThisClass))
+	if regexp.MustCompile(`(^|[^\w$])` + simple + `($|[^\w$])`).MatchString(withoutLiterals(body)) {
+		return "", "", nil, bail("an anonymous class whose body names its own type")
+	}
 	if marks := d.classFile.marks; marks != nil {
 		d.noteWritten(classLines(anonymous, marks))
 	}

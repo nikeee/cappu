@@ -953,3 +953,24 @@ public class Outer extends p.Base {
 		wantText(t, text, ".v = ", "Priv.s = ", "Priv.st(\"a\", 5L)", ".twice((String) null)")
 	}
 }
+
+// An anonymous class written where it is created has no name, so a body of
+// it that names its own type - a variable of it, a cast to it - is refused,
+// where its binary name did not compile.
+func TestDecompileRefusesAnAnonymousClassNamingItsOwnType(t *testing.T) {
+	source := roundTrip(t, "Own", `public class Own {
+  static String a() {
+    return new Object() { int n = 3; public String toString() { var self = this; return "m" + self.n; } }.toString();
+  }
+  static String b() {
+    return new Object() { int n = 4; public String toString() { var list = java.util.List.of(this); return "v" + list.get(0).n; } }.toString();
+  }
+  static String c() {
+    return new Object() { int n = 5; public String toString() { return "w" + this.n; } }.toString();
+  }
+  public static void main(String[] args) { System.out.println(c() + (args.length > 0 ? a() + b() : "")); }
+}
+`)
+	wantNoText(t, source, "Own$1", "Own$2")
+	wantText(t, source, "an anonymous class whose body names its own type", `return "w" + this.n;`)
+}
