@@ -1461,11 +1461,24 @@ only the implicit `super()` would stand in for the call.
 
 A body written around a part is held to more than one written whole: the
 refusal it replaces compiled, so it may add no javac error. Gaps the whole
-bodies still have (a local class named by its binary name, javac's accessors,
-a bare lambda where the callee has overloads this file cannot see) would
+bodies still have (a local class named by its binary name, javac's accessors
+that are not a plain access, a bare lambda where the callee has overloads this
+file cannot see) would
 otherwise show up as new errors in the sweep. `writtenInPart` refuses such a
 body whole: one that names anything but the class itself by a `$` name, or
 passes a lambda or method reference without its interface.
+
+A nested class reaches what only the class around it may (a protected member
+of its superclass in another package, its superclass's method through
+`super`, and before Java 11 its private members) through a static method
+javac adds to the class around, `access$000`, which the text leaves out. A
+call of one whose body is one access (the parameters loaded in order, one
+field read or assigned or one method called, the value returned) is that
+access (`accessor`): a field's is written as such (`accessField`), a
+method's becomes the call of the method itself, its arguments coerced to the
+method's parameters and its overloads, and a `super` call is
+`Outer.super.m()` where the instance handed over is `Outer.this`. Anything
+else, an increment (`access$008`), stays a call.
 
 The same bar holds for any rule that writes what used to be refused, since
 the bodies it lets through bring every gap they hold into the sweep. A null

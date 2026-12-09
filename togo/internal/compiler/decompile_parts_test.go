@@ -116,7 +116,8 @@ func TestDecompileRefusesAPartialBodyNamingALocalClass(t *testing.T) {
 
 // javac reaches a protected member of a superclass in another package from an
 // inner class through an accessor it writes, which this file does not declare
-// (#76).
+// (#76). One that reads or assigns the member is written as the access it
+// makes; one that increments it stays a call.
 func TestDecompileRefusesAPartialBodyCallingAnAccessor(t *testing.T) {
 	source := roundTripAll(t, "q.Outer", map[string]string{
 		"Base.java": `package p;
@@ -127,7 +128,7 @@ public class Outer extends p.Base {
   class In {
     int get(int[] a) {
       if (a == null) return -1;
-      int s = buf;
+      int s = buf++;
       for (int x : a) {
         class One { int of() { return 1; } }
         s += new One().of();

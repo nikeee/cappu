@@ -5574,6 +5574,102 @@ func (d *bodyDecompiler) writtenInside(binary string) bool {
 	return strings.HasPrefix(selfOf(d.classFile)+".", around+".")
 }
 
+// accessorName matches the static method javac writes so that a nested class
+// reaches what only the class around it may: a protected member of that
+// class's superclass in another package, its superclass's method through
+// `super`, and before Java 11 its private members.
+var accessorName = regexp.MustCompile(`^access\$\d+$`)
+
+// accessor reads javac's accessor that target calls - a static method of the
+// class around, around - as the instruction it is made of: the parameters
+// loaded in order, then one field read or method called, then its value
+// returned; or a field assigned, the value assigned returned. A private
+// method called with invokespecial, before nestmates, is the invokevirtual
+// source writes; any other invokespecial is a call through `super`. Any other
+// body stays a call, of a method the text does not declare.
+func (d *bodyDecompiler) accessor(target MemberRef) (op string, ref MemberRef, around string, ok bool) {
+	owner, ok := d.classFile, target.Owner == d.classFile.ThisClass
+	if !ok {
+		owner, ok = SiblingClass(d.classFile.Siblings, target.Owner)
+	}
+	if !ok {
+		return "", MemberRef{}, "", false
+	}
+	at := slices.IndexFunc(owner.Methods, func(m Member) bool {
+		return m.Name == target.Name && m.Descriptor == target.Descriptor &&
+			m.Flags&accStatic != 0 && m.Flags&accSynthetic != 0
+	})
+	if at < 0 {
+		return "", MemberRef{}, "", false
+	}
+	code, err := ReadCode(owner.Methods[at], owner.Pool)
+	if err != nil || code == nil {
+		return "", MemberRef{}, "", false
+	}
+	instructions, err := DecodeInstructions(owner, code.Code)
+	if err != nil {
+		return "", MemberRef{}, "", false
+	}
+	slots := parameterSlots(target.Descriptor, true)
+	loaded := 0
+	for loaded < len(slots) && loaded < len(instructions) &&
+		isOneOf(opBase(instructions[loaded].Mnemonic), "ilfda", "load") &&
+		slotOf(instructions[loaded]) == slots[loaded].Slot {
+		loaded++
+	}
+	ops := instructions[loaded:]
+	if loaded != len(slots) || len(ops) < 2 || len(ops) > 3 || !strings.HasSuffix(ops[len(ops)-1].Mnemonic, "return") {
+		return "", MemberRef{}, "", false
+	}
+	access := ops[len(ops)-2]
+	op = access.Mnemonic
+	if ref, ok = PoolMemberRef(owner.Pool, uint16(access.Arg)); !ok || ref.Name == "<init>" {
+		return "", MemberRef{}, "", false
+	}
+	// The receiver, where there is one, is the first parameter, of the class
+	// around; the value assigned the last, duplicated under it.
+	switch {
+	case len(ops) == 3:
+		dup := ops[0].Mnemonic
+		ok = op == "putfield" && len(slots) == 2 && (dup == "dup_x1" || dup == "dup2_x1") ||
+			op == "putstatic" && len(slots) == 1 && (dup == "dup" || dup == "dup2")
+	case op == "getfield":
+		ok = len(slots) == 1
+	case op == "getstatic":
+		ok = len(slots) == 0
+	case op == "invokevirtual" || op == "invokeinterface" || op == "invokestatic":
+	case op == "invokespecial" && ref.Owner == owner.ThisClass:
+		op = "invokevirtual"
+	case op == "invokespecial":
+	default:
+		ok = false
+	}
+	return op, ref, owner.ThisClass, ok
+}
+
+// accessField writes a call of the accessor target as the field access it
+// makes, op of field: a read, or an assignment whose value is the call's.
+func (d *bodyDecompiler) accessField(target MemberRef, op string, field MemberRef) error {
+	args, err := d.callArguments(target.Owner, target.Name, target.Descriptor, false)
+	if err != nil {
+		return err
+	}
+	owner := typeName(field.Owner, d.scope())
+	if op == "getfield" || op == "putfield" {
+		owner = args[0]
+		if !plainName.MatchString(owner) {
+			owner = "(" + owner + ")"
+		}
+	}
+	typ := sourceTypeText(methodReturnType(target.Descriptor), d.scope())
+	if op == "getfield" || op == "getstatic" {
+		d.push(primary(owner+"."+field.Name, typ))
+		return nil
+	}
+	d.push(expr{Text: owner + "." + field.Name + " = " + args[len(args)-1], Prec: precAssign, Type: typ, Effects: true})
+	return nil
+}
+
 // capturedLocal records a variable an anonymous class was handed. Whether it is the
 // effectively final one source captured is only known at the end of the body:
 // two variables of source that share a slot read back as one name, and Java
@@ -11363,12 +11459,38 @@ func (d *bodyDecompiler) step(
 		if target.Name == "<init>" {
 			return d.construct(target)
 		}
+		// A call of javac's accessor is the access it makes: a field's is written
+		// here, a method's is the call of the method from here on.
+		superOf := ""
+		if mnemonic == "invokestatic" && accessorName.MatchString(target.Name) {
+			if op, ref, around, ok := d.accessor(target); ok {
+				switch op {
+				case "getfield", "getstatic", "putfield", "putstatic":
+					return d.accessField(target, op, ref)
+				case "invokespecial":
+					// `Outer.super.m()`: the instance the accessor is handed is the
+					// class around's, whose superclass's method it calls.
+					outer := typeName(around, d.scope())
+					if at := len(d.stack) - len(parameterSlots(ref.Descriptor, true)) - 1; at >= 0 &&
+						d.stack[at].Text == outer+".this" && !ref.Interface {
+						target, mnemonic, superOf = ref, op, outer
+					}
+				default:
+					target, mnemonic = ref, op
+				}
+			}
+		}
 		args, err := d.callArguments(target.Owner, target.Name, target.Descriptor, mnemonic != "invokestatic")
 		if err != nil {
 			return err
 		}
 		callee := ""
-		if mnemonic == "invokestatic" {
+		if superOf != "" {
+			if _, err := d.pop(); err != nil {
+				return err
+			}
+			callee = superOf + ".super." + target.Name
+		} else if mnemonic == "invokestatic" {
 			callee = d.staticCallee(target.Owner, target.Name)
 		} else if callee, err = d.receiverCallee(mnemonic, target.Owner, target.Name, target.Interface); err != nil {
 			return err
@@ -11518,10 +11640,12 @@ func (d *bodyDecompiler) step(
 			return bail("pop2 of two values")
 		}
 		// The value of a call is what is being dropped, not the call itself. Only a
-		// call is a statement in Java, though: a dropped concatenation would have to
-		// keep the calls inside it, and `"a" + f();` is not something to write.
+		// call or an assignment is a statement in Java, though: a dropped
+		// concatenation would have to keep the calls inside it, and `"a" + f();` is
+		// not something to write. An assignment is dropped where an accessor made
+		// it (`access$002(this$0, v)`).
 		if value.Effects {
-			if value.Prec != precPrimary {
+			if value.Prec != precPrimary && value.Prec != precAssign {
 				return bail("a dropped value that is not a statement")
 			}
 			d.emit(value.Text + ";")

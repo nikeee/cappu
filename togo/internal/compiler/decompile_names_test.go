@@ -802,3 +802,88 @@ func TestDecompileReadsTheInstanceOfTheClassAroundOnlyInsideIt(t *testing.T) {
 `}, "Top$1")
 	wantText(t, sources["Top$1"], "Top$1.this.f")
 }
+
+// A nested class reaches what only the class around it may - a protected
+// member of its superclass in another package, the superclass's method
+// through `super` - through a static method javac adds to the class around,
+// `access$000`, which the text does not declare. The call is written as the
+// access it makes, as source wrote it.
+func TestDecompileWritesAnAccessorAsTheAccessItMakes(t *testing.T) {
+	sources := map[string]string{
+		"Base.java": `package p;
+public class Base {
+  protected int count = 3;
+  protected long big = 5L;
+  protected static String label = "L";
+  protected String name() { return "base"; }
+  protected static int twice(int v) { return v * 2; }
+  protected void bump(int by, String why) { count += by; }
+}
+`,
+		"Outer.java": `package q;
+public class Outer extends p.Base {
+  protected String name() { return "outer"; }
+  class Inner {
+    int read() { return count; }
+    String sup() { return Outer.super.name(); }
+    void set(int v) { count = v; }
+    int setValue(int v) { return count = v; }
+    long setBig(long v) { return big = v; }
+    String lab() { return label; }
+    String relabel(String s) { return label = s; }
+    int tw(int v) { return twice(v); }
+    void bp() { bump(2, "x"); }
+  }
+  void more() {
+    Runnable r = new Runnable() {
+      public void run() { count = count + 1; System.out.println(name() + " " + label); }
+    };
+    r.run();
+  }
+  public static void main(String[] args) {
+    Outer o = new Outer();
+    Inner i = o.new Inner();
+    i.set(7);
+    i.bp();
+    o.more();
+    System.out.println(i.read() + " " + i.sup() + " " + i.setValue(9) + " " + i.setBig(11L) + " "
+        + i.lab() + " " + i.relabel("M") + " " + i.tw(5) + " " + o.count);
+  }
+}
+`,
+	}
+	// Before Java 11 javac wrote one for every private member too, the private
+	// method called with invokespecial.
+	private := map[string]string{"Priv.java": `public class Priv {
+  private int v = 4;
+  private static int s = 2;
+  private int twice(int x) { return x * 2; }
+  private String twice(String x) { return x + x; }
+  private static String st(String a, long b) { return a + b; }
+  private String pick(Object o) { return "object"; }
+  private String pick(String s) { return "string"; }
+  class In {
+    int get() { return v + s; }
+    void put(int x) { v = x; s = x + 1; }
+    int call() { return twice(v); }
+    String text() { return twice((String) null); }
+    String sc() { return st("a", 5L); }
+    String pk() { Object o = "x"; return pick(o); }
+  }
+  public static void main(String[] args) {
+    Priv p = new Priv();
+    In i = p.new In();
+    i.put(6);
+    System.out.println(i.get() + " " + i.call() + " " + i.text() + " " + i.sc() + " " + i.pk() + " " + p.v);
+  }
+}
+`}
+	for _, flags := range [][]string{nil, {"-g"}} {
+		text := roundTripAll(t, "q.Outer", sources, flags...)["Outer"]
+		wantNoText(t, text, "access$")
+		wantText(t, text, "Outer.super.name()", "Outer.twice(", ".big = ", "Outer.label = ", ".bump(2, \"x\")")
+		text = roundTripAll(t, "Priv", private, append([]string{"--release", "8"}, flags...)...)["Priv"]
+		wantNoText(t, text, "access$")
+		wantText(t, text, ".v = ", "Priv.s = ", "Priv.st(\"a\", 5L)", ".twice((String) null)")
+	}
+}
