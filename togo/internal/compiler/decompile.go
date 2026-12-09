@@ -12222,9 +12222,10 @@ type initializedField struct {
 }
 
 // initializedFields are the static fields of classFile statements assign and
-// the values, when they are nothing but one assignment of each, in the order
-// the fields are declared: the initializers source wrote, which javac runs in
-// that order. Each statement is a line of the body.
+// the values, when they are nothing but assignments of them, at most one of
+// each, in the order the fields are declared: the initializers source wrote,
+// as javac compiled them, and runs them in that order. Each statement is a
+// line of the body.
 func initializedFields(classFile *ClassFile, statements []stmt) []initializedField {
 	if n := len(statements); n > 0 && statements[n-1].Text == "return;" && statements[n-1].Nested == nil {
 		statements = statements[:n-1]
@@ -12261,9 +12262,32 @@ func initializers(classFile *ClassFile, body []string) map[string]string {
 		if i == len(classFile.initializers)-1 {
 			marked += strings.TrimSuffix(body[len(body)-1], "}")
 		}
-		values[one.name] = marked + one.value
+		value := one.value
+		// javac folds what it can of an initializer - `DEBUG ? f() : 0` is
+		// `0` - and a constant written as the initializer makes the field a
+		// constant variable (JLS 4.12.4), whose reads javac inlines: they no
+		// longer initialize the interface, and what its other initializers do
+		// happens later or not at all. A conditional on `true` whose other arm
+		// is a cast null is no constant expression, and compiles the same.
+		field := classFile.Fields[slices.IndexFunc(classFile.Fields, func(field Member) bool {
+			return field.Name == one.name && field.Flags&accStatic != 0
+		})]
+		bare := castText.ReplaceAllString(value, "")
+		if box, ok := constantBoxes[field.Descriptor]; ok && bare != "null" &&
+			(isConstantText(bare) || noSpaceText.MatchString(bare)) {
+			value = "true ? " + value + " : (" + typeName(box, scopeOf(classFile)) + ") null"
+		}
+		values[one.name] = marked + value
 	}
 	return values
+}
+
+// constantBoxes are the types of a field that may be a constant variable, by
+// descriptor, each with a reference type that may hold its value.
+var constantBoxes = map[string]string{
+	"Z": "java/lang/Boolean", "B": "java/lang/Byte", "C": "java/lang/Character", "S": "java/lang/Short",
+	"I": "java/lang/Integer", "J": "java/lang/Long", "F": "java/lang/Float", "D": "java/lang/Double",
+	"Ljava/lang/String;": "java/lang/String",
 }
 
 // generatedFields are the fields javac writes for itself, and regenerates from

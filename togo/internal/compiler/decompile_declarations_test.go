@@ -192,6 +192,32 @@ public class Marked {
 	wantText(t, source, "record Words(String @Marked.A ... xs) {")
 }
 
+// javac folds an initializer it can - a conditional on a constant, a `&&`
+// with a constant false - into the constant it comes to. Written as the
+// initializer, that constant would make the field a constant variable, whose
+// reads javac inlines: reading it would no longer initialize the interface,
+// and the program would print without "initialized" first.
+func TestDecompileKeepsAFoldedInterfaceFieldNoConstant(t *testing.T) {
+	source := roundTrip(t, "Folded", `public class Folded {
+  interface Flags {
+    boolean DEBUG = false;
+    int LEVEL = DEBUG ? Integer.parseInt("7") : 0;
+    boolean LOG = DEBUG && Boolean.getBoolean("log");
+    String NAME = DEBUG ? String.valueOf(LEVEL) : "-";
+    char MARK = DEBUG ? (char) LEVEL : 'm';
+    double RATE = DEBUG ? Math.random() : Double.NaN;
+    Object INIT = Folded.init();
+  }
+  static Object init() { System.out.println("initialized"); return null; }
+  public static void main(String[] args) {
+    System.out.println(Flags.LEVEL);
+    System.out.println(Flags.LOG + Flags.NAME + Flags.MARK + Flags.RATE);
+  }
+}
+`)
+	wantText(t, source, "int LEVEL = true ? 0 : (", "Integer) null;", "char MARK = true ? 'm' : (", "Character) null;")
+}
+
 // An interface has no static initializer: what its `<clinit>` assigns its
 // fields is written back as their initializers, in the order they are
 // declared - an array, a call, a lambda, an anonymous class, and a field read
