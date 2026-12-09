@@ -25,7 +25,8 @@ import (
 // which classes that package has is more than the class files at hand say.
 
 // writes records that the text of the file holds the body of other too, so
-// that what is in scope there is looked at as well.
+// that what is in scope there is looked at as well, and that other's text sits
+// inside this class's (around).
 func (classFile *ClassFile) writes(other *ClassFile) {
 	other.written, other.around = classFile.written, classFile
 	if classFile.written != nil {

@@ -799,6 +799,19 @@ func TestDecompileReadsTheInstanceOfTheClassAroundOnlyInsideIt(t *testing.T) {
 	}
 	wantNoText(t, got, "Chain.this")
 	compileWithJavacOn(t, filepath.Join(t.TempDir(), "again"), "Chain$Mid", got, classes)
+	// A field read through the field of a class nested in it is not the
+	// instance of Chain either (that class still names itself by the nesting
+	// in the original file, which does not compile).
+	classes, _ = decompileProgram(t, map[string]string{"Chain.java": `public class Chain {
+  int v = 7;
+  class Mid { class Deep { int direct() { return v; } } }
+}
+`})
+	at = filepath.Join(classes, "Chain$Mid.class")
+	if got, err = DecompileWith(readFile(t, at), SiblingsBeside(at, "Chain$Mid")); err != nil {
+		t.Fatal(err)
+	}
+	wantNoText(t, got, "Chain.this")
 	sources := roundTripWith(t, "Run", map[string]string{"Top$1.java": `public class Top$1 {
   int f = 3;
   public class In { public class Deep { public int g() { return f * 2; } } }

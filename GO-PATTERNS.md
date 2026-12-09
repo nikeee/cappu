@@ -1464,10 +1464,19 @@ A body written around a part is held to more than one written whole: the
 refusal it replaces compiled, so it may add no javac error. Gaps the whole
 bodies still have (a local class named by its binary name, javac's accessors
 that are not a plain access, a bare lambda where the callee has overloads this
-file cannot see) would
-otherwise show up as new errors in the sweep. `writtenInPart` refuses such a
+file cannot see) would otherwise show up as new errors in the sweep. `writtenInPart` refuses such a
 body whole: one that names anything but the class itself by a `$` name, or
 passes a lambda or method reference without its interface.
+
+The same bar holds for any rule that writes what used to be refused, since
+the bodies it lets through bring every gap they hold into the sweep. A null
+argument to a method of a call's result is written with the receiver cast to
+its raw class (`ClassFile.rawReceivers`) only in a second pass of a body the
+first pass refused for exactly that, and only when that pass writes the body
+whole and `writtenInPart` lets it through; otherwise the first pass's refusal
+stands. A body the first pass writes is never touched. The cast may name the
+class itself by its binary name, even a local class's: a local class is never
+written inside its method, only in a file of its own under that name.
 
 A nested class reaches what only the class around it may (a protected member
 of its superclass in another package, its superclass's method through
@@ -1487,16 +1496,6 @@ a class decompiled on its own (`Chain$Mid.class`) is inside nothing, the
 classes written in it inside it alone, and a top-level `A$$B` has no
 nesting to read off its name. `Outer.this` is written only inside Outer
 (`writtenInside`).
-
-The same bar holds for any rule that writes what used to be refused, since
-the bodies it lets through bring every gap they hold into the sweep. A null
-argument to a method of a call's result is written with the receiver cast to
-its raw class (`ClassFile.rawReceivers`) only in a second pass of a body the
-first pass refused for exactly that, and only when that pass writes the body
-whole and `writtenInPart` lets it through; otherwise the first pass's refusal
-stands. A body the first pass writes is never touched. The cast may name the
-class itself by its binary name, even a local class's: a local class is never
-written inside its method, only in a file of its own under that name.
 
 ## Line mapping: markers in comments, carried over the formatter
 
