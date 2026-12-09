@@ -587,6 +587,10 @@ func TestJdkClassIsTheJdksPackages(t *testing.T) {
 // to nothing. The try stays, with every clause: around the part alone, around
 // it and a call that throws nothing or something else, a multi-catch, a
 // clause an inner try's rethrow reaches, and nested tries both catching it.
+// Not a part in a handler, which no clause of its own try covers, and not a
+// try whose clause throws what it caught again: javac takes that to throw
+// only what the body can, which the part's throw would widen, so the whole
+// try is cut instead.
 func TestDecompileKeepsTheClausesOfATryAroundAPart(t *testing.T) {
 	source := roundTrip(t, "Thrown", `import java.io.IOException;
 public class Thrown {
@@ -673,11 +677,41 @@ public class Thrown {
     }
     return r;
   }
-  public static void main(String[] args) {
-    System.out.println(only(null) + quiet(-200) + multi(-200) + rethrown(-200) + nested(-200));
+  static int handled(String p) {
+    if (p == null) return -1;
+    int r = 0;
+    try {
+      new java.io.FileInputStream(p).close();
+    } catch (IOException e) {
+      if (p.length() > 2) {
+        class H { int h(String s) { return s.length(); } }
+        r = new H().h(p);
+      }
+      r += 7;
+    }
+    return r;
+  }
+  static int again(String p) throws java.io.FileNotFoundException {
+    if (p == null) return -1;
+    int r = 0;
+    try {
+      if (p.length() > 2) {
+        class A { int a(String s) { return s.length(); } }
+        r = new A().a(p);
+      }
+      new java.io.FileInputStream(p);
+    } catch (IOException e) {
+      r = -207;
+      throw e;
+    }
+    return r;
+  }
+  public static void main(String[] args) throws Exception {
+    System.out.println(only(null) + quiet(-200) + multi(-200) + rethrown(-200) + nested(-200) + handled(null) + again(null));
   }
 }
 `)
 	wantText(t, source, "if (false) throw (IOException) null;", "if (false) throw (Thrown.Base) null;",
-		"if (false) throw (Thrown.Other) null;", "-201;", "-202;", "-203;", "-204;", "-205;", "-206;")
+		"if (false) throw (Thrown.Other) null;", "-201;", "-202;", "-203;", "-204;", "-205;", "-206;", "+= 7;")
+	wantNoText(t, source, "-207;")
 }

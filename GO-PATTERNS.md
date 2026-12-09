@@ -1447,8 +1447,11 @@ one. Deciding whether the rest of the body still throws it takes javac's
 rules (inner tries, rethrows, what several inherited methods declare) over
 classes the file may not see; instead the part throws each class a `try`
 around it catches in an `if (false)`, which javac counts and compiles to
-nothing. The sweep sees these errors only since it runs javac's flow
-analysis in spite of other errors. A
+nothing. Not where a clause throws what it caught again (`throw e;`): javac
+takes that to throw only what the body can (precise rethrow), which the dead
+throw would widen past what the method declares, so the part is refused and
+the try goes whole (`rethrownAround`). The sweep sees these errors only since
+it runs javac's flow analysis in spite of other errors. A
 constructor whose left-out statement holds its `super(...)` is refused whole:
 only the implicit `super()` would stand in for the call.
 

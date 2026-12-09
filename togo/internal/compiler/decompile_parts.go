@@ -78,7 +78,7 @@ func (d *bodyDecompiler) cutAt(at, stop int, kind, reason string) (int, error) {
 		return 0, stands
 	}
 	region, follow, ok := d.cutRegion(at, stop, kind)
-	if !ok || !d.storesStayInside(at, region) || d.caughtAround(region) {
+	if !ok || !d.storesStayInside(at, region) || d.caughtAround(region) || d.rethrownAround(at) {
 		return 0, stands
 	}
 	var instructions []Instruction
@@ -120,7 +120,7 @@ func (d *bodyDecompiler) cutAt(at, stop int, kind, reason string) (int, error) {
 	// threw a checked one only here would catch what nothing in it throws,
 	// and javac refuses that clause (`exception X is never thrown`). A throw
 	// of each class it catches in an `if (false)` counts for javac and
-	// compiles to nothing.
+	// compiles to nothing, so it takes no line of the part.
 	seen := map[string]bool{}
 	for _, try := range d.regions {
 		if !d.activeTries[try] || !try.covers(at) {
@@ -130,7 +130,7 @@ func (d *bodyDecompiler) cutAt(at, stop int, kind, reason string) (int, error) {
 			for _, typ := range c.Types {
 				if !seen[typ] {
 					seen[typ] = true
-					d.emit("if (false) throw (" + typ + ") null;")
+					*d.current = append(*d.current, stmt{Text: "if (false) throw (" + typ + ") null;"})
 				}
 			}
 		}
@@ -478,6 +478,45 @@ var jdkPackages = sync.OnceValue(func() map[string]bool {
 	}
 	return packages
 })
+
+// rethrownAround reports whether a `try` around pc has a clause that throws
+// what it caught again as it is - `catch (IOException e) { ..; throw e; }` -
+// which javac takes to throw only what the body can (JLS 11.2.2): a part's
+// throw of the clause's class would widen that, and the method may not
+// declare it. Any `throw` of the handler's variable in the code it leads to
+// counts, whatever else reuses its slot.
+func (d *bodyDecompiler) rethrownAround(pc int) bool {
+	for _, try := range d.regions {
+		if !d.activeTries[try] || !try.covers(pc) {
+			continue
+		}
+		for _, c := range try.Clauses {
+			handler, ok := d.blocks[c.HandlerPc]
+			if !ok || len(handler.Instructions) == 0 || opBase(handler.Instructions[0].Mnemonic) != "astore" {
+				continue
+			}
+			slot := slotOf(handler.Instructions[0])
+			seen, next := map[int]bool{}, []int{c.HandlerPc}
+			for len(next) > 0 {
+				start := next[0]
+				next = next[1:]
+				if seen[start] {
+					continue
+				}
+				seen[start] = true
+				b := d.blocks[start]
+				for i, one := range b.Instructions {
+					if one.Mnemonic == "athrow" && i > 0 && opBase(b.Instructions[i-1].Mnemonic) == "aload" &&
+						slotOf(b.Instructions[i-1]) == slot {
+						return true
+					}
+				}
+				next = append(next, b.Successors...)
+			}
+		}
+	}
+	return false
+}
 
 // storesStayInside reports whether every value the region stores that is read
 // after it goes to a variable that held one when the region began. The store
