@@ -696,7 +696,8 @@ var madeUpName = regexp.MustCompile(`[\w$.]*\$[\w$.]*`)
 // which of the callee's overloads takes it is javac's choice among overloads
 // this file does not have. `doPrivileged` takes a PrivilegedAction and a
 // PrivilegedExceptionAction, and a lambda fits both: one passed to it is
-// written with its interface (lambdaOverloaded).
+// written with its interface (lambdaOverloaded). One passed in the body of a
+// lambda the body writes counts too.
 func (d *bodyDecompiler) writtenInPart(body []string) error {
 	if d.lambdaArgument {
 		return bail("a lambda passed as it is, in a body written around a part")

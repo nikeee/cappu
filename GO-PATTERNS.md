@@ -1473,10 +1473,11 @@ that are not a plain access, a bare lambda where the callee has overloads this
 file cannot see) would otherwise show up as new errors in the sweep.
 `writtenInPart` refuses such a body whole: one that names anything but the
 class itself by a `$` name, or passes a lambda or method reference without
-its interface. The JDK's methods known to take a lambda in two overloads
-alike (`doPrivileged`: PrivilegedAction and PrivilegedExceptionAction, both
-`T run()`) get it with its interface, raw, wherever it is passed
-(`lambdaOverloaded`): source named it in a cast javac compiles to nothing.
+its interface, also in the body of a lambda it writes. JDK methods that take
+a lambda in two overloads alike (`doPrivileged` and Subject's `doAs`:
+PrivilegedAction and PrivilegedExceptionAction, both `T run()`) get it with
+its interface, raw, wherever it is passed (`lambdaOverloaded`, a list of
+those met, not of all): source named it in a cast javac compiles to nothing.
 
 The same bar holds for any rule that writes what used to be refused, since
 the bodies it lets through bring every gap they hold into the sweep. A null

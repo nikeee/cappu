@@ -148,12 +148,14 @@ public class Outer extends p.Base {
 // Which overload a bare lambda argument binds is javac's choice among the
 // callee's overloads, which this file does not have (#76). Where the JDK's
 // overloads are known to take a lambda alike - doPrivileged takes a
-// PrivilegedAction and a PrivilegedExceptionAction - the lambda is written
-// with its interface, and the body around a part with it.
+// PrivilegedAction and a PrivilegedExceptionAction, as does Subject.doAs -
+// the lambda is written with its interface, and the body around a part with
+// it, unless the lambda's own body passes another one as it is.
 func TestDecompileRefusesAPartialBodyPassingALambda(t *testing.T) {
 	source := roundTrip(t, "Priv", `import java.security.AccessController;
 import java.security.PrivilegedAction;
 import java.util.Optional;
+import javax.security.auth.Subject;
 public class Priv {
   static String prop(String[] keys) {
     if (keys == null) return "-";
@@ -175,16 +177,30 @@ public class Priv {
     return v;
   }
   @SuppressWarnings("removal")
+  static Object nested(String[] keys) {
+    if (keys == null) return "-";
+    Object v = AccessController.doPrivileged((PrivilegedAction<Object>) () -> Optional.of("x").map(s -> s + "!").orElse("?"));
+    for (String k : keys) {
+      class Join { String of(Object a, String b) { return a + b; } }
+      v = new Join().of(v, k);
+    }
+    return v;
+  }
+  @SuppressWarnings("removal")
+  static Object subject() {
+    return Subject.doAs(new Subject(), (PrivilegedAction<Object>) () -> "doas");
+  }
+  @SuppressWarnings("removal")
   static Object block() {
     return AccessController.doPrivileged((PrivilegedAction<Object>) () -> { System.out.print(""); return null; });
   }
   public static void main(String[] args) {
-    System.out.println(args.length > 0 ? prop(null) + named(null) : "-" + block());
+    System.out.println(args.length > 0 ? prop(null) + named(null) + nested(null) : "-" + block() + subject());
   }
 }
 `)
-	if strings.Count(source, "cappu: part not decompiled") != 1 || strings.Count(source, `"cappu: not decompiled"`) != 1 {
-		t.Errorf("want prop refused whole and a part of named:\n%s", source)
+	if strings.Count(source, "cappu: part not decompiled") != 1 || strings.Count(source, `"cappu: not decompiled"`) != 2 {
+		t.Errorf("want prop and nested refused whole and a part of named:\n%s", source)
 	}
 	wantText(t, source, "doPrivileged((PrivilegedAction) () -> System.getProperty", "doPrivileged((PrivilegedAction) () -> {")
 }

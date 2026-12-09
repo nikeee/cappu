@@ -1618,14 +1618,16 @@ func parameterSlots(descriptor string, isStatic bool) []paramSlot {
 // them, `this.this$1.this$0`.
 var enclosingChain = regexp.MustCompile(`^this(\.this\$\d+)+$`)
 
-// lambdaOverloaded names the JDK's methods with overloads that take one of two
+// lambdaOverloaded names JDK methods with overloads that take one of two
 // functional interfaces a lambda fits alike: `doPrivileged` takes a
-// PrivilegedAction and a PrivilegedExceptionAction, both `T run()`. Source
-// named the interface, which javac compiles to nothing; a bare lambda passed
-// to one is ambiguous.
+// PrivilegedAction and a PrivilegedExceptionAction, both `T run()`, and so do
+// Subject's `doAs`. Source named the interface, which javac compiles to
+// nothing; a bare lambda passed to one is ambiguous.
 var lambdaOverloaded = map[string]bool{
 	"java/security/AccessController.doPrivileged":             true,
 	"java/security/AccessController.doPrivilegedWithCombiner": true,
+	"javax/security/auth/Subject.doAs":                        true,
+	"javax/security/auth/Subject.doAsPrivileged":              true,
 }
 
 // signaturePolymorphic names the methods the JVM links against the descriptor
@@ -5055,6 +5057,8 @@ func (d *bodyDecompiler) inlineLambda(body Member, captures, passed []string, yi
 		}
 		return "", err
 	}
+	// A lambda passed as it is in the lambda's body is one this body passes.
+	d.lambdaArgument = d.lambdaArgument || nested.lambdaArgument
 	// A body that assigns to one of its parameters would be assigning to what
 	// the call site handed it, which source cannot write.
 	for _, slot := range slots {
