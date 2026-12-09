@@ -599,8 +599,10 @@ func TestDecompileTakesAClassWithAnEnclosingMethodForANestedOne(t *testing.T) {
 // initializer: `String factory = factory;` reads the local, which javac
 // refuses (`might not have been initialized`), and a declaration hoisted
 // above an assignment of the field takes the assignment. So the field is
-// qualified wherever the debug table names such a local - but a blank
-// `static final` is assigned by its simple name, or javac refuses that.
+// qualified wherever the debug table names such a local, also that of the
+// method a lambda is written into - but a blank `static final` is assigned by
+// its simple name, or javac refuses that, and an anonymous class has no name
+// to qualify its own field with.
 func TestDecompileQualifiesAStaticFieldALocalOfItsNameShadows(t *testing.T) {
 	source := roundTripAll(t, "Shadow", map[string]string{"Shadow.java": `public class Shadow {
   static String factory = "f";
@@ -628,10 +630,43 @@ func TestDecompileQualifiesAStaticFieldALocalOfItsNameShadows(t *testing.T) {
     }
     return count + Shadow.count;
   }
+  static String s = "s";
+  static String pattern(Object o) {
+    String r = s;
+    if (o instanceof String s) {
+      r += s;
+    }
+    return r;
+  }
+  static String lambda(boolean b) {
+    java.util.function.Supplier<String> get = () -> factory;
+    String factory;
+    if (b) {
+      factory = "x";
+    } else {
+      factory = "y";
+    }
+    return get.get() + factory;
+  }
+  static Runnable anonymous() {
+    return new Runnable() {
+      static int count;
+      public void run() {
+        count = 4;
+        System.out.print(count);
+        int count = 5;
+        System.out.print(count);
+      }
+    };
+  }
   public static void main(String[] args) {
     System.out.println(make(true) + make(false) + hoisted(5) + hoisted(1) + LIMIT);
+    System.out.println(pattern("t") + pattern(1) + lambda(true) + lambda(false));
+    anonymous().run();
   }
 }
 `}, "-g")["Shadow"]
-	wantText(t, source, "factory = Shadow.factory;", "int count;\nShadow.count = n;", "\nLIMIT = 3;")
+	wantText(t, source, "factory = Shadow.factory;", "int count;\nShadow.count = n;", "\nLIMIT = 3;",
+		"r = Shadow.s;", "-> Shadow.factory", "count = 4;")
+	wantNoText(t, source, "Shadow$1.count")
 }

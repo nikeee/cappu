@@ -3501,10 +3501,13 @@ type bodyDecompiler struct {
 	typeErasures map[string]string
 	locals       map[int]*local
 	localTable   []localEntry
-	returnType   string
-	isStatic     bool
-	stack        []expr
-	statements   []stmt
+	// outerTable holds the debug tables of the bodies a lambda's is
+	// written into: their locals, hoisted, may be declared around it.
+	outerTable []localEntry
+	returnType string
+	isStatic   bool
+	stack      []expr
+	statements []stmt
 	// sharedIDs numbers the copies a compound assignment's dup made.
 	sharedIDs int
 	// dupIDs numbers the copies a `dup_x1` made.
@@ -4215,9 +4218,11 @@ func (d *bodyDecompiler) capture(run func() error) ([]stmt, error) {
 // what source used, and a blank `static final` can only be *assigned* that way.
 // A local of the same name shadows it, so then the owner has to stay: one
 // declared before this point, or one the debug table names anywhere in the
-// method, whose declaration may be hoisted above (`factory = factory;` read
-// the local it declares). A final field assigned keeps its simple name: source
-// assigned it so, which no local of that name could have shadowed.
+// method or in those a lambda is written into, whose declaration may be
+// hoisted above (`String factory = factory;` reads the local it declares).
+// Not a final field assigned, the only way source can assign it, even where a
+// hoisted local of its name then takes the assignment; and not a field of an
+// anonymous or a local class, which has no name to write.
 func (d *bodyDecompiler) staticRef(owner, name string, assigned bool) string {
 	if owner != d.classFile.ThisClass || d.names[name] {
 		return typeName(owner, d.scope()) + "." + name
@@ -4225,7 +4230,9 @@ func (d *bodyDecompiler) staticRef(owner, name string, assigned bool) string {
 	final := slices.ContainsFunc(d.classFile.Fields, func(field Member) bool {
 		return field.Name == name && field.Flags&accStatic != 0 && field.Flags&accFinal != 0
 	})
-	if (!assigned || !final) && slices.ContainsFunc(d.localTable, func(entry localEntry) bool { return entry.Name == name }) {
+	named := func(entry localEntry) bool { return entry.Name == name }
+	if (!assigned || !final) && writableTypeName(owner) &&
+		(slices.ContainsFunc(d.localTable, named) || slices.ContainsFunc(d.outerTable, named)) {
 		return typeName(owner, d.scope()) + "." + name
 	}
 	return name
@@ -4930,6 +4937,7 @@ func (d *bodyDecompiler) inlineLambda(body Member, captures, passed []string, yi
 		typeErasures: d.typeErasures,
 		locals:       locals,
 		localTable:   localTable,
+		outerTable:   slices.Concat(d.localTable, d.outerTable),
 		returnType:   yields,
 		isStatic:     isStatic,
 		names:        d.names,
