@@ -159,9 +159,9 @@ type expr struct {
 	// Cast is set on a checkcast: stored into a variable that has held only
 	// null, the cast's type is what to try first - a use may still say better.
 	Cast bool
-	// Polymorphic is set on a signature-polymorphic call. Cast as it is, one
-	// that returns Object would be linked as returning the cast's type, so
-	// the cast keeps an `(Object)` between: `(String) (Object) mh.invoke()`.
+	// Polymorphic is set on a signature-polymorphic call declared to return
+	// Object. Cast as it is, it would be linked as returning the cast's type,
+	// so the cast keeps an `(Object)` between: `(String) (Object) mh.invoke()`.
 	Polymorphic bool
 	// Dup marks the two copies a `dup` (`dup_x1` under a receiver) made of a
 	// field's value: the one stored back plus or minus one, and the one left
@@ -4516,13 +4516,17 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 		// written as anything narrower, as a lambda, which has no type of its
 		// own, or as a bare `null`, the call asks for another method type, and
 		// invokeExact throws WrongMethodTypeException. So an argument is cast
-		// unless its type is the one named, and not a guess.
-		if _, ok := signaturePolymorphic[owner+"."+name]; ok && !primitiveTypeNames[target] {
+		// unless it is sure to have the type named: a variable declared so, a
+		// cast and a string. A call or a field may be of a type variable,
+		// erased here and inferred by javac, and javac types a conditional
+		// Object. An anonymous class has no name to cast to, and its `new`
+		// is of its own type already.
+		if _, ok := signaturePolymorphic[owner+"."+name]; ok && !primitiveTypeNames[target] && writableTypeName(target) {
 			typ := sourceTypeText(target, d.scope())
 			held, named := d.byName[value.Text]
-			exact := value.Type == typ && text == value.Text && text != "null" && !value.Lambda &&
-				!value.Untyped && (!named || held.Authoritative)
-			if !exact && !strings.HasPrefix(text, "("+typ+") ") {
+			exact := value.Type == typ && text == value.Text &&
+				(named && held.Authoritative || value.Cast || stringText.MatchString(text))
+			if !exact {
 				operand := at(value, precUnary)
 				if text != value.Text {
 					operand = "(" + text + ")"
@@ -11246,10 +11250,10 @@ func (d *bodyDecompiler) step(
 			return nil
 		}
 		prec := precPrimary
-		// A signature-polymorphic method is declared to return Object and takes
-		// Object...; the descriptor at the call site is the one source asked
-		// for, with a cast where the value is not an Object. Without that cast
-		// the call does not even compile where the value is used.
+		// A signature-polymorphic method declared to return Object takes the
+		// return type of the descriptor at the call site from the cast around
+		// it, where the value is not an Object. Without that cast the call
+		// does not even compile where the value is used.
 		polymorphic := signaturePolymorphic[target.Owner+"."+target.Name]
 		if polymorphic && typ != "java.lang.Object" {
 			text = "(" + typ + ") " + text

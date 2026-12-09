@@ -6661,11 +6661,12 @@ public class LibraryArguments {
 // A signature-polymorphic call is linked against the descriptor its call
 // site writes, which javac takes from the static type of each argument and
 // from the cast around the call: an argument passed as a supertype keeps that
-// type, a lambda the interface it was cast to, and a value cast first to
-// Object and then to its type keeps the Object. Lost, the program still
-// compiles, but invokeExact and an exact VarHandle throw
-// WrongMethodTypeException. With and without the debug table: without it a
-// local declared Object is declared as what was stored in it.
+// type, as does a call of a generic method and a conditional, a lambda the
+// interface it was cast to, and a value cast first to Object and then to its
+// type keeps the Object. Lost, the program still compiles, but invokeExact
+// and an exact VarHandle throw WrongMethodTypeException. An anonymous class
+// is passed as it is: its type has no name. With and without the debug table:
+// without it a local declared Object is declared as what was stored in it.
 func TestDecompileKeepsTheDescriptorOfASignaturePolymorphicCall(t *testing.T) {
 	const source = `import java.lang.invoke.*;
 public class Exact {
@@ -6690,6 +6691,12 @@ public class Exact {
     System.out.println((String) run.invokeExact((Runnable) () -> {}));
     f.set((Object) s);
     System.out.println(f.compareAndSet((Object) s, (Object) "c") + " " + field);
+    boolean flag = args.length == 0;
+    CharSequence c1 = "c1", c2 = "c2";
+    System.out.println((String) id.invokeExact((Object) java.util.List.of("g").get(0)));
+    System.out.println((String) cs.invokeExact((CharSequence) (flag ? c1 : c2)));
+    System.out.println((String) cs.invokeExact((CharSequence) ((CharSequence) obj() == null ? "a" : "b")));
+    System.out.println((String) id.invoke(new Object() { public String toString() { return "anon"; } }));
   }
 }
 `
