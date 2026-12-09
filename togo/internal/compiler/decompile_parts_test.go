@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -1021,17 +1022,67 @@ public class Thrown {
 // A local interface holding a constant - a holder javac initializes lazily -
 // is declared in the method, which this phase does not restore: the body
 // reading it is refused, not written with the binary name nothing resolves.
+// So is one reading a class declared in it or in an anonymous class, or
+// calling a local record's or enum's static method. A top-level class named
+// like a local one is none. A local class decompiled on its own would name
+// its own members by the binary name too.
 func TestDecompileRefusesABodyReadingALocalInterface(t *testing.T) {
 	source := roundTrip(t, "Lazy", `public class Lazy {
   static String get() {
     interface Holder { String VALUE = String.valueOf(System.nanoTime() > 0); }
     return Holder.VALUE;
   }
+  static int boxed() {
+    interface Outer { class Box { static final String V = String.valueOf(System.nanoTime() > 0); } }
+    return Outer.Box.V.length();
+  }
+  static int twice() {
+    record R(int x) { static int twice(int y) { return y * 2; } }
+    return R.twice(21);
+  }
+  static int count() {
+    enum C { A, B }
+    return C.values().length;
+  }
+  static int anon() {
+    Object o = new Object() {
+      class In { static final String W = String.valueOf(System.nanoTime() > 0); }
+      public String toString() { return In.W; }
+    };
+    return o.toString().length();
+  }
   public static void main(String[] args) {
-    System.out.println(args.length > 0 ? get() : "-");
+    System.out.println(args.length > 0 ? get() + boxed() + twice() + count() + anon() : "-");
   }
 }
 `)
-	wantRefusedWhole(t, source, 1)
-	wantNoText(t, source, "Lazy$1Holder")
+	wantRefusedWhole(t, source, 5)
+	wantNoText(t, source, "Lazy$1")
+	classes, _ := decompileProgram(t, map[string]string{
+		"Use.java":    "public class Use { static int top() { return Top$1B.X + Top$1B.x(); } }\n",
+		"Top$1B.java": "public class Top$1B { public static final int X = Integer.parseInt(\"3\"); public static int x() { return 4; } }\n",
+		"Lz.java": `public class Lz {
+  static int held() {
+    class Holder2 {
+      static class Box { static final String V = String.valueOf(System.nanoTime() > 0); }
+      static int len() { return Box.V.length(); }
+    }
+    return Holder2.len();
+  }
+}
+`,
+	})
+	at := filepath.Join(classes, "Use.class")
+	text, err := DecompileWith(readFile(t, at), SiblingsBeside(at, "Use"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, text, "Top$1B.X + Top$1B.x()")
+	compileWithJavacOn(t, filepath.Join(t.TempDir(), "again"), "Use", text, classes)
+	at = filepath.Join(classes, "Lz$1Holder2.class")
+	if text, err = DecompileWith(readFile(t, at), SiblingsBeside(at, "Lz$1Holder2")); err != nil {
+		t.Fatal(err)
+	}
+	wantRefusedWhole(t, text, 1)
+	compileWithJavacOn(t, filepath.Join(t.TempDir(), "again"), "Lz$1Holder2", text, classes)
 }

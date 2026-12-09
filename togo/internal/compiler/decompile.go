@@ -4267,13 +4267,7 @@ func (d *bodyDecompiler) capture(run func() error) ([]stmt, error) {
 func (d *bodyDecompiler) staticRef(owner, name string, assigned bool) (string, error) {
 	qualified := typeName(owner, d.scope()) + "." + name
 	if owner != d.classFile.ThisClass {
-		// A local class - a local interface holding a constant, for one - is
-		// declared in the method, a declaration this phase does not restore;
-		// its binary name resolves to nothing. Not an anonymous one, javac's
-		// own (`Outer$1.$SwitchMap$...`).
-		tail := owner[strings.LastIndexByte(owner, '$')+1:]
-		if _, named := sourceTypeName(strings.ReplaceAll(owner, "/", "."), d.scope()); !named &&
-			tail != "" && tail[0] >= '0' && tail[0] <= '9' && strings.Trim(tail, "0123456789") != "" {
+		if d.inLocalClass(owner) {
 			return "", bail("a static member of a local class")
 		}
 		return qualified, nil
@@ -5132,7 +5126,11 @@ func (d *bodyDecompiler) lambda(siteDescriptor string, bootstrap BootstrapMethod
 		if len(passed) != implParams {
 			return bail("a lambda that binds differently")
 		}
-		call = d.staticCallee(target.Owner, target.Name) + "(" + strings.Join(passed, ", ") + ")"
+		callee, err := d.staticCallee(target.Owner, target.Name)
+		if err != nil {
+			return err
+		}
+		call = callee + "(" + strings.Join(passed, ", ") + ")"
 	case 8: // REF_newInvokeSpecial
 		if len(passed) != implParams {
 			return bail("a lambda that binds differently")
@@ -5449,11 +5447,36 @@ func (d *bodyDecompiler) concat(siteDescriptor string, bootstrap BootstrapMethod
 
 // staticCallee names a static call: unqualified when it is this class's own
 // method.
-func (d *bodyDecompiler) staticCallee(owner, name string) string {
+func (d *bodyDecompiler) staticCallee(owner, name string) (string, error) {
 	if owner == d.classFile.ThisClass {
-		return name
+		return name, nil
 	}
-	return typeName(owner, d.scope()) + "." + name
+	if d.inLocalClass(owner) {
+		return "", bail("a static method of a local class")
+	}
+	return typeName(owner, d.scope()) + "." + name, nil
+}
+
+// inLocalClass reports whether owner is a local class - a local interface
+// holding a constant, for one - or a class declared in a local or an
+// anonymous one, as this file's InnerClasses says (innerClasses). Its
+// declaration is in a method, one this phase does not restore, and its
+// binary name resolves to nothing - also in a local class decompiled on its
+// own, which writes its members by it. Not an anonymous class itself,
+// javac's own (`Outer$1.$SwitchMap$...`).
+func (d *bodyDecompiler) inLocalClass(owner string) bool {
+	nested := innerClasses(d.classFile)
+	for class, depth := owner, 0; depth < 64; depth++ {
+		entry, ok := nested[class]
+		switch {
+		case !ok:
+			return false
+		case entry.outer == "":
+			return entry.named || class != owner
+		}
+		class = entry.outer
+	}
+	return false
 }
 
 // receiverCallee names an instance call, with the receiver the bytecode pushed
@@ -12045,7 +12068,9 @@ func (d *bodyDecompiler) step(
 			}
 			callee = superOf + ".super." + target.Name
 		} else if mnemonic == "invokestatic" {
-			callee = d.staticCallee(target.Owner, target.Name)
+			if callee, err = d.staticCallee(target.Owner, target.Name); err != nil {
+				return err
+			}
 		} else if callee, err = d.receiverCallee(mnemonic, target, target.Interface); err != nil {
 			return err
 		}

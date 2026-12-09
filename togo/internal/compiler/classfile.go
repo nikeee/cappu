@@ -706,6 +706,42 @@ func InnerClassFlags(classFile *ClassFile) map[string]uint16 {
 	return flags
 }
 
+// innerClass is what InnerClasses (JVMS 4.7.6) says of a nested class: the
+// class it is a member of, none for a local or an anonymous class, and
+// whether it has a name, which an anonymous class has not.
+type innerClass struct {
+	outer string
+	named bool
+}
+
+// innerClasses reports every nested class this file names, by binary name,
+// from its InnerClasses attribute: javac lists each with the classes around
+// it.
+func innerClasses(classFile *ClassFile) map[string]innerClass {
+	out := map[string]innerClass{}
+	attribute, ok := FindAttribute(classFile.Attributes, "InnerClasses")
+	if !ok {
+		return out
+	}
+	c := &cursor{b: attribute.Bytes}
+	count, err := c.u2()
+	if err != nil {
+		return out
+	}
+	for i := 0; i < int(count); i++ {
+		var entry [4]uint16 // the class, its outer class, its name, its flags
+		for j := range entry {
+			if entry[j], err = c.u2(); err != nil {
+				return out
+			}
+		}
+		if inner := PoolClassName(classFile.Pool, entry[0]); inner != "" {
+			out[inner] = innerClass{outer: PoolClassName(classFile.Pool, entry[1]), named: entry[2] != 0}
+		}
+	}
+	return out
+}
+
 // PermittedSubclasses reports the types a sealed class or interface permits,
 // from its PermittedSubclasses attribute (JVMS 4.7.31), in the order the
 // attribute lists them - which is the order source wrote the `permits` clause.
