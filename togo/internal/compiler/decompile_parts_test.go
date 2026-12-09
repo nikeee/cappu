@@ -151,7 +151,8 @@ public class Outer extends p.Base {
 // PrivilegedAction and a PrivilegedExceptionAction, as does Subject.doAs -
 // the lambda is written with its interface, and the body around a part with
 // it, unless the lambda's own body passes another one as it is, or a method
-// of an anonymous class the body writes does.
+// of an anonymous class the body writes does - one that is written: a method
+// refused whole passes nothing.
 func TestDecompileRefusesAPartialBodyPassingALambda(t *testing.T) {
 	source := roundTrip(t, "Priv", `import java.security.AccessController;
 import java.security.PrivilegedAction;
@@ -199,6 +200,25 @@ public class Priv {
     }
     return v;
   }
+  static Object whole(String[] keys) throws Exception {
+    if (keys == null) return "-";
+    java.util.concurrent.Callable<Object> c = new java.util.concurrent.Callable<Object>() {
+      public Object call() {
+        Object v = Optional.of("x").map(s -> s + "!").orElse("?");
+        for (String k : keys) {
+          class Join { String of(Object a, String b) { return a + b; } }
+          v = new Join().of(v, k);
+        }
+        return v;
+      }
+    };
+    Object v = c.call();
+    for (String k : keys) {
+      class Join2 { String of(Object a, String b) { return a + b; } }
+      v = new Join2().of(v, k);
+    }
+    return v;
+  }
   static Object callable() throws Exception {
     return java.util.concurrent.Executors.callable((PrivilegedAction<Object>) () -> "c").call();
   }
@@ -211,13 +231,13 @@ public class Priv {
     return AccessController.doPrivileged((PrivilegedAction<Object>) () -> { System.out.print(""); return null; });
   }
   public static void main(String[] args) throws Exception {
-    System.out.println(args.length > 0 ? prop(null) + named(null) + nested(null) + anon(null) : "-" + block() + subject()
+    System.out.println(args.length > 0 ? prop(null) + named(null) + nested(null) + anon(null) + whole(null) : "-" + block() + subject()
         + callable());
   }
 }
 `)
-	if strings.Count(source, "cappu: part not decompiled") != 1 || strings.Count(source, `"cappu: not decompiled"`) != 3 {
-		t.Errorf("want prop, nested and anon refused whole and a part of named:\n%s", source)
+	if strings.Count(source, "cappu: part not decompiled") != 2 || strings.Count(source, `"cappu: not decompiled"`) != 4 {
+		t.Errorf("want prop, nested, anon and whole's call refused whole and a part of named and whole:\n%s", source)
 	}
 	wantText(t, source, "doPrivileged((PrivilegedAction) () -> System.getProperty", "doPrivileged((PrivilegedAction) () -> {",
 		"callable((PrivilegedAction) () -> ")
@@ -650,7 +670,8 @@ func TestJdkClassIsTheJdksPackages(t *testing.T) {
 // that is thrown, the try stays - not for a class that is a Throwable and no
 // Exception, which `throws Exception` does not cover. A lambda or an
 // anonymous class the variable is handed to may throw it as precisely, and
-// cuts the try too; a concatenation or a constructor of another class does not.
+// cuts the try too; a concatenation, a constructor of another class or a
+// lambda made after it that does not take it does not.
 func TestDecompileKeepsTheClausesOfATryAroundAPart(t *testing.T) {
 	source := roundTrip(t, "Thrown", `import java.io.IOException;
 public class Thrown {

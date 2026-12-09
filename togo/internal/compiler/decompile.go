@@ -12977,12 +12977,14 @@ func decompileBody(
 			}
 		}
 	}
-	classFile.passesLambda = classFile.passesLambda || d.lambdaArgument
 	if len(cuts) > 0 || classFile.rawReceivers {
 		if err := d.writtenInPart(body); err != nil {
 			return nil, nil, "", err
 		}
 	}
+	// Only a body that is written passes what it passes: one refused whole
+	// after all has no lambda in the text.
+	classFile.passesLambda = classFile.passesLambda || d.lambdaArgument
 	// An interface declares no static initializer, only its fields'.
 	if method.Name == "<clinit>" && classFile.Flags&accInterface != 0 {
 		classFile.initializers = initializedFields(classFile, d.statements)

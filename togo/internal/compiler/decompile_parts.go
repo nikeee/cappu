@@ -702,8 +702,8 @@ var madeUpName = regexp.MustCompile(`[\w$.]*\$[\w$.]*`)
 // this file does not have. `doPrivileged` takes a PrivilegedAction and a
 // PrivilegedExceptionAction, and a lambda fits both: one passed to it is
 // written with its interface (lambdaOverloaded). One passed in the body of a
-// lambda the body writes counts too, and in a method of an anonymous class it
-// writes (passesLambda).
+// lambda the body writes counts too, and in an anonymous class it writes, in
+// a method, an initializer or a class of its own (passesLambda).
 func (d *bodyDecompiler) writtenInPart(body []string) error {
 	if d.lambdaArgument {
 		return bail("a lambda passed as it is, in a body written around a part")
