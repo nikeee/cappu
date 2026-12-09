@@ -1470,7 +1470,9 @@ A body written around a part is held to more than one written whole: the
 refusal it replaces compiled, so it may add no javac error. Gaps the whole
 bodies still have (a local class named by its binary name, javac's accessors
 that are not a plain access, a bare lambda where the callee has overloads this
-file cannot see) would otherwise show up as new errors in the sweep.
+file cannot see) would otherwise show up as new errors in the sweep. (A
+body reading a static field of a local class, a local interface holding a
+constant, is refused whole, as one making a local class is.)
 `writtenInPart` refuses such a body whole: one that names anything but the
 class itself by a `$` name, or passes a lambda or method reference without
 its interface, also in the body of a lambda it writes. JDK methods that take

@@ -4266,6 +4266,15 @@ func (d *bodyDecompiler) capture(run func() error) ([]stmt, error) {
 func (d *bodyDecompiler) staticRef(owner, name string, assigned bool) (string, error) {
 	qualified := typeName(owner, d.scope()) + "." + name
 	if owner != d.classFile.ThisClass {
+		// A local class - a local interface holding a constant, for one - is
+		// declared in the method, a declaration this phase does not restore;
+		// its binary name resolves to nothing. Not an anonymous one, javac's
+		// own (`Outer$1.$SwitchMap$...`).
+		tail := owner[strings.LastIndexByte(owner, '$')+1:]
+		if _, named := sourceTypeName(strings.ReplaceAll(owner, "/", "."), d.scope()); !named &&
+			tail != "" && tail[0] >= '0' && tail[0] <= '9' && strings.Trim(tail, "0123456789") != "" {
+			return "", bail("a static member of a local class")
+		}
 		return qualified, nil
 	}
 	named := func(entry localEntry) bool { return entry.Name == name }

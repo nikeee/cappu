@@ -961,3 +961,21 @@ public class Thrown {
 		"-208;", "-210;", "-211;", "-213;", "-214;", "-215;", "-218;", "-219;", "-220;")
 	wantNoText(t, source, "-207;", "-209;", "-212;", "-216;", "-217;")
 }
+
+// A local interface holding a constant - a holder javac initializes lazily -
+// is declared in the method, which this phase does not restore: the body
+// reading it is refused, not written with the binary name nothing resolves.
+func TestDecompileRefusesABodyReadingALocalInterface(t *testing.T) {
+	source := roundTrip(t, "Lazy", `public class Lazy {
+  static String get() {
+    interface Holder { String VALUE = String.valueOf(System.nanoTime() > 0); }
+    return Holder.VALUE;
+  }
+  public static void main(String[] args) {
+    System.out.println(args.length > 0 ? get() : "-");
+  }
+}
+`)
+	wantRefusedWhole(t, source, 1)
+	wantNoText(t, source, "Lazy$1Holder")
+}
