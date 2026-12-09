@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"bytes"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -1022,10 +1023,11 @@ public class Thrown {
 // A local interface holding a constant - a holder javac initializes lazily -
 // is declared in the method, which this phase does not restore: the body
 // reading it is refused, not written with the binary name nothing resolves.
-// So is one reading a class declared in it or in an anonymous class, or
-// calling a local record's or enum's static method. A top-level class named
-// like a local one is none. A local class decompiled on its own would name
-// its own members by the binary name too.
+// So is one reading a class declared in it or in an anonymous class, making
+// one, or calling a local record's or enum's static method, also as a method
+// reference. A top-level class named like a local one is none. A local class
+// decompiled on its own would name its own members by the binary name too. A
+// file stripped of its InnerClasses tells a local class by its name.
 func TestDecompileRefusesABodyReadingALocalInterface(t *testing.T) {
 	source := roundTrip(t, "Lazy", `public class Lazy {
   static String get() {
@@ -1051,12 +1053,20 @@ func TestDecompileRefusesABodyReadingALocalInterface(t *testing.T) {
     };
     return o.toString().length();
   }
+  static java.util.function.IntUnaryOperator ref() {
+    record R2(int x) { static int twice(int y) { return y * 2; } }
+    return R2::twice;
+  }
+  static int made() {
+    class Holder3 { static class Box3 { int v = 3; } }
+    return new Holder3.Box3().v;
+  }
   public static void main(String[] args) {
-    System.out.println(args.length > 0 ? get() + boxed() + twice() + count() + anon() : "-");
+    System.out.println(args.length > 0 ? get() + boxed() + twice() + count() + anon() + ref().applyAsInt(1) + made() : "-");
   }
 }
 `)
-	wantRefusedWhole(t, source, 5)
+	wantRefusedWhole(t, source, 7)
 	wantNoText(t, source, "Lazy$1")
 	classes, _ := decompileProgram(t, map[string]string{
 		"Use.java":    "public class Use { static int top() { return Top$1B.X + Top$1B.x(); } }\n",
@@ -1079,6 +1089,13 @@ func TestDecompileRefusesABodyReadingALocalInterface(t *testing.T) {
 	}
 	wantText(t, text, "Top$1B.X + Top$1B.x()")
 	compileWithJavacOn(t, filepath.Join(t.TempDir(), "again"), "Use", text, classes)
+	at = filepath.Join(classes, "Lz.class")
+	stripped := bytes.ReplaceAll(readFile(t, at), []byte("InnerClasses"), []byte("InnerClassez"))
+	if text, err = DecompileWith(stripped, SiblingsBeside(at, "Lz")); err != nil {
+		t.Fatal(err)
+	}
+	wantRefusedWhole(t, text, 1)
+	wantNoText(t, text, "Lz$1Holder2.len()")
 	at = filepath.Join(classes, "Lz$1Holder2.class")
 	if text, err = DecompileWith(readFile(t, at), SiblingsBeside(at, "Lz$1Holder2")); err != nil {
 		t.Fatal(err)

@@ -988,9 +988,11 @@ func TestDecompileRefusesAnAnonymousClassNamingItsOwnType(t *testing.T) {
 // of it, the member is cast to the owner, as source wrote it
 // (`((AWTEvent) e).isPosted` on a FocusEvent), also one the owner inherits
 // (Mid's n). So is a private one, of a nested class's subclass, and a field
-// of any access a subclass hides, also where only the decompiled variable is
-// of the subclass.
-func TestDecompileCastsTheInstanceOfAPackagePrivateMember(t *testing.T) {
+// of any access a subclass or an interface it implements hides, also where
+// only the decompiled variable is of the subclass. Of the superclass, the
+// field is `super.p`, a protected one of another package too; of an
+// anonymous class, which source cannot name, it is read off the `new`.
+func TestDecompileCastsTheInstanceToTheOwnerOfAMember(t *testing.T) {
 	sources := map[string]string{
 		"Ev.java": `package a;
 public class Ev { boolean posted; int n = 1; protected int p = 1; public int q = 1; void copyInto(Ev o) { o.n = n + 10; } }
@@ -999,7 +1001,10 @@ public class Ev { boolean posted; int n = 1; protected int p = 1; public int q =
 public class Mid extends Ev {}
 `,
 		"Sub.java": `package a.b;
-public class Sub extends a.Ev { public boolean posted = true; public int p = 2; public int q = 2; }
+public class Sub extends a.Ev {
+  public boolean posted = true; public int p = 2; public int q = 2;
+  public int both() { return super.p * 10 + p; }
+}
 `,
 		"Sub3.java": `package a.b;
 public class Sub3 extends a.Mid {}
@@ -1026,7 +1031,13 @@ public class Mgr {
     Ev e5 = new a.b.Sub3();
     System.out.println(((Ev) s).p + " " + s.p + " " + e.q + " " + ((Mid) m).n + " " + ((Priv) ps).r + " " + ps.r
         + " " + ((Priv) ps2).r + " " + e4.q + " " + e5.q);
+    Sub5 s5 = new Sub5();
+    System.out.println(s.both() + " " + ((Ev5) s5).k + " " + new Object() { private int f = 3; }.f
+        + new Object() { private int m() { return 4; } }.m() + new Object() { int g = 5; }.g);
   }
+  static class Ev5 { public int k = 1; }
+  interface I5 { int k = 3; }
+  static class Sub5 extends Ev5 implements I5 {}
   static class Priv { private int r = 7; }
   static class PSub extends Priv { int r = 8; }
   static class PSub2 extends Priv {}

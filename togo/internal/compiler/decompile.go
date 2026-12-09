@@ -5531,8 +5531,15 @@ func (d *bodyDecompiler) staticCallee(owner, name string) (string, error) {
 // declaration is in a method, one this phase does not restore, and its
 // binary name resolves to nothing - also in a local class decompiled on its
 // own, which writes its members by it. Not an anonymous class itself,
-// javac's own (`Outer$1.$SwitchMap$...`).
+// javac's own (`Outer$1.$SwitchMap$...`). A file stripped of its
+// InnerClasses leaves only the name to go by: digits and then a name after
+// the last `$`, which the scope does not name.
 func (d *bodyDecompiler) inLocalClass(owner string) bool {
+	if _, listed := FindAttribute(d.classFile.Attributes, "InnerClasses"); !listed {
+		tail := owner[strings.LastIndexByte(owner, '$')+1:]
+		_, named := sourceTypeName(strings.ReplaceAll(owner, "/", "."), d.scope())
+		return !named && tail != "" && tail[0] >= '0' && tail[0] <= '9' && strings.Trim(tail, "0123456789") != ""
+	}
 	nested := innerClasses(d.classFile)
 	for class, depth := owner, 0; depth < 64; depth++ {
 		entry, ok := nested[class]
@@ -5604,21 +5611,30 @@ func (d *bodyDecompiler) receiverCallee(mnemonic string, target MemberRef, iface
 // private member is none of a subclass, a package-private one none of a
 // subclass in another package, which may declare one of its own of that
 // name (`((AWTEvent) e).isPosted` on a FocusEvent), and a field of any
-// access is hidden by one a class below the owner declares (hidden). A field
-// has no descriptor here.
+// access is hidden by one a class below the owner or an interface it
+// implements declares (hidden). A field has no descriptor here. Of this
+// class's superclass, the field is `super.f`, which reaches a protected one
+// of another package too; an owner source cannot name, an anonymous class,
+// gets no cast.
 func (d *bodyDecompiler) qualified(instance expr, owner, name, descriptor string) expr {
 	typ := typeName(owner, d.scope())
 	if instance.Type == "" || instance.Type == typ || instance.Lambda ||
-		!d.notInherited(owner, name, descriptor) && (descriptor != "" || !d.hidden(d.internalOf(instance.Type), owner, name)) {
+		!d.privateOrPackage(owner, name, descriptor) && (descriptor != "" || !d.hidden(d.internalOf(instance.Type), owner, name)) {
+		return instance
+	}
+	if descriptor == "" && instance.Text == "this" && owner == d.classFile.SuperClass {
+		return expr{Text: "super", Prec: precPrimary, Type: typ}
+	}
+	if _, named := sourceTypeName(strings.ReplaceAll(owner, "/", "."), d.scope()); !named {
 		return instance
 	}
 	return expr{Text: "(" + typ + ") " + at(instance, precUnary), Prec: precUnary, Type: typ}
 }
 
-// notInherited reports whether the field (no descriptor) or method of owner,
-// or of the superclass it inherits it from, is private or has no access
-// modifier, as far as the siblings read them.
-func (d *bodyDecompiler) notInherited(owner, name, descriptor string) bool {
+// privateOrPackage reports whether the field (no descriptor) or method of
+// owner, or of the superclass it inherits it from, is private or has no
+// access modifier, as far as the siblings read them.
+func (d *bodyDecompiler) privateOrPackage(owner, name, descriptor string) bool {
 	for depth := 0; owner != "" && depth < 64; depth++ {
 		declaring := d.classFile
 		if owner != d.classFile.ThisClass {
@@ -5643,20 +5659,41 @@ func (d *bodyDecompiler) notInherited(owner, name, descriptor string) bool {
 }
 
 // hidden reports whether a class from class up to owner, not owner itself,
-// declares a field of the name, which an instance of class then reads
-// instead of owner's, as far as the siblings read them.
+// or an interface one of those implements declares a field of the name,
+// which an instance of class then reads instead of owner's or finds
+// ambiguous, as far as the siblings read them.
 func (d *bodyDecompiler) hidden(class, owner, name string) bool {
-	for depth := 0; class != "" && class != owner && depth < 64; depth++ {
-		declaring := d.classFile
-		if class != d.classFile.ThisClass {
-			read, ok := SiblingClass(d.classFile.Siblings, class)
-			if !ok {
-				return false
-			}
-			declaring = read
+	read := func(class string) (*ClassFile, bool) {
+		if class == d.classFile.ThisClass {
+			return d.classFile, true
 		}
-		if slices.ContainsFunc(declaring.Fields, func(one Member) bool { return one.Name == name }) {
+		return SiblingClass(d.classFile.Siblings, class)
+	}
+	declares := func(one *ClassFile) bool {
+		return slices.ContainsFunc(one.Fields, func(field Member) bool { return field.Name == name })
+	}
+	for depth := 0; class != "" && class != owner && depth < 64; depth++ {
+		declaring, ok := read(class)
+		if !ok {
+			return false
+		}
+		if declares(declaring) {
 			return true
+		}
+		seen, next := map[string]bool{}, slices.Clone(declaring.Interfaces)
+		for len(next) > 0 {
+			one := next[0]
+			next = next[1:]
+			if seen[one] {
+				continue
+			}
+			seen[one] = true
+			if iface, ok := read(one); ok {
+				if declares(iface) {
+					return true
+				}
+				next = append(next, iface.Interfaces...)
+			}
 		}
 		class = declaring.SuperClass
 	}
@@ -6360,6 +6397,8 @@ func (d *bodyDecompiler) construct(target MemberRef) error {
 				return bail("a local class")
 			}
 			anonymous = true
+		} else if d.inLocalClass(target.Owner) {
+			return bail("a class declared in a local or an anonymous class")
 		}
 		access, ok := d.innerFlags[target.Owner]
 		inner := ok && access&accStatic == 0

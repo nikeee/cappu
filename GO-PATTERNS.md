@@ -1473,10 +1473,13 @@ that are not a plain access, a bare lambda where the callee has overloads this
 file cannot see) would otherwise show up as new errors in the sweep. (A
 body reading a static field of a local class, a local interface holding a
 constant, or calling its static method, is refused whole, as one making a
-local class is; so is one reaching a class declared in a local or an
-anonymous class. InnerClasses says which: a local class has no outer class
-but a name, an anonymous one neither, and javac lists the classes around
-each it names (`inLocalClass`). A class literal of one is still written.)
+local class is; so is one reading a static member of a class declared in a
+local or an anonymous class, or making one. InnerClasses says which: a local
+class has no outer class but a name, an anonymous one neither, and javac
+lists the classes around each it names (`inLocalClass`); of a file stripped
+of it, only the name tells, digits and a name after the last `$`. A class
+literal of one, a cast to one and an `instanceof` of one are still written
+by the binary name.)
 `writtenInPart` refuses such a body whole: one that names anything but the
 class itself by a `$` name, or passes a lambda or method reference without
 its interface, also in the body of a lambda it writes. JDK methods that take
@@ -1528,10 +1531,14 @@ access is hidden by one of the name a class below the owner declares:
 of B. A field or virtual call whose owner (or the superclass it inherits the
 member from, as far as the siblings say) declares it private or without an
 access modifier, and a field a class from the instance's up to the owner
-hides (`hidden`), is reached through an instance cast to the owner where the
-instance is of another type (`qualified`). Still open: a member of an
-anonymous class read through a `var`, whose type source cannot name in the
-cast (`((Af$1) o).f`).
+hides (`hidden`, also an interface constant of the name, which would make
+the read ambiguous), is reached through an instance cast to the owner where
+the instance is of another type (`qualified`). Of this class's superclass a
+field is `super.f`, which reaches a protected one of another package too. A
+member of an anonymous class gets no cast, which could not name it: off the
+`new` it is read as it is. Still open: one read through a `var`
+(`((Af$1) o).f`), and a private member reached through an anonymous
+subclass's `new`, which is typed as its supertype (`new ASP() {}.m()`).
 
 The same bar holds for any rule that writes what used to be refused, since
 the bodies it lets through bring every gap they hold into the sweep. A null
