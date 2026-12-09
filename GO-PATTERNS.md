@@ -1706,12 +1706,19 @@ into a class that names no nested class, so a file without one may well name
 `$` classes, which are then top-level. And the spec asks for the entries of
 the classes the class constants name only: a file may leave out a nested
 class only its descriptors and signatures name, where javac would list it. So
-a class the list does not hold is asked itself (`typeScope.member`,
-`ClassFile.nestedClass`): a nested class lists itself in its own
-InnerClasses, read through the siblings, and a member class of the JDK's is
-among the names its outer class has in the table of the JDK's. Only a class
-neither knows falls back on the list: not in it is top-level, and with no
-list at all the `$` still splits.
+a class the list does not hold is asked itself (`typeScope.topLevel`,
+`typeScope.member`, `ClassFile.nestedClass`): a nested class lists itself in
+its own InnerClasses, read through the siblings, and a member class of the
+JDK's is among the names its outer class has in the table of the JDK's. The
+whole name is asked first: a top-level `A$C$Ex` keeps every `$` though
+`A$C`, which is no class, knows nothing. Then each `$` is asked of the name
+up to it. Only a class neither knows falls back on the list: not in it is
+top-level, and with no list at all the `$` still splits. Two gaps remain: a
+member class whose own simple name holds a `$` (`A.B$C`) is split at that
+`$` too, since the outer class an entry names is not read; and a type
+annotation inside a nested name (`annotationSet.piece`) still requires every
+`$` to be listed, so one on a top-level `$` class is left out with a
+comment.
 
 ## Generic method heads: only where the erased one breaks its callers
 

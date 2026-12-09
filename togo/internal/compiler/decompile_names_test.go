@@ -241,13 +241,18 @@ func TestDecompileKeepsTheDollarWithoutInnerClasses(t *testing.T) {
 		t.Skip("no JDK (javac/java)")
 	}
 	sources := map[string]string{
-		"A$B.java":  "package dl;\npublic class A$B {}\n",
-		"A$Ex.java": "package dl;\npublic class A$Ex extends Exception {\n  public A$Ex(String m) { super(m); }\n}\n",
+		"A$B.java":    "package dl;\npublic class A$B {}\n",
+		"A$Ex.java":   "package dl;\npublic class A$Ex extends Exception {\n  public A$Ex(String m) { super(m); }\n}\n",
+		"A$C$Ex.java": "package dl;\npublic class A$C$Ex extends Exception {\n  public A$C$Ex(String m) { super(m); }\n}\n",
 		"Q.java": `package dl;
 public class Q {
   public static int q(Object o) throws A$Ex {
     if (o instanceof A$B) throw new A$Ex("q");
     return 1;
+  }
+  public static int r(Object o) throws A$C$Ex {
+    if (o == null) throw new A$C$Ex("r");
+    return 2;
   }
   public static void main(String[] args) throws Exception {
     System.out.println(q("x"));
@@ -264,44 +269,65 @@ public class Q {
 		t.Fatal("javac wrote an InnerClasses into Q: the test no longer covers a file without one")
 	}
 	got := decompiled["Q"]
-	wantText(t, got, "throws A$Ex", "instanceof A$B", `new A$Ex("q")`)
+	wantText(t, got, "throws A$Ex", "instanceof A$B", `new A$Ex("q")`, "throws A$C$Ex", `new A$C$Ex("r")`)
 	wantNoText(t, got, "A.Ex", "A.B")
-	again := recompile(t, map[string]string{"Q": got, "A$B": sources["A$B.java"], "A$Ex": sources["A$Ex.java"]})
+	again := recompile(t, map[string]string{
+		"Q": got, "A$B": sources["A$B.java"], "A$Ex": sources["A$Ex.java"], "A$C$Ex": sources["A$C$Ex.java"],
+	})
 	if actual, expected := runJava(t, again, "dl.Q"), runJava(t, classes, "dl.Q"); actual != expected {
 		t.Errorf("the decompiled program runs differently: %q vs %q", actual, expected)
 	}
 }
 
 // The spec asks InnerClasses to list only the nested classes the class
-// constants name; javac lists every one, but a file may leave out one only its
-// descriptors and signatures name. The named class is nested all the same: the
-// JDK's table says so for `java.util.Map$Entry` (#96).
+// constants name; javac lists every one, but a file may leave out one its
+// descriptors and signatures name. The named class is nested all the same:
+// the JDK's table says so for `java.util.Map$Entry`, and the class's own file
+// for `dl.Other$M` (#96). (Taking an entry out leaves the class constant javac
+// wrote for it, which the spec would want listed; the decompiler reads class
+// constants and descriptors alike, so that makes no difference.)
 func TestDecompileNamesANestedClassInnerClassesLeavesOut(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
 	}
-	classes, _ := decompileProgram(t, map[string]string{"Sig.java": `package dl;
+	other := "package dl;\npublic class Other {\n  public static class M { public int m() { return 5; } }\n}\n"
+	classes, _ := decompileProgram(t, map[string]string{"Other.java": other, "Sig.java": `package dl;
 import java.util.*;
 public class Sig {
   static class N { static int n() { return 4; } }
   public static Object loc() { Map.Entry<String, String> e = null; Object o = e; return o; }
   public static int pick(Map.Entry<String, Integer> e) { return e == null ? N.n() : 0; }
-  public static void main(String[] a) { System.out.println(loc() + " " + pick(null)); }
+  public static int take(Other.M m) { return m == null ? 6 : 0; }
+  public static void main(String[] a) { System.out.println(loc() + " " + pick(null) + " " + take(null)); }
 }
 `})
 	file := classes + "/dl/Sig.class"
-	if err := os.WriteFile(file, withoutInnerClass(t, readFile(t, file), "java/util/Map$Entry"), 0o644); err != nil {
+	stripped := withoutInnerClass(t, readFile(t, file), "java/util/Map$Entry")
+	stripped = withoutInnerClass(t, stripped, "dl/Other$M")
+	if err := os.WriteFile(file, stripped, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	got, err := DecompileWith(readFile(t, file), siblingsIn(classes+"/dl"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantText(t, got, "Map.Entry")
-	wantNoText(t, got, "Map$Entry")
-	again := recompile(t, map[string]string{"Sig": got})
+	wantText(t, got, "Map.Entry", "Other.M")
+	wantNoText(t, got, "Map$Entry", "Other$M")
+	again := recompile(t, map[string]string{"Sig": got, "Other": other})
 	if actual, expected := runJava(t, again, "dl.Sig"), runJava(t, classes, "dl.Sig"); actual != expected {
 		t.Errorf("the decompiled program runs differently: %q vs %q", actual, expected)
+	}
+}
+
+// A `$` nothing says anything of splits only where the class has no
+// InnerClasses at all: a list that does not hold the class says it is
+// top-level.
+func TestTypeScopeFallsBackOnTheListOfNestedClasses(t *testing.T) {
+	if !(typeScope{}).member("lib.Outer$In") {
+		t.Error("with no InnerClasses, a `$` nothing knows of is a member's")
+	}
+	if (typeScope{nested: map[string]bool{"lib.Other$X": true}}).member("lib.Outer$In") {
+		t.Error("a list that does not hold the class says it is top-level")
 	}
 }
 

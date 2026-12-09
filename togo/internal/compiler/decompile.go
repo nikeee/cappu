@@ -649,8 +649,9 @@ var conversions = map[string]string{
 //
 // self is the class being declared. This file declares it under its binary name
 // (restoring the nesting needs the enclosing file, a later phase), so references
-// to it keep the `$` and still resolve. Its InnerClasses says which `$` stands
-// before a member class: any other is part of a top-level class's name.
+// to it keep the `$` and still resolve. Which `$` stands before a member class
+// is typeScope.member's to say: any other is part of a top-level class's name,
+// and so is every `$` of a class that says it is top-level itself.
 func sourceTypeText(text string, self typeScope) string {
 	// Only the class itself keeps the binary name - a *sibling* nested class is
 	// a different type, and `Outer$Other` resolves to nothing.
@@ -658,6 +659,9 @@ func sourceTypeText(text string, self typeScope) string {
 		return text
 	}
 	name := strings.TrimRight(text, "[]")
+	if self.topLevel(name) {
+		return text
+	}
 	parts := strings.Split(name, "$")
 	out, binary, unnamed := parts[0], parts[0], false
 	for _, part := range parts[1:] {
@@ -690,7 +694,8 @@ type typeScope struct {
 // that names no nested class, and the spec asks for the entries of the classes
 // the class constants name only (#96). A class nothing says anything of is a
 // member if the scope has no InnerClasses at all: there is nothing else to go
-// by but the `$`.
+// by but the `$`. binary need not be a class: `dl.A$B` of a top-level
+// `dl.A$B$Ex` is none, which topLevel asks of the whole name first.
 func (s typeScope) member(binary string) bool {
 	if s.nested[binary] {
 		return true
@@ -701,10 +706,22 @@ func (s typeScope) member(binary string) bool {
 	return s.nested == nil
 }
 
+// topLevel reports whether the class with that binary name says it is a
+// top-level one, its `$` and all: the scope's InnerClasses does not list it,
+// and its own file lists no entry for itself.
+func (s typeScope) topLevel(binary string) bool {
+	if s.nested[binary] {
+		return false
+	}
+	nested, known := s.from.nestedClass(binary)
+	return known && !nested
+}
+
 // nestedClass reports whether the class with that binary name (`.` between the
-// packages) is a nested one, and whether that is known: a nested class lists
-// itself in its own InnerClasses, read through the siblings, and a member
-// class of the JDK's is in its table among the names of its outer class.
+// packages) is a nested one - a member, a local or an anonymous class - and
+// whether that is known: a nested class lists itself in its own InnerClasses,
+// read through the siblings, and a member class of the JDK's is in its table
+// among the names of its outer class.
 func (classFile *ClassFile) nestedClass(binary string) (nested, known bool) {
 	if classFile == nil {
 		return false, false
@@ -748,7 +765,8 @@ func scopeOf(classFile *ClassFile) typeScope {
 // with is the scope with what other's InnerClasses lists as well, for the
 // names other's own constant pool holds: the supertypes of an anonymous class
 // are listed in its InnerClasses, not in the one of the class creating it.
-// One of the two without InnerClasses has nothing to go by but the `$`.
+// With one of the two without InnerClasses, a `$` nothing else says anything
+// of splits (member).
 func (s typeScope) with(other *ClassFile) typeScope {
 	more := scopeOf(other).nested
 	if s.nested == nil || more == nil {

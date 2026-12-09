@@ -110,12 +110,17 @@ func inherited(classFile *ClassFile, major uint16, siblings Siblings, names, see
 // the top-level class it belongs to: `java.util.Map` for `java/util/Map$Entry`.
 // A class without a package is written by its simple name, and listed as that.
 // A `$` ends the top-level name only before a member class (typeScope.member),
-// as sourceTypeText writes it.
+// and none does of a class that says it is top-level (typeScope.topLevel), as
+// sourceTypeText writes it.
 func namedClasses(classFile *ClassFile, into map[string]bool) {
 	scope := scopeOf(classFile)
 	add := func(internal string) {
 		slash := strings.LastIndexByte(internal, '/')
 		simple := internal[slash+1:]
+		if strings.Contains(simple, "$") && scope.topLevel(strings.ReplaceAll(internal, "/", ".")) {
+			into[strings.ReplaceAll(internal, "/", ".")] = true
+			return
+		}
 		for at := 0; at < len(simple); at++ {
 			if simple[at] != '$' {
 				continue
