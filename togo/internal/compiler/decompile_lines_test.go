@@ -320,6 +320,36 @@ func TestDecompileMapsAConditionToItsStatement(t *testing.T) {
 	})
 }
 
+// A part inside a try maps its lines to the throw that runs, not to the
+// throws of the classes the try catches written in front of it, which javac
+// compiles to nothing.
+func TestDecompileMapsAPartInATryToItsThrow(t *testing.T) {
+	classes := compileJava(t, map[string]string{"Tried.java": `public class Tried {
+  static int part(String p) {
+    int r = 0;
+    try {
+      if (p.length() > 2) {
+        class L { int l(String s) throws java.io.IOException { return s.length(); } }
+        r = new L().l(p);
+      }
+    } catch (java.io.IOException e) {
+      r = -1;
+    }
+    return r;
+  }
+}
+`})
+	b := readClass(t, classes, "Tried")
+	text, lines, err := DecompileMapped(b, SiblingsBeside(filepath.Join(classes, "Tried.class"), "Tried"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, text, "if (false) throw (IOException) null;")
+	wantMappedLines(t, text, methodMap(lines, "Tried", "part"), map[int]string{
+		5: "part not decompiled", 7: "part not decompiled",
+	})
+}
+
 // A body refused whole maps every line of it to the throw that stands in for
 // it; one written around a refused part maps the lines of the part to the
 // part's throw and the rest to what is written. The lambdas and the local and

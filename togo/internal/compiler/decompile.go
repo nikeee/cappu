@@ -3519,6 +3519,8 @@ type bodyDecompiler struct {
 	isStatic   bool
 	stack      []expr
 	statements []stmt
+	// throws is the method's `throws` clause, as internal names.
+	throws []string
 	// sharedIDs numbers the copies a compound assignment's dup made.
 	sharedIDs int
 	// dupIDs numbers the copies a `dup_x1` made.
@@ -12189,6 +12191,7 @@ func decompileBody(
 		locals:      locals,
 		localTable:  localTable,
 		returnType:  sourceTypeText(methodReturnType(method.Descriptor), scopeOf(classFile)),
+		throws:      ReadThrownExceptions(method, classFile.Pool),
 		isStatic:    isStatic,
 		names:       map[string]bool{},
 		byName:      map[string]*local{},

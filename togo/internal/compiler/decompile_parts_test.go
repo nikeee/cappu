@@ -588,9 +588,11 @@ func TestJdkClassIsTheJdksPackages(t *testing.T) {
 // it and a call that throws nothing or something else, a multi-catch, a
 // clause an inner try's rethrow reaches, and nested tries both catching it.
 // Not a part in a handler, which no clause of its own try covers, and not a
-// try whose clause throws what it caught again: javac takes that to throw
-// only what the body can, which the part's throw would widen, so the whole
-// try is cut instead.
+// try whose clause throws what it caught again, there or in a try inside it:
+// javac takes that to throw only what the body can, which the part's throw
+// would widen past what the method declares, so the try is cut instead. Where
+// the method declares the class, or the variable's slot is only taken over
+// by another one that is thrown, the try stays.
 func TestDecompileKeepsTheClausesOfATryAroundAPart(t *testing.T) {
 	source := roundTrip(t, "Thrown", `import java.io.IOException;
 public class Thrown {
@@ -706,12 +708,66 @@ public class Thrown {
     }
     return r;
   }
+  static int declared(String p) throws IOException {
+    if (p == null) return -1;
+    int r = 0;
+    try {
+      if (p.length() > 2) {
+        class D { int d(String s) { return s.length(); } }
+        r = new D().d(p);
+      }
+      new java.io.FileInputStream(p).close();
+    } catch (IOException e) {
+      r = -208;
+      throw e;
+    }
+    return r;
+  }
+  static int inner(String p) throws java.io.FileNotFoundException {
+    if (p == null) return -1;
+    int r = 0;
+    try {
+      if (p.length() > 2) {
+        class J { int j(String s) { return s.length(); } }
+        r = new J().j(p);
+      }
+      new java.io.FileInputStream(p);
+    } catch (IOException e) {
+      r = -209;
+      try {
+        r = Integer.parseInt(p);
+      } catch (NumberFormatException n) {
+        throw e;
+      }
+    }
+    return r;
+  }
+  static int reused(int v) {
+    if (v < -100) return -1;
+    int r = 0;
+    try {
+      if (v > 2) {
+        class S { int s(int x) { return x; } }
+        r = new S().s(v);
+      }
+      Thread.sleep(0);
+    } catch (InterruptedException e) {
+      r = -210;
+    }
+    if (r < -1000) {
+      RuntimeException x = new IllegalStateException();
+      throw x;
+    }
+    return r;
+  }
   public static void main(String[] args) throws Exception {
-    System.out.println(only(null) + quiet(-200) + multi(-200) + rethrown(-200) + nested(-200) + handled(null) + again(null));
+    System.out.println(only(null) + quiet(-200) + multi(-200) + rethrown(-200) + nested(-200) + handled(null) + again(null) +
+        declared(null) + inner(null) + reused(-200));
   }
 }
 `)
 	wantText(t, source, "if (false) throw (IOException) null;", "if (false) throw (Thrown.Base) null;",
-		"if (false) throw (Thrown.Other) null;", "-201;", "-202;", "-203;", "-204;", "-205;", "-206;", "+= 7;")
-	wantNoText(t, source, "-207;")
+		"if (false) throw (Thrown.Other) null;", "-201;", "-202;", "-203;", "-204;", "-205;", "-206;", "+= 7;",
+		"-208;", "-210;")
+	wantNoText(t, source, "-207;", "-209;")
 }

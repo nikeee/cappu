@@ -70,8 +70,10 @@ func (d *bodyDecompiler) statementAt(at, stop int, kind string, write func() (in
 // the code after it begins. The rest of the body is written around it, which
 // holds only when it is one statement (cutRegion), entered with nothing on
 // the stack, no variable read after it is one it stores first
-// (storesStayInside), and no `try` around it catches the throw (caughtAround).
-// Otherwise the refusal stands, and the statement around this one takes it.
+// (storesStayInside), no `try` around it catches the throw (caughtAround), and
+// none rethrows what it caught where the part's own throws would widen that
+// (rethrownAround). Otherwise the refusal stands, and the statement around
+// this one takes it.
 func (d *bodyDecompiler) cutAt(at, stop int, kind, reason string) (int, error) {
 	stands := &notDecompilable{reason: reason}
 	if len(d.stack) > 0 {
@@ -482,10 +484,10 @@ var jdkPackages = sync.OnceValue(func() map[string]bool {
 // rethrownAround reports whether a `try` around pc has a clause that throws
 // what it caught again as it is - `catch (IOException e) { ..; throw e; }` -
 // which javac takes to throw only what the body can (JLS 11.2.2): a part's
-// throw of the clause's class would widen that, and the method may not
-// declare it. Any `throw` of the handler's variable in the code it leads to
-// counts, whatever else reuses its slot.
+// throw of the clause's class would widen that to the class, which is fine
+// only where the method declares it or a try around the clause catches it.
 func (d *bodyDecompiler) rethrownAround(pc int) bool {
+	scope := d.scope()
 	for _, try := range d.regions {
 		if !d.activeTries[try] || !try.covers(pc) {
 			continue
@@ -495,23 +497,69 @@ func (d *bodyDecompiler) rethrownAround(pc int) bool {
 			if !ok || len(handler.Instructions) == 0 || opBase(handler.Instructions[0].Mnemonic) != "astore" {
 				continue
 			}
-			slot := slotOf(handler.Instructions[0])
-			seen, next := map[int]bool{}, []int{c.HandlerPc}
-			for len(next) > 0 {
-				start := next[0]
-				next = next[1:]
-				if seen[start] {
-					continue
-				}
-				seen[start] = true
-				b := d.blocks[start]
-				for i, one := range b.Instructions {
-					if one.Mnemonic == "athrow" && i > 0 && opBase(b.Instructions[i-1].Mnemonic) == "aload" &&
-						slotOf(b.Instructions[i-1]) == slot {
+			passes := func(typ string) bool {
+				for _, one := range d.throws {
+					if one == "java/lang/Throwable" || typeName(one, scope) == typ ||
+						one == "java/lang/Exception" && typ != typeName("java/lang/Throwable", scope) {
 						return true
 					}
 				}
-				next = append(next, b.Successors...)
+				for _, around := range d.regions {
+					if around != try && d.activeTries[around] && around.covers(c.HandlerPc) &&
+						slices.ContainsFunc(around.Clauses, func(c *clause) bool { return slices.Contains(c.Types, typ) }) {
+						return true
+					}
+				}
+				return false
+			}
+			if !slices.ContainsFunc(c.Types, func(typ string) bool { return !passes(typ) }) {
+				continue
+			}
+			if d.rethrows(c.HandlerPc, slotOf(handler.Instructions[0])) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// rethrows reports whether the code the handler at start leads to - through
+// the handlers of tries inside it too - throws the variable in slot before
+// anything else is stored there.
+func (d *bodyDecompiler) rethrows(start, slot int) bool {
+	seen, next := map[int]bool{}, []int{start}
+	for len(next) > 0 {
+		at := next[0]
+		next = next[1:]
+		if seen[at] {
+			continue
+		}
+		seen[at] = true
+		b := d.blocks[at]
+		stored := false
+		for i, one := range b.Instructions {
+			if at == start && i == 0 {
+				continue
+			}
+			if singleSlotStore.MatchString(one.Mnemonic) && slotOf(one) == slot ||
+				wideStore.MatchString(one.Mnemonic) && (slotOf(one) == slot || slotOf(one)+1 == slot) {
+				stored = true
+				break
+			}
+			if one.Mnemonic == "athrow" && i > 0 && opBase(b.Instructions[i-1].Mnemonic) == "aload" &&
+				slotOf(b.Instructions[i-1]) == slot {
+				return true
+			}
+		}
+		if stored {
+			continue
+		}
+		next = append(next, b.Successors...)
+		for _, try := range d.regions {
+			if try.covers(at) {
+				for _, c := range try.Clauses {
+					next = append(next, c.HandlerPc)
+				}
 			}
 		}
 	}
