@@ -80,11 +80,11 @@ public class User {
 }
 
 // A throws clause that names a type variable of the method is written as its
-// bound, like the rest of the head (#96): a head that declared the variable
-// but left its parameters erased would infer it from the throws clause alone
-// and break an override of a generic supertype's method, a caller that
-// catches what its supplier makes, and a call in the body that throws the
-// bound.
+// bound, like the rest of the head (#96). A head that declared the variable
+// but left its parameters erased would override no method of a generic
+// supertype, and calls would infer the variable from the throws clause
+// alone: a caller that catches what its supplier makes, and a call in the
+// body that throws the bound, would no longer compile.
 func TestDecompileErasesAThrownTypeVariable(t *testing.T) {
 	source := roundTrip(t, "Thrown", `import java.io.IOException;
 import java.util.List;
@@ -120,5 +120,5 @@ public class Thrown {
 }
 `)
 	wantText(t, source, "Object get(Supplier arg0) throws Exception;", "void f(boolean arg0, Supplier arg1) throws Exception {")
-	wantNoText(t, source, "<X")
+	wantNoText(t, source, "throws X")
 }

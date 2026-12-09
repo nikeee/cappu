@@ -1730,12 +1730,15 @@ overriding intact, which a half-generic head would break: `<T> Object[]
 toArray(Object[])` overrides neither `<T> T[] toArray(T[])` nor its erasure.
 A throws clause that names a type variable of the method is erased too, to
 its bound, so every caller has to catch the bound (#96). A head that declares
-only the type parameters and throws the variable was tried and taken back:
-with the parameters erased, X is only in the throws clause and a call infers
-it from there alone, as RuntimeException for a bound of Exception or
-Throwable (JLS 18.4). That breaks code which compiles erased: a caller that
-catches the checked exception its supplier makes (`exception IOException is
-never thrown`), a call in the body that throws the bound (a raw
-`ThrowingConsumer.accept`, or a generic method with a narrower bound), and an
-override of a method of a raw or a generic supertype (`name clash`). Only a
-head generic in its parameters too lets javac infer X as the source did.
+only the type parameters and throws the variable was tried and taken back.
+It is half-generic, so it overrides no method of a raw or a generic
+supertype (`name clash`). And with the parameters erased, X is only in the
+throws clause and a call infers it from there alone, as RuntimeException for
+a bound of Exception or Throwable (JLS 18.4): a caller that catches the
+checked exception its supplier makes no longer compiles (`exception
+IOException is never thrown`), nor does a call in the body that throws the
+bound (a raw `ThrowingConsumer.accept`, or a generic method with a narrower
+bound). A head generic in its parameters too is needed for javac to infer X
+as the source did, and is not enough: the arguments and supertypes would
+have to be written with their type arguments as well, which the decompiler
+does not do.
