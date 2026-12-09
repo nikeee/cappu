@@ -671,3 +671,4 @@ maybe the path should just be a directory and default to ./dist?
 - 2026-12-08 23:35 — denk dran, dass wir langsam zum ende kommen wollen
 - 2026-12-09 00:17 — räum die alten worktrees auf
 - 2026-12-09 00:33 — commit and push PROMPTS.md. whats up with the reversing agent? is it about to finish?
+- 2026-12-09 00:37 — create an issue with the decompiler follow-ups
