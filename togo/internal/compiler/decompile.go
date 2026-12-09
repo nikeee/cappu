@@ -5657,14 +5657,18 @@ func (d *bodyDecompiler) accessor(target MemberRef) (op string, ref MemberRef, a
 }
 
 // accessField writes a call of the accessor target as the field access it
-// makes, op of field: a read, or an assignment whose value is the call's.
-func (d *bodyDecompiler) accessField(target MemberRef, op string, field MemberRef) error {
+// makes, op of field: a read, or an assignment whose value is the call's. A
+// field read through `super` is of through, not of the instance handed over.
+func (d *bodyDecompiler) accessField(target MemberRef, op string, field MemberRef, through string) error {
 	args, err := d.callArguments(target.Owner, target.Name, target.Descriptor, false)
 	if err != nil {
 		return err
 	}
 	owner := typeName(field.Owner, d.scope())
-	if op == "getfield" || op == "putfield" {
+	switch {
+	case through != "":
+		owner = through
+	case op == "getfield" || op == "putfield":
 		owner = args[0]
 		if !plainName.MatchString(owner) {
 			owner = "(" + owner + ")"
@@ -11540,18 +11544,34 @@ func (d *bodyDecompiler) step(
 		superOf := ""
 		if mnemonic == "invokestatic" && accessorName.MatchString(target.Name) {
 			if op, ref, around, ok := d.accessor(target); ok {
-				switch op {
-				case "getfield", "getstatic", "putfield", "putstatic":
-					return d.accessField(target, op, ref)
-				case "invokespecial":
-					// `Outer.super.m()`: the instance the accessor is handed is the
-					// class around's, whose superclass's method it calls.
-					outer := typeName(around, d.scope())
-					if at := len(d.stack) - len(parameterSlots(ref.Descriptor, true)) - 1; at >= 0 &&
-						d.stack[at].Text == outer+".this" && !ref.Interface {
-						target, mnemonic, superOf = ref, op, outer
+				// The instance the accessor is handed, where it takes one, is its
+				// first parameter, of the class around.
+				outer := typeName(around, d.scope())
+				first := len(d.stack) - len(parameterSlots(target.Descriptor, true))
+				instance := op != "getstatic" && op != "putstatic" && op != "invokestatic"
+				switch {
+				case instance && (first < 0 || first >= len(d.stack)):
+				case op == "invokespecial" || (op == "getfield" || op == "putfield") && ref.Owner != around:
+					// Through `super`, of the class around's superclass on its
+					// instance: `Outer.super.m()`, `Outer.super.f` - a field the
+					// class around hides with one of its own.
+					if d.stack[first].Text != outer+".this" || ref.Interface {
+						break
 					}
+					if op != "invokespecial" {
+						return d.accessField(target, op, ref, outer+".super")
+					}
+					target, mnemonic, superOf = ref, op, outer
 				default:
+					// An instance of a narrower type - a subclass hiding the field,
+					// or one a private method or field is not a member of - is
+					// cast to the class around, which the accessor took it as.
+					if instance && d.stack[first].Type != outer {
+						d.stack[first] = expr{Text: "(" + outer + ") " + at(d.stack[first], precUnary), Prec: precUnary, Type: outer}
+					}
+					if !strings.HasPrefix(op, "invoke") {
+						return d.accessField(target, op, ref, "")
+					}
 					target, mnemonic = ref, op
 				}
 			}

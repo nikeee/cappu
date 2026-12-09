@@ -1486,8 +1486,13 @@ call of one whose body is one access (the parameters loaded in order, one
 field read or assigned or one method called, the value returned) is that
 access (`accessor`): a field's is written as such (`accessField`), a
 method's becomes the call of the method itself, its arguments coerced to the
-method's parameters and its overloads, and a `super` call is
-`Outer.super.m()` where the instance handed over is `Outer.this`. Anything
+method's parameters, and a `super` call is `Outer.super.m()` where the
+instance handed over is `Outer.this`, as is a field of the superclass the
+class around hides (`Outer.super.f`). An instance of a narrower type than
+the class around is cast to it, which the accessor took it as: a subclass's
+own field or method would bind instead, and a private member is none of a
+subclass's (`super.m()` of a private method before Java 11 is
+`((Outer) this).m()`). Anything
 else, an increment (`access$008`), stays a call.
 
 Where a class's text sits is what `writes` records (`around`: the class

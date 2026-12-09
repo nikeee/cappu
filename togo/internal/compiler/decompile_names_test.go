@@ -847,7 +847,9 @@ func TestDecompileReadsTheInstanceOfTheClassAroundOnlyInsideIt(t *testing.T) {
 // member of its superclass in another package, the superclass's method
 // through `super` - through a static method javac adds to the class around,
 // `access$000`, which the text does not declare. The call is written as the
-// access it makes, as source wrote it.
+// access it makes, as source wrote it: through `super` where it reads a field
+// the class around hides, on an instance cast to the class around where the
+// instance is of a subclass, whose own members would bind instead.
 func TestDecompileWritesAnAccessorAsTheAccessItMakes(t *testing.T) {
 	sources := map[string]string{
 		"Base.java": `package p;
@@ -873,6 +875,15 @@ public class Outer extends p.Base {
     String relabel(String s) { return label = s; }
     int tw(int v) { return twice(v); }
     void bp() { bump(2, "x"); }
+    int viaOuter(Sub s) { return ((Outer) s).count; }
+  }
+  static class Sub extends Outer { int count = 99; }
+  static class Hide extends p.Base {
+    int count = 77;
+    class In {
+      int base() { return Hide.super.count; }
+      void reset(int v) { Hide.super.count = v; }
+    }
   }
   void more() {
     Runnable r = new Runnable() {
@@ -886,6 +897,10 @@ public class Outer extends p.Base {
     i.set(7);
     i.bp();
     o.more();
+    Hide h = new Hide();
+    Hide.In in = h.new In();
+    in.reset(4);
+    System.out.println(in.base() + " " + h.count + " " + i.viaOuter(new Sub()));
     System.out.println(i.read() + " " + i.sup() + " " + i.setValue(9) + " " + i.setBig(11L) + " "
         + i.lab() + " " + i.relabel("M") + " " + i.tw(5) + " " + o.count);
   }
@@ -902,6 +917,11 @@ public class Outer extends p.Base {
   private static String st(String a, long b) { return a + b; }
   private String pick(Object o) { return "object"; }
   private String pick(String s) { return "string"; }
+  static class Kid extends Priv {
+    int twice(int x) { return -1; }
+    int viaSuper() { return super.twice(3); }
+    class Deep { int g() { return Kid.super.twice(4); } }
+  }
   class In {
     int get() { return v + s; }
     void put(int x) { v = x; s = x + 1; }
@@ -915,13 +935,19 @@ public class Outer extends p.Base {
     In i = p.new In();
     i.put(6);
     System.out.println(i.get() + " " + i.call() + " " + i.text() + " " + i.sc() + " " + i.pk() + " " + p.v);
+    Kid k = new Kid();
+    System.out.println(k.viaSuper() + " " + k.new Deep().g());
   }
 }
 `}
 	for _, flags := range [][]string{nil, {"-g"}} {
 		text := roundTripAll(t, "q.Outer", sources, flags...)["Outer"]
 		wantNoText(t, text, "access$")
-		wantText(t, text, "Outer.super.name()", "Outer.twice(", ".big = ", "Outer.label = ", ".bump(2, \"x\")")
+		wantText(t, text, "Outer.super.name()", "Outer.twice(", ".big = ", "Outer.label = ", ".bump(2, \"x\")",
+			"Hide.super.count")
+		if !strings.Contains(text, "Outer) arg0).count") && !strings.Contains(text, "Outer) s).count") {
+			t.Errorf("the instance of a subclass is not cast to the class around:\n%s", text)
+		}
 		text = roundTripAll(t, "Priv", private, append([]string{"--release", "8"}, flags...)...)["Priv"]
 		wantNoText(t, text, "access$")
 		wantText(t, text, ".v = ", "Priv.s = ", "Priv.st(\"a\", 5L)", ".twice((String) null)")
