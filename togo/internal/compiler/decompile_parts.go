@@ -312,14 +312,15 @@ func (d *bodyDecompiler) caughtAround(region map[int]bool) bool {
 // still throws, outside the statements cut from it, what each of its clauses
 // catches. javac refuses a clause for a checked exception the body cannot
 // throw (`exception X is never thrown`), and the throw a part is written as
-// is unchecked. So a call outside the cut statements has to declare the
-// class, a subclass or a superclass of it; a `throw` there is not looked at.
-// A class the siblings do not read is the JDK table's (jdkNames). What
-// neither knows is taken to be checked and thrown - a clause's class, a
-// call's method, a class between two of them: the program
-// may then not compile, which a cut taken back for nothing would not change,
-// and refusing every such cut would refuse most of them in a library, whose
-// siblings never read the JDK.
+// is unchecked. So outside the cut statements, and past the tries in the body
+// that catch it first, a call has to declare the class, a subclass or a
+// superclass of it - each method the call may run, as javac takes what they
+// all declare - or a `throw new` throw one. The classes are those the
+// siblings read and the JDK's table lists (jdkNames). A call of a method
+// neither knows is taken to throw it, a class between two of them to relate
+// them, and a clause of a class neither knows is let be: in a library, whose
+// siblings never read the JDK, refusing those would refuse most such cuts.
+// Those may still leave a clause javac refuses, as before this check.
 func (d *bodyDecompiler) throwsWhatItCatches(region map[int]bool) bool {
 	cut := maps.Clone(region)
 	maps.Copy(cut, d.cutBlocks)
@@ -336,7 +337,8 @@ func (d *bodyDecompiler) throwsWhatItCatches(region map[int]bool) bool {
 		return found, found != nil
 	}
 	// extends reports whether class a is b or a subclass of it, and whether
-	// what the siblings read and the JDK's table lists tells.
+	// what the siblings read and the JDK's table lists tells. How the JDK's
+	// exceptions extend each other is the same in every release.
 	extends := func(a, b string) (bool, bool) {
 		known, seen, next := true, map[string]bool{}, []string{a}
 		for len(next) > 0 {
@@ -351,7 +353,7 @@ func (d *bodyDecompiler) throwsWhatItCatches(region map[int]bool) bool {
 			seen[name] = true
 			if found, ok := find(name); ok {
 				next = append(append(next, found.SuperClass), found.Interfaces...)
-			} else if entry, ok := jdkNames()[name]; ok && int(d.classFile.Major)-44 <= jdkNamesNewest() {
+			} else if entry, ok := jdkNames()[name]; ok {
 				next = append(next, entry.supers...)
 			} else {
 				known = false
@@ -364,46 +366,79 @@ func (d *bodyDecompiler) throwsWhatItCatches(region map[int]bool) bool {
 		up, knownToo := extends(b, a)
 		return down || up || !known || !knownToo
 	}
+	// escapes reports whether a throw of class thrown at pc leaves the tries
+	// nested in try there: none of them has a clause for it or a superclass.
+	escapes := func(try *tryRegion, pc int, thrown string) bool {
+		for _, inner := range d.regions {
+			if inner == try || inner.StartPc < try.StartPc || inner.EndPc > try.EndPc || !inner.covers(pc) {
+				continue
+			}
+			for _, c := range inner.Clauses {
+				for _, class := range c.Classes {
+					if caught, _ := extends(thrown, class); caught {
+						return false
+					}
+				}
+			}
+		}
+		return true
+	}
+	// thrown reports whether the body of try throws caught, or a class related
+	// to it, outside the cut statements.
+	thrown := func(try *tryRegion, caught string) bool {
+		for start, b := range d.blocks {
+			if cut[start] {
+				continue
+			}
+			for i, one := range b.Instructions {
+				if !try.covers(one.Pc) {
+					continue
+				}
+				// What each method that may run declares.
+				var declared [][]string
+				switch {
+				case invokes[one.Mnemonic]:
+					target, ok := PoolMemberRef(d.classFile.Pool, uint16(one.Arg))
+					if !ok {
+						continue
+					}
+					called := calledMethods(target, find)
+					if len(called) == 0 {
+						return true
+					}
+					for _, method := range called {
+						declared = append(declared, ReadThrownExceptions(method.method, method.declaring.Pool))
+					}
+				case one.Mnemonic == "athrow" && i > 0 && b.Instructions[i-1].Mnemonic == "invokespecial":
+					target, ok := PoolMemberRef(d.classFile.Pool, uint16(b.Instructions[i-1].Arg))
+					if !ok || target.Name != "<init>" {
+						continue
+					}
+					declared = [][]string{{target.Owner}}
+				default:
+					continue
+				}
+				if !slices.ContainsFunc(declared, func(classes []string) bool {
+					return !slices.ContainsFunc(classes, func(class string) bool {
+						return related(class, caught) && escapes(try, one.Pc, class)
+					})
+				}) {
+					return true
+				}
+			}
+		}
+		return false
+	}
 	starts := slices.Collect(maps.Keys(region))
 	for try := range d.activeTries {
 		if !slices.ContainsFunc(starts, try.covers) {
 			continue
 		}
-		var outside []MemberRef
-		for start, b := range d.blocks {
-			if cut[start] {
-				continue
-			}
-			for _, one := range b.Instructions {
-				if !invokes[one.Mnemonic] || !try.covers(one.Pc) {
-					continue
-				}
-				if target, ok := PoolMemberRef(d.classFile.Pool, uint16(one.Arg)); ok {
-					outside = append(outside, target)
-				}
-			}
-		}
-		thrown := func(caught string) bool {
-			for _, target := range outside {
-				called := calledMethods(target, find)
-				if len(called) == 0 {
-					return true
-				}
-				for _, one := range called {
-					for _, declared := range ReadThrownExceptions(one.method, one.declaring.Pool) {
-						if related(declared, caught) {
-							return true
-						}
-					}
-				}
-			}
-			return false
-		}
 		for _, c := range try.Clauses {
 			for _, caught := range c.Classes {
-				runtime, _ := extends(caught, "java/lang/RuntimeException")
-				isError, _ := extends(caught, "java/lang/Error")
-				if !runtime && !isError && !thrown(caught) {
+				unchecked, known := extends(caught, "java/lang/RuntimeException")
+				isError, knownToo := extends(caught, "java/lang/Error")
+				if !unchecked && !isError && known && knownToo && !thrown(try, caught) {
 					return false
 				}
 			}
@@ -480,11 +515,12 @@ type calledMethod struct {
 }
 
 // calledMethods are the methods a call may run, of the classes find reads:
-// the one the named class or the first of its
-// superclasses declares - a static method is called through the class source
-// named, which may only inherit it - or else every default or abstract one
-// their interfaces declare. The JVM runs the most specific of those; following
-// a less specific one as well is only louder.
+// the one the named class or the first of its superclasses declares - a
+// static method is called through the class source named, which may only
+// inherit it - or else every default or abstract one their interfaces
+// declare. The JVM runs the most specific of those, and javac takes the
+// exceptions they all declare: following a less specific one as well only
+// finds more ways to exit, and fewer exceptions.
 func calledMethods(target MemberRef, find func(owner string) (*ClassFile, bool)) []calledMethod {
 	declared := func(owner string) (*ClassFile, *Member) {
 		declaring, ok := find(owner)

@@ -315,10 +315,15 @@ public class Caught {
 // throw, and the throw a part is written as is unchecked: a cut that takes
 // the last call that throws it takes the whole `try` (#96). Cut are the
 // `try` whose body is the part alone, whose rest calls only what throws
-// nothing, or something else, and the one whose two parts are its only
-// throwers. A part stays where a call outside it throws a subclass or a
-// superclass of the clause's class, or calls what the siblings do not read,
-// and in a `try` that catches only an unchecked exception or an error.
+// nothing, or something else, the one whose two parts are its only throwers,
+// the one whose rest throws only into a `try` of its own that catches it, or
+// calls a method two interfaces declare and only one of them with the
+// exception, the one with a thrower only in front of it, and a multi-catch
+// one of whose classes nothing else throws. A part stays where a call outside
+// it throws a subclass or a superclass of the clause's class, or calls what
+// the siblings do not read, where a `throw new` throws it, and in a `try`
+// that catches only an unchecked exception, an error, or a class neither the
+// siblings nor the JDK's table know.
 func TestDecompileCutsTheWholeTryThatNoLongerThrowsWhatItCatches(t *testing.T) {
 	source := roundTrip(t, "Thrown", `import java.io.FileReader;
 import java.io.IOException;
@@ -328,6 +333,9 @@ public class Thrown {
   static class Other extends Exception {}
   static class Bad extends IllegalStateException {}
   static class Fatal extends Error {}
+  interface Throws { int m() throws Base; }
+  interface Quiet { int m(); }
+  static abstract class Both implements Throws, Quiet {}
   static int plain(int v) { return v + 1; }
   static int base(int v) throws Base { if (v < 0) throw new Base(); return v; }
   static int sub(int v) throws Sub { if (v < 0) throw new Sub(); return v; }
@@ -462,18 +470,105 @@ public class Thrown {
     }
     return r;
   }
-  public static void main(String[] args) {
+  static int inner(int v) {
+    if (v < -100) return -1;
+    int r = 0;
+    try {
+      try {
+        r = base(v + r);
+      } catch (Base e) {
+        r = 5;
+      }
+      if (v > 2) {
+        class I { int i(int x) throws Base { return base(x); } }
+        r = new I().i(v);
+      }
+    } catch (Base e) {
+      r = -210;
+    }
+    return r;
+  }
+  static int both(Both b, int v) {
+    if (v < -100) return -1;
+    int r = 0;
+    try {
+      if (v > 2) {
+        class M { int m(int x) throws Base { return base(x); } }
+        r = new M().m(v);
+      }
+      r += b.m();
+    } catch (Base e) {
+      r = -211;
+    }
+    return r;
+  }
+  static int before(int v) throws Base {
+    if (v < -100) return -1;
+    int r = base(v);
+    try {
+      if (v > 2) {
+        class O { int o(int x) throws Base { return base(x); } }
+        r = new O().o(v);
+      }
+    } catch (Base e) {
+      r = -212;
+    }
+    return r;
+  }
+  static int multi(int v) {
+    if (v < -100) return -1;
+    int r = 0;
+    try {
+      if (v > 2) {
+        class U { int u(int x) throws Base { return base(x); } }
+        r = new U().u(v);
+      }
+      r = other(r);
+    } catch (Base | Other e) {
+      r = -213;
+    }
+    return r;
+  }
+  static int thrownNew(int v) {
+    if (v < -100) return -1;
+    int r = 0;
+    try {
+      if (v < -50) throw new Base();
+      if (v > 2) {
+        class N { int n(int x) throws Base { return base(x); } }
+        r = new N().n(v);
+      }
+    } catch (Base e) {
+      r = -214;
+    }
+    return r;
+  }
+  static int unknown(int v) {
+    if (v < -100) return -1;
+    int r = 0;
+    try {
+      if (v > 2) {
+        class K { int k(int x) { return x + 1; } }
+        r = new K().k(v);
+      }
+    } catch (com.sun.jdi.VMDisconnectedException e) {
+      r = -215;
+    }
+    return r;
+  }
+  public static void main(String[] args) throws Exception {
     System.out.println(only(null) + quiet(-200) + unrelated(-200) + subclass(-200) + superclass(-200)
-        + unread(null) + unchecked(-200) + twice(-200) + error(-200));
+        + unread(null) + unchecked(-200) + twice(-200) + error(-200) + inner(-200) + both(null, -200)
+        + before(-200) + multi(-200) + thrownNew(-200) + unknown(-200));
   }
 }
 `)
-	for _, caught := range []string{"-201;", "-202;", "-203;", "-208;"} {
+	for _, caught := range []string{"-201;", "-202;", "-203;", "-208;", "-210;", "-211;", "-212;", "-213;"} {
 		if strings.Contains(source, caught) {
 			t.Errorf("a clause nothing written throws for is written (%s):\n%s", caught, source)
 		}
 	}
-	wantText(t, source, "-204;", "-205;", "-206;", "-207;", "-209;")
+	wantText(t, source, "-204;", "-205;", "-206;", "-207;", "-209;", "-214;", "-215;")
 }
 
 // A `finally` that ends the program through a method of another class would

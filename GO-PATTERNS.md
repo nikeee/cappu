@@ -1441,11 +1441,15 @@ caller that catches RuntimeException around a call of a body refused whole
 or in part swallows the throw just the same, so there the refusal is silent
 too. A `try` around the part has to throw still what its clauses catch:
 javac refuses a clause for a checked exception its body cannot throw, and the
-part throws an unchecked one. So a call outside every statement cut from the
-`try` has to declare the class, a subclass or a superclass of it
+part throws an unchecked one. So outside every statement cut from the `try`,
+and past the tries inside it that catch the exception first, a call has to
+declare the class, a subclass or a superclass of it - every method the call
+may run, since javac takes what they all declare - or a `throw new` throw one
 (`throwsWhatItCatches`), going by the classes the siblings read and the JDK's
-table. What neither tells is taken to be thrown, or a library, whose siblings
-never read the JDK, would lose most such cuts. The sweep sees these errors
+table, whose exceptions extend each other the same in every release. A call
+neither tells of is taken to throw it, and a clause of a class neither knows
+is let be, or a library, whose siblings never read the JDK, would lose most
+such cuts. The sweep sees these errors
 only since it runs javac's flow analysis in spite of other errors. When the
 answer is no, the refusal is raised again for the statement around it, and
 the next pass leaves that one out instead. A
