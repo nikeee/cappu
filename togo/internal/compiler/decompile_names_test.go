@@ -419,10 +419,16 @@ public class Lib$Gen {
 // well, which a `$` in their name keeps out of it.
 func roundTripWith(t *testing.T, main string, sources map[string]string, names ...string) map[string]string {
 	t.Helper()
+	return roundTripWithFlags(t, main, sources, nil, names...)
+}
+
+// roundTripWithFlags is roundTripWith compiling with javac's flags as well.
+func roundTripWithFlags(t *testing.T, main string, sources map[string]string, flags []string, names ...string) map[string]string {
+	t.Helper()
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
 	}
-	classes, decompiled := decompileProgram(t, sources)
+	classes, decompiled := decompileProgram(t, sources, flags...)
 	for _, name := range names {
 		at := filepath.Join(classes, name+".class")
 		text, err := DecompileWith(readFile(t, at), SiblingsBeside(at, name))
@@ -600,11 +606,22 @@ func TestDecompileTakesAClassWithAnEnclosingMethodForANestedOne(t *testing.T) {
 // refuses (`might not have been initialized`), and a declaration hoisted
 // above an assignment of the field takes the assignment. So the field is
 // qualified wherever the debug table names such a local, also that of the
-// method a lambda is written into - but a blank `static final` is assigned by
-// its simple name, or javac refuses that, and an anonymous class has no name
-// to qualify its own field with.
+// methods a lambda is written into, and in a top-level class whose name has a
+// `$` - but a blank `static final` is assigned by its simple name, or javac
+// refuses that, and an anonymous class written inline has no name to qualify
+// its own field with, so its body is refused.
 func TestDecompileQualifiesAStaticFieldALocalOfItsNameShadows(t *testing.T) {
-	source := roundTripAll(t, "Shadow", map[string]string{"Shadow.java": `public class Shadow {
+	sources := roundTripWithFlags(t, "Shadow", map[string]string{"Made$1.java": `public class Made$1 {
+  static String factory = "m";
+  static String make(boolean b) {
+    if (b) {
+      String factory = Made$1.factory;
+      return factory + "!";
+    }
+    return "-";
+  }
+}
+`, "Shadow.java": `public class Shadow {
   static String factory = "f";
   static int count;
   static final int LIMIT;
@@ -648,6 +665,16 @@ func TestDecompileQualifiesAStaticFieldALocalOfItsNameShadows(t *testing.T) {
     }
     return get.get() + factory;
   }
+  static String nested(boolean b) {
+    java.util.function.Supplier<java.util.function.Supplier<String>> get = () -> () -> factory;
+    String factory;
+    if (b) {
+      factory = "x";
+    } else {
+      factory = "y";
+    }
+    return get.get().get() + factory;
+  }
   static Runnable anonymous() {
     return new Runnable() {
       static int count;
@@ -661,12 +688,14 @@ func TestDecompileQualifiesAStaticFieldALocalOfItsNameShadows(t *testing.T) {
   }
   public static void main(String[] args) {
     System.out.println(make(true) + make(false) + hoisted(5) + hoisted(1) + LIMIT);
-    System.out.println(pattern("t") + pattern(1) + lambda(true) + lambda(false));
-    anonymous().run();
+    System.out.println(pattern("t") + pattern(1) + lambda(true) + lambda(false) + nested(true));
+    System.out.println(Made$1.make(true) + (anonymous() != null));
   }
 }
-`}, "-g")["Shadow"]
+`}, []string{"-g"}, "Made$1")
+	source := sources["Shadow"]
 	wantText(t, source, "factory = Shadow.factory;", "int count;\nShadow.count = n;", "\nLIMIT = 3;",
-		"r = Shadow.s;", "-> Shadow.factory", "count = 4;")
+		"r = Shadow.s;", "-> Shadow.factory", "a static field of an anonymous class a local of its name shadows")
 	wantNoText(t, source, "Shadow$1.count")
+	wantText(t, sources["Made$1"], "factory = Made$1.factory;")
 }

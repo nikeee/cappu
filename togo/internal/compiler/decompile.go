@@ -4229,22 +4229,33 @@ func (d *bodyDecompiler) capture(run func() error) ([]stmt, error) {
 // declared before this point, or one the debug table names anywhere in the
 // method or in those a lambda is written into, whose declaration may be
 // hoisted above (`String factory = factory;` reads the local it declares).
-// Not a final field assigned, the only way source can assign it, even where a
-// hoisted local of its name then takes the assignment; and not a field of an
-// anonymous or a local class, which has no name to write.
-func (d *bodyDecompiler) staticRef(owner, name string, assigned bool) string {
-	if owner != d.classFile.ThisClass || d.names[name] {
-		return typeName(owner, d.scope()) + "." + name
+// A final field assigned keeps its simple name, the only way source can
+// assign it, unless a local of its name is declared already; an anonymous
+// class written inline has no name to qualify its own field with. Both are
+// refused. A local of its name hoisted above may still take a final's
+// assignment.
+func (d *bodyDecompiler) staticRef(owner, name string, assigned bool) (string, error) {
+	qualified := typeName(owner, d.scope()) + "." + name
+	if owner != d.classFile.ThisClass {
+		return qualified, nil
+	}
+	named := func(entry localEntry) bool { return entry.Name == name }
+	declared := d.names[name]
+	if !declared && !slices.ContainsFunc(d.localTable, named) && !slices.ContainsFunc(d.outerTable, named) {
+		return name, nil
 	}
 	final := slices.ContainsFunc(d.classFile.Fields, func(field Member) bool {
 		return field.Name == name && field.Flags&accStatic != 0 && field.Flags&accFinal != 0
 	})
-	named := func(entry localEntry) bool { return entry.Name == name }
-	if (!assigned || !final) && writableTypeName(owner) &&
-		(slices.ContainsFunc(d.localTable, named) || slices.ContainsFunc(d.outerTable, named)) {
-		return typeName(owner, d.scope()) + "." + name
+	switch {
+	case assigned && final && declared:
+		return "", bail("a blank final a local of its name shadows")
+	case assigned && final:
+		return name, nil
+	case d.classFile.Inlined:
+		return "", bail("a static field of an anonymous class a local of its name shadows")
 	}
-	return name
+	return qualified, nil
 }
 
 func (d *bodyDecompiler) push(e expr) { d.stack = append(d.stack, e) }
@@ -10858,7 +10869,11 @@ func (d *bodyDecompiler) step(
 		}
 		fieldType := descriptorSourceType(field.Descriptor, d.scope())
 		if mnemonic == "getstatic" {
-			value := primary(d.staticRef(field.Owner, field.Name, false), fieldType)
+			ref, err := d.staticRef(field.Owner, field.Name, false)
+			if err != nil {
+				return err
+			}
+			value := primary(ref, fieldType)
 			// Only javac's own flag turns an `if` back into an `assert`; a
 			// field source wrote under that name is source's, whatever it is
 			// called.
@@ -10958,7 +10973,14 @@ func (d *bodyDecompiler) step(
 			return nil
 		}
 		fieldType := descriptorSourceType(field.Descriptor, d.scope())
-		target := d.staticRef(field.Owner, field.Name, true)
+		var target string
+		if mnemonic == "putstatic" {
+			ref, err := d.staticRef(field.Owner, field.Name, true)
+			if err != nil {
+				return err
+			}
+			target = ref
+		}
 		if mnemonic == "putfield" {
 			receiver, err := d.popShared()
 			if err != nil {
