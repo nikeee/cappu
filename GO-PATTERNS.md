@@ -1485,17 +1485,24 @@ So did source to pick an overload: `pub((Object) "s")` beside `pub(String)`
 is an `ldc` and a call of `pub(Object)`, and written `pub("s")` binds the
 other. Where a method or constructor the file declares has an overload of as
 many parameters there too, of another reference type at the argument's
-that may take it, as far as the siblings and the JDK's names tell
-(`overloadedInThisFile`, `mayTake`, bridges aside), the argument is cast to the
-parameter its descriptor names unless it is of that type (a variable is of
-the type it is declared): a literal and a value of a subclass are not, nor a
-call that returns Object, which may be a generic method's whose type javac
-infers (`pub((Object) id("z"))`). So is one to a method of a class read
-beside this one that has no generic signature (`overloadedBeside`; not its
-private overloads, which the call does not see). Against
-one with a signature the cast to its erased parameter may not compile
-(`Box<Integer>.put((Object) x)`), and of a library's methods the overloads
-are not known.
+position that may take it, as far as the siblings and the JDK's names tell
+(`overloadedInThisFile`, `mayTake`; an array is a Cloneable and a
+Serializable too), the argument is cast to the parameter its descriptor
+names unless it is of that type. A variable is of the type it is declared
+where that is settled, not while it is open or tentative; a literal and a
+value of a subclass are not, nor a call that returns Object or Object[],
+which may be a generic method's whose type javac infers
+(`pub((Object) id("z"))`, `many((Object[]) Arrays.copyOf(a, 1))`). An
+overload above the parameter (`wider`) does not count where the argument is
+known to be below it: `m(Object)` never binds where `m(Hidden)` would, and
+the cast for it may name a type the call cannot see. So is one to a method of a class read beside this one whose signature gives no
+parameter a type variable (`overloadedBeside`; not its private overloads,
+which the call does not see). Against a type variable the cast to its erased
+parameter may not compile (`Box<Integer>.put((Object) x)`), and of a
+library's methods the overloads are not known. Still open: overloads split
+between a class and its superclass in another file, a lambda or method
+reference passed beside an overload of another functional interface, a
+field typed by a type variable read through a call.
 
 javac names the type of the instance source wrote as a member's owner, and a
 package-private member is none of a subclass in another package, which may

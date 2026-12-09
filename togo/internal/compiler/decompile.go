@@ -4507,11 +4507,11 @@ func (d *bodyDecompiler) overloadedInThisFile(owner, name, descriptor string, at
 
 // overloadedBeside reports a method or constructor of a class read beside
 // this one, not one this file writes, that has an overload of as many
-// parameters, of another reference type at the parameter at, declared there
-// too, like overloadedInThisFile; not a private one, which this class does
-// not see. Only one without a generic signature,
-// whose parameter types are the ones its descriptor names: a cast to one of
-// those compiles against the class itself as well as decompiled.
+// parameters declared there too, like overloadedInThisFile; not a private
+// one, which this class does not see. Only one whose signature gives no
+// parameter a type variable, whose parameter types are the ones its
+// descriptor names, erased: a cast to one of those compiles against the
+// class itself as well as decompiled.
 func (d *bodyDecompiler) overloadedBeside(owner, name, descriptor string, at int, takes func(string) bool) bool {
 	if strings.SplitN(owner, "$", 2)[0] == strings.SplitN(d.classFile.ThisClass, "$", 2)[0] {
 		return false
@@ -4527,8 +4527,7 @@ func (d *bodyDecompiler) overloadedBeside(owner, name, descriptor string, at int
 			continue
 		}
 		if one.Descriptor == descriptor {
-			_, generic := FindAttribute(one.Attributes, "Signature")
-			called = !generic
+			called = !takesTypeVariable(SignatureOf(one.Attributes, declaring.Pool))
 			continue
 		}
 		other := descriptorParameters(one.Descriptor)
@@ -4541,21 +4540,53 @@ func (d *bodyDecompiler) overloadedBeside(owner, name, descriptor string, at int
 // mayTake reports whether a value of typ, as the text names it, may be
 // passed to a parameter of that descriptor type: it is of it or of a type
 // below it, as far as the siblings and the JDK's names (jdkNames) tell. A
-// type they do not know may be, and so may a value of no known type.
+// type they do not know may be, and so may a value of no known type. An
+// array is a Cloneable and a Serializable too.
 func (d *bodyDecompiler) mayTake(typ, param string) bool {
 	if typ == "" || param == "Ljava/lang/Object;" {
 		return true
 	}
-	if strings.HasSuffix(typ, "[]") || param[0] == '[' {
-		return strings.HasSuffix(typ, "[]") && param[0] == '['
+	if array := strings.HasSuffix(typ, "[]"); array || param[0] == '[' {
+		return array && (param[0] == '[' || param == "Ljava/lang/Cloneable;" || param == "Ljava/io/Serializable;")
 	}
-	want := strings.TrimSuffix(strings.TrimPrefix(param, "L"), ";")
-	seen, next := map[string]bool{}, []string{d.internalOf(typ)}
+	class := d.internalOf(typ)
+	if class == "" {
+		return true
+	}
+	reached, known := d.reaches(class, param[1:len(param)-1])
+	return reached || !known
+}
+
+// wider reports whether the parameter type other is above param, as far as
+// the siblings and the JDK's names tell: for an argument whose type is known
+// to be below param, an overload that takes other never binds where one that
+// takes param would not.
+func (d *bodyDecompiler) wider(param, other string) bool {
+	switch {
+	case other == "Ljava/lang/Object;":
+		return true
+	case param[0] == '[':
+		return other == "Ljava/lang/Cloneable;" || other == "Ljava/io/Serializable;"
+	case param[0] != 'L' || other[0] != 'L':
+		return false
+	}
+	reached, _ := d.reaches(param[1:len(param)-1], other[1:len(other)-1])
+	return reached
+}
+
+// reaches reports whether want, an internal name, is class or a type above
+// it, and whether the siblings and the JDK's names know every type on the
+// way.
+func (d *bodyDecompiler) reaches(class, want string) (reached, known bool) {
+	if want == "java/lang/Object" {
+		return true, true
+	}
+	seen, next, known := map[string]bool{}, []string{class}, true
 	for len(next) > 0 {
 		one := next[0]
 		next = next[1:]
-		if one == want || one == "" {
-			return true
+		if one == want {
+			return true, true
 		}
 		if seen[one] || one == "java/lang/Object" {
 			continue
@@ -4574,11 +4605,12 @@ func (d *bodyDecompiler) mayTake(typ, param string) bool {
 		}
 		entry, ok := jdkNames()[one]
 		if !ok {
-			return true
+			known = false
+			continue
 		}
 		next = append(next, entry.supers...)
 	}
-	return false
+	return false, known
 }
 
 // internalOf is the internal name of a class the text names, dotted, where
@@ -4740,15 +4772,32 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 			!primitiveTypeNames[value.Type] {
 			typ, writable := sourceTypeName(target, d.scope())
 			// A variable is of the type it is declared, whatever was last
-			// stored in it; a call that returns Object may be of any type.
+			// stored in it - where that type is settled: one still open, or
+			// only tentatively of it, may be declared narrower yet. A call that returns Object or an array of
+			// it may be of any type, as a generic method's.
 			valueType := value.Type
 			if held, named := d.byName[value.Text]; named {
 				valueType = held.Type
+				if held.Open || held.Tentative {
+					valueType = ""
+				}
 			}
-			if valueType == typ && target == "java.lang.Object" && value.Effects && !value.Cast {
+			if valueType == typ && (target == "java.lang.Object" || target == "java.lang.Object[]") && value.Effects &&
+				!value.Cast && !strings.HasPrefix(value.Text, "new ") {
 				valueType = ""
 			}
-			takes := func(param string) bool { return d.mayTake(valueType, param) }
+			// An overload above the parameter never binds instead of it for an
+			// argument known to be below the parameter, and the cast for it
+			// may name a type the call cannot see; for any other argument it
+			// may be the only one that takes it as written.
+			param := descriptorParameters(descriptor)[i]
+			fits := false
+			if valueType != "" && param[0] == 'L' && !strings.HasSuffix(valueType, "[]") {
+				if class := d.internalOf(valueType); class != "" {
+					fits, _ = d.reaches(class, param[1:len(param)-1])
+				}
+			}
+			takes := func(other string) bool { return d.mayTake(valueType, other) && (!fits || !d.wider(param, other)) }
 			if writable && valueType != typ && (d.declaredInThisFile(owner, name, descriptor) &&
 				d.overloadedInThisFile(owner, name, descriptor, i, takes) || d.overloadedBeside(owner, name, descriptor, i, takes)) {
 				text = "(" + typ + ") " + at(value, precUnary)

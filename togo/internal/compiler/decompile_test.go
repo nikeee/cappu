@@ -1724,7 +1724,7 @@ func TestDecompileKeepsANullStoreInItsVariable(t *testing.T) {
 		"Object var1 = null;", "var1 = arg0 ? \"q\" : Integer.valueOf(1);",
 		"Object var2 = null;", "boolean var3 = var2 == arg1;",
 		"Object var0_2 = null;", "return f(var0_2);",
-		"Object var1 = null;\nString var2 = f(var1);", "return var2 + f(var1);",
+		"Object var1 = null;\nString var2 = f(var1);", "return var2 + f((Object) var1);",
 		"var1 = var6.trim();", "Object var1 = \"a\";", "var1 = Integer.valueOf(var6);", "int var1 = 0;", "var1 = arg0[var3].charAt(0);",
 		"Integer var1_2 = null;", "return var1_2;",
 		"cappu: a conditional whose arms differ in type",
@@ -1788,11 +1788,13 @@ interface NullArgFinder { Optional<Object> find(String k); }
 `
 
 // A class read beside this one has its overloads known too: a method of it
-// without a generic signature gets the argument cast like one of the file's
-// own. One with a signature does not, as the cast to its erased parameter
-// may not compile against its type arguments, and a private overload, which
-// the call does not see, and a call of a known type no other takes, do not
-// count.
+// whose signature gives no parameter a type variable gets the argument cast
+// like one of the file's own (`add((Collection) l)`). One with a type
+// variable does not, as the cast to its erased parameter may not compile
+// against its type arguments, and a private overload, which the call does
+// not see, a wider one, which never binds instead and whose type the call may
+// not see either (`m(Object)` beside a package-private `m(Hidden)`), and a
+// call of a known type no other takes, do not count.
 func TestDecompileCastsAnArgumentWhereAnOverloadBesideWouldTakeIt(t *testing.T) {
 	sources := map[string]string{
 		"Pm.java": `public class Pm {
@@ -1810,11 +1812,33 @@ func TestDecompileCastsAnArgumentWhereAnOverloadBesideWouldTakeIt(t *testing.T) 
   static Box<Integer> of() { return new Box<>(); }
 }
 `,
-		"Use.java": `public class Use {
+		"Reg.java": `import java.util.*;
+public class Reg {
+  String add(List<String> l) { return "L"; }
+  String add(Collection<String> c) { return "C"; }
+}
+`,
+		"Hidden.java": `package p;
+class Hidden {}
+`,
+		"Pub.java": `package p;
+public class Pub extends Hidden {}
+`,
+		"Api.java": `package p;
+public class Api {
+  public String m(Hidden h) { return "h"; }
+  public String m(Object o) { return "o"; }
+}
+`,
+		"Use.java": `import java.util.*;
+public class Use {
+  static <X> X id(X x) { return x; }
   public static void main(String[] args) {
     Pm pm = new Pm();
+    List<String> l = new ArrayList<>();
     System.out.println(pm.take((CharSequence) "s") + pm.take("s") + Box.of().put(5) + pm.hid("h")
-        + pm.any(Integer.valueOf(4)));
+        + pm.any(Integer.valueOf(4)) + new Reg().add((Collection<String>) l) + new p.Api().m(new p.Pub())
+        + Box.of().put(id(6)));
   }
 }
 `,
@@ -1822,8 +1846,18 @@ func TestDecompileCastsAnArgumentWhereAnOverloadBesideWouldTakeIt(t *testing.T) 
 	for _, flags := range [][]string{nil, {"-g"}} {
 		text := roundTripAll(t, "Use", sources, flags...)["Use"]
 		wantText(t, text, `.take((CharSequence) "s")`, `.take("s")`, `.put(Integer.valueOf(5))`, `.hid("h")`,
-			`.any(Integer.valueOf(4))`)
+			`.any(Integer.valueOf(4))`, `.add((Collection) `)
 	}
+	// Decompiled on its own, the call of `id(6)` is cast to Box<Integer>'s
+	// type argument, not to put's erased parameter.
+	classes, _ := decompileProgram(t, sources)
+	at := filepath.Join(classes, "Use.class")
+	text, err := DecompileWith(readFile(t, at), SiblingsBeside(at, "Use"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, text, ".put((Integer) id(")
+	compileWithJavacOn(t, filepath.Join(t.TempDir(), "again"), "Use", text, classes)
 }
 
 // Beside an overload of as many parameters, an argument javac compiled
@@ -1847,6 +1881,30 @@ public class Ov {
   String two(Object a, String b) { return "os"; }
   String three(Object o) { return "3o"; }
   String three(Number n) { return "3n"; }
+  String four(Object o) { return "4o"; }
+  String four(Number n) { return "4n"; }
+  static class Leaf {}
+  String five(Object o) { return "5o"; }
+  String five(Runnable r) { return "5r"; }
+  static class Job implements Runnable { public void run() {} }
+  String six(Object o) { return "6o"; }
+  String six(Runnable r) { return "6r"; }
+  String arr(Object o) { return "ao"; }
+  String arr(Cloneable c) { return "ac"; }
+  String many(Object[] o) { return "mo"; }
+  String many(String[] s) { return "ms"; }
+  static class S {}
+  static class T extends S { String t() { return "t"; } }
+  static class U extends T {}
+  static class V extends T {}
+  String pick(S s) { return "ps"; }
+  String pick(T t) { return "pt"; }
+  String open(boolean f) {
+    T x;
+    if (f) x = new U(); else x = new V();
+    String r = pick((S) x);
+    return r + x.t();
+  }
   static <T> T id(T t) { return t; }
   String run() {
     String s = "x";
@@ -1854,13 +1912,16 @@ public class Ov {
     List<String> l = List.of("y");
     return pub((Object) "s") + pub("s") + pub((CharSequence) "s") + pub(o) + pub(s) + pub((Object) s)
         + pub((Object) id("z")) + pub(id("z")) + pub((Object) l.get(0)) + pub(l.get(0)) + pub((Object) this)
-        + pub((CharSequence) new StringBuilder("q")) + two("a", (Object) "b") + three("t") + three((Object) 3) + made + new Ov("n").made;
+        + pub((CharSequence) new StringBuilder("q")) + two("a", (Object) "b") + three("t") + three((Object) 3) + four(new Leaf())
+        + five((Object) new Job()) + arr((Object) new String[] {"a"}) + many((Object[]) java.util.Arrays.copyOf(new String[] {"b"}, 1))
+        + open(true) + six(new Object()) + made + new Ov("n").made;
   }
   public static void main(String[] args) { System.out.println(new Ov().run()); }
 }
 `}, flags...)["Ov"]
 		wantText(t, source, `pub((Object) "s")`, `pub((CharSequence) "s")`, `pub((Object) id("z"))`, `this((Object) "k")`,
-			`two("a", (Object) "b")`, `three("t")`, `three((Object) Integer.valueOf(3))`)
+			`two("a", (Object) "b")`, `three("t")`, `three((Object) Integer.valueOf(3))`, `five((Object) new `, `many((Object[]) Arrays.copyOf(`)
+		wantNoText(t, source, "four((Object)", "six((Object)")
 	}
 }
 
@@ -3437,7 +3498,7 @@ func TestDecompileTypesAMergedVariableByItsFirstUse(t *testing.T) {
 		"cappu: a variable whose uses ask for different types",
 		"Object var1;", "synchronized (var1) {",
 		"Number var2;", "Number var3 = var2;",
-		"Object var3 = var2;", "return useN(var3);", "return useN(var2);",
+		"Object var3 = var2;", "return useN((Object) var3);", "return useN((Number) var2);",
 		"Number var3 = (Number) var2;",
 		"IOException var1 = null;", "throw var1;",
 		// nulled: `append((CharSequence) s)` and `append(s)` ask for two types
