@@ -179,6 +179,9 @@ func namedClasses(classFile *ClassFile, into map[string]bool) {
 			}
 		}
 	}
+	for _, one := range classFile.castSignatures {
+		inDescriptor(one)
+	}
 }
 
 // javaToken is one token of Java text: a name (a keyword is one too), or

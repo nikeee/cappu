@@ -4599,11 +4599,11 @@ func skipSignatureType(signature string, at int) int {
 // where it has some (generic): cast to a raw `List`, the argument would take
 // the method by unchecked conversion only, whose result javac then erases,
 // and overloads of the result bind another way (`m((List) l).put(sb)`). Not
-// where it names a class nested in a parameterized one (`Api<String>.Priv`),
-// one this class may not name, or one this class's file does not, which the
-// text would write by its qualified name and keep the file from imports;
-// there the cast is raw.
+// where it names a class this class may not name, also one nested in a
+// parameterized one (`Api<String>.Priv`): there the cast is raw. The file
+// imports the classes it names (ClassFile.castSignatures).
 func (d *bodyDecompiler) overloadedBeside(owner, name, descriptor string, at int, takes func(string, bool) bool) (overloaded bool, generic string) {
+	var named string
 	if strings.SplitN(owner, "$", 2)[0] == strings.SplitN(d.classFile.ThisClass, "$", 2)[0] {
 		return false, ""
 	}
@@ -4620,18 +4620,10 @@ func (d *bodyDecompiler) overloadedBeside(owner, name, descriptor string, at int
 		signature := SignatureOf(one.Attributes, declaring.Pool)
 		if one.Descriptor == descriptor {
 			called = !takesTypeVariable(signature)
-			if param, _ := signatureParameter(signature, at, len(params)); strings.Contains(param, "<") && !strings.Contains(param, ".") {
-				named := map[string]bool{}
-				namedClasses(d.classFile, named)
-				if !slices.ContainsFunc(signatureClasses(param), func(class string) bool {
-					top := strings.ReplaceAll(class, "/", ".")
-					if cut := strings.IndexByte(top[strings.LastIndexByte(top, '.')+1:], '$'); cut >= 0 {
-						top = top[:strings.LastIndexByte(top, '.')+1+cut]
-					}
-					return !d.accessible(class) || !named[top]
-				}) {
-					generic, _, _ = fieldTypeSignature(param, 0, d.scope())
-				}
+			if param, _ := signatureParameter(signature, at, len(params)); strings.Contains(param, "<") &&
+				!slices.ContainsFunc(signatureClasses(param), func(class string) bool { return !d.accessible(class) }) {
+				generic, _, _ = fieldTypeSignature(param, 0, d.scope())
+				named = param
 			}
 			continue
 		}
@@ -4639,6 +4631,9 @@ func (d *bodyDecompiler) overloadedBeside(owner, name, descriptor string, at int
 		overloaded = overloaded || len(other) == len(params) && other[at] != params[at] &&
 			strings.IndexByte("L[", other[at][0]) >= 0 &&
 			takes(other[at], parameterTakesTypeVariable(signature, at, len(other)))
+	}
+	if called && overloaded && named != "" {
+		d.classFile.castSignatures = append(d.classFile.castSignatures, named)
 	}
 	return called && overloaded, generic
 }
@@ -4818,6 +4813,17 @@ func (d *bodyDecompiler) inThisFile(owner string, constructor bool, matches func
 	return declares(owner)
 }
 
+// innerOfGeneric reports whether the class of that dotted name is a member
+// of a class with type parameters, as InnerClasses and the siblings say.
+func (d *bodyDecompiler) innerOfGeneric(dotted string) bool {
+	outer := innerClasses(d.classFile)[d.internalOf(dotted)].outer
+	read, ok := d.classFile, outer != ""
+	if outer != d.classFile.ThisClass {
+		read, ok = SiblingClass(d.classFile.Siblings, outer)
+	}
+	return ok && strings.HasPrefix(SignatureOf(read.Attributes, read.Pool), "<")
+}
+
 // callArguments pops a call's arguments, coerced to the parameter types of
 // its descriptor. A literal `null` where `Object` is declared is cast - except
 // on a call whose receiver (when the call has one) is itself a call: that
@@ -4828,16 +4834,17 @@ func (d *bodyDecompiler) inThisFile(owner string, constructor bool, matches func
 // call names (ClassFile.rawReceivers), whose members are erased as the
 // descriptor is. A `new` of a class is no such receiver, written raw, unless
 // of an anonymous one, which names its type arguments (`new ArrayList<String>()
-// { .. }`), or of an inner class through an instance, which is of that
-// instance's parameterized type (`o.new Inner()`); a call on a `new` is.
+// { .. }`), or of an inner class of a generic one through an instance, which
+// is of that instance's parameterized type (`o.new Inner()`, innerOfGeneric);
+// a call on a `new` is.
 func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiver bool) ([]string, error) {
 	params := parameterSlots(descriptor, true)
 	receiverIsCall := false
 	receiverAt := len(d.stack) - len(params) - 1
 	if hasReceiver && receiverAt >= 0 {
 		receiver := d.stack[receiverAt]
-		receiverIsCall = receiver.Effects && receiver.Pending == 0 &&
-			(!receiver.Allocated || strings.Contains(receiver.Type, "<") || !strings.HasPrefix(receiver.Text, "new "))
+		receiverIsCall = receiver.Effects && receiver.Pending == 0 && (!receiver.Allocated ||
+			strings.Contains(receiver.Type, "<") || !strings.HasPrefix(receiver.Text, "new ") && d.innerOfGeneric(receiver.Type))
 	}
 	rawReceiver := false
 	args := make([]string, len(params))
@@ -4957,12 +4964,12 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 				if cast == "" {
 					cast = typ
 				}
-				// A call is typed on its own inside a cast, not by the parameter
-				// (`(List<String>) List.of()` is a List<Object>), also one source
-				// cast raw: through the raw type, the cast with type arguments
-				// takes it.
+				// A value is typed on its own inside a cast, not by the parameter
+				// (`(List<String>) List.of()` is a List<Object>, and so is a
+				// field or a variable of one): through the raw type, the cast
+				// with type arguments takes it.
 				if operand := at(value, precUnary); overloaded {
-					if cast != typ && value.Effects {
+					if cast != typ {
 						operand = "(" + typ + ") " + operand
 					}
 					text = "(" + cast + ") " + operand
@@ -9841,9 +9848,11 @@ func reachesGenericJDK(class, method string, release int) bool {
 }
 
 // signatureClasses is every class a class type signature names, its type
-// arguments' too.
+// arguments' too, and a class nested in a parameterized one by its binary
+// name (`LOuter<..>.Pub;` names Outer and Outer$Pub).
 func signatureClasses(signature string) []string {
-	var all []string
+	var all, outer []string // outer: the class at each depth of type arguments
+	depth := 0
 	for at := 0; at < len(signature); {
 		switch signature[at] {
 		case 'L', 'T', '.':
@@ -9851,10 +9860,21 @@ func signatureClasses(signature string) []string {
 			if end < 0 {
 				return all
 			}
-			if signature[at] == 'L' {
-				all = append(all, signature[at+1:at+end])
+			switch name := signature[at+1 : at+end]; {
+			case signature[at] == 'L':
+				outer = append(outer[:min(depth, len(outer))], name)
+				all = append(all, name)
+			case signature[at] == '.' && depth < len(outer):
+				outer[depth] += "$" + name
+				all = append(all, outer[depth])
+			}
+			if signature[at+end] == '<' {
+				depth++
 			}
 			at += end + 1
+		case '>':
+			depth--
+			at++
 		default:
 			at++
 		}
