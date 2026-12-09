@@ -1715,27 +1715,26 @@ whole name is asked first: a top-level `A$C$Ex` keeps every `$` though
 `A$C`, which is no class, knows nothing. Then each `$` is asked of the name
 up to it. Only a class neither knows falls back on the list: not in it is
 top-level, and with no list at all the `$` still splits. Two gaps remain: a
-member class whose own simple name holds a `$` (`A.B$C`) is split at that
-`$` too, since the outer class an entry names is not read; and a type
+member class whose own simple name holds a `$` (`A.B$C`) is written
+`A$B.C`, since the outer class an entry names is not read; and a type
 annotation inside a nested name (`annotationSet.piece`) still requires every
 `$` to be listed, so one on a top-level `$` class is left out with a
 comment.
 
-## Generic method heads: only where the erased one breaks its callers
+## Generic method heads: erased, also where the throws clause names a variable
 
 The decompiler writes method heads erased: a generic method's parameters and
 result are their erasures, and it declares no type parameters. That keeps
 overriding intact, which a half-generic head would break: `<T> Object[]
 toArray(Object[])` overrides neither `<T> T[] toArray(T[])` nor its erasure.
-The one exception is a throws clause that names a type variable of the
-method (`genericThrows`, #96). Erased, `throws X` becomes its bound, and every
-caller has to catch that. So that head declares the method's type parameters
-(by the bounds rule of a class's, `typeParameterList`) and throws the
-variable; everything else stays erased, so X appears only in the throws
-clause and a call infers it from there, as RuntimeException for a bound of
-Exception or Throwable (JLS 18.4). A `throw` in the body of a value typed as
-the bound is cast to the variable. Two limits: a call that only compiles with
-unchecked conversion (a raw argument for a parameterized parameter of a class
-not decompiled) gets an erased throws clause from javac anyway, and a type
-variable of the class in a throws clause stays erased, since a member of a
-raw type is erased too.
+A throws clause that names a type variable of the method is erased too, to
+its bound, so every caller has to catch the bound (#96). A head that declares
+only the type parameters and throws the variable was tried and taken back:
+with the parameters erased, X is only in the throws clause and a call infers
+it from there alone, as RuntimeException for a bound of Exception or
+Throwable (JLS 18.4). That breaks code which compiles erased: a caller that
+catches the checked exception its supplier makes (`exception IOException is
+never thrown`), a call in the body that throws the bound (a raw
+`ThrowingConsumer.accept`, or a generic method with a narrower bound), and an
+override of a method of a raw or a generic supertype (`name clash`). Only a
+head generic in its parameters too lets javac infer X as the source did.

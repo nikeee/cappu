@@ -808,19 +808,9 @@ func typeName(internal string, self typeScope) string {
 // alone says the class is a nested one written on its own, outside the class
 // whose private types its bounds may name.
 func classTypeParameters(signature string, self typeScope, alone bool) (string, bool) {
-	written, ok := typeParameterList(signature, self, alone)
-	if !ok {
-		return "", false
-	}
-	return "<" + strings.Join(written, ", ") + ">", true
-}
-
-// typeParameterList is classTypeParameters one parameter at a time, for the
-// type parameters of a class or of a method.
-func typeParameterList(signature string, self typeScope, alone bool) ([]string, bool) {
 	formals, ok := formalParameters(signature)
 	if !ok {
-		return nil, false
+		return "", false
 	}
 	boundedBy := map[string]string{}
 	for _, one := range formals {
@@ -859,72 +849,7 @@ func typeParameterList(signature string, self typeScope, alone bool) ([]string, 
 			}
 		}
 	}
-	return written, true
-}
-
-// genericThrows is what the head of a method whose throws clause names a type
-// variable of its own writes for it (#96): the method's type parameters, and
-// the variable by its index in the clause. Erased, `throws X` would be its
-// bound, which every caller would then have to catch. The rest of the head
-// stays erased, so X is nowhere else in it and a call infers it from the
-// throws clause alone: as RuntimeException for a bound of Exception or
-// Throwable (JLS 18.4), as the bound for a narrower one. A variable whose
-// bound typeParameterList does not write is no exception type, and then the
-// whole head stays erased.
-func genericThrows(signature string, self typeScope, alone bool) (string, map[int]string) {
-	formals, ok := formalParameters(signature)
-	if !ok {
-		return "", nil
-	}
-	thrown := map[int]string{}
-	for index, name := range thrownTypeVariables(signature) {
-		if slices.ContainsFunc(formals, func(one formalParameter) bool { return one.name == name }) {
-			thrown[index] = name
-		}
-	}
-	if len(thrown) == 0 {
-		return "", nil
-	}
-	written, ok := typeParameterList(signature, self, alone)
-	if !ok {
-		return "", nil
-	}
-	for _, name := range thrown {
-		if !slices.ContainsFunc(written, func(one string) bool { return strings.HasPrefix(one, name+" extends ") }) {
-			return "", nil
-		}
-	}
-	return "<" + strings.Join(written, ", ") + ">", thrown
-}
-
-// thrownTypeVariables are the type variables the throws clause of a method
-// signature names, by their index in the clause.
-func thrownTypeVariables(signature string) map[int]string {
-	at := strings.IndexByte(signature, ')') + 1
-	if at <= 0 || at >= len(signature) {
-		return nil
-	}
-	if signature[at] == 'V' {
-		at++
-	} else {
-		end, ok := skipFieldType(signature, at)
-		if !ok {
-			return nil
-		}
-		at = end
-	}
-	thrown := map[int]string{}
-	for index := 0; at < len(signature) && signature[at] == '^'; index++ {
-		end, ok := skipFieldType(signature, at+1)
-		if !ok {
-			return nil
-		}
-		if signature[at+1] == 'T' {
-			thrown[index] = signature[at+2 : end-1]
-		}
-		at = end
-	}
-	return thrown
+	return "<" + strings.Join(written, ", ") + ">", true
 }
 
 // formalParameter is one type parameter a signature declares, with the
@@ -3542,10 +3467,6 @@ type bodyDecompiler struct {
 	isStatic     bool
 	stack        []expr
 	statements   []stmt
-	// thrownVariables are the type variables of the method its head throws
-	// (genericThrows), by the type a value of the class each erases to is
-	// written as: a `throw` of such a value is cast to the variable.
-	thrownVariables map[string]string
 	// sharedIDs numbers the copies a compound assignment's dup made.
 	sharedIDs int
 	// dupIDs numbers the copies a `dup_x1` made.
@@ -11399,12 +11320,6 @@ func (d *bodyDecompiler) step(
 				return err
 			}
 		}
-		// The head throws a type variable of the method, which a value of its
-		// bound is not: source cast it, or declared it as the variable.
-		if variable, ok := d.thrownVariables[value.Type]; ok {
-			d.emit("throw (" + variable + ") " + at(value, precUnary) + ";")
-			return nil
-		}
 		d.emit("throw " + value.Text + ";")
 		return nil
 	}
@@ -11899,12 +11814,6 @@ func renameReserved(locals map[int]*local, reserved map[string]bool) {
 	}
 }
 
-// methodThrows is genericThrows for a method of classFile.
-func methodThrows(method Member, classFile *ClassFile) (string, map[int]string) {
-	alone := strings.Contains(simpleClassName(classFile.ThisClass), "$") && !classFile.DeclaredNested
-	return genericThrows(SignatureOf(method.Attributes, classFile.Pool), scopeOf(classFile), alone)
-}
-
 // methodSource writes one method. `reserved` are names the text around it
 // already uses for something else - the values an anonymous class captured,
 // which its body reads by the name the `new` was handed - so the locals here
@@ -11950,10 +11859,6 @@ func methodParts(method Member, classFile *ClassFile, reserved map[string]bool) 
 	if method.Name != "<clinit>" {
 		notes := methodAnnotations(method, classFile)
 		parts := methodModifiers(method, classFile)
-		typeParameters, thrownVariables := methodThrows(method, classFile)
-		if typeParameters != "" {
-			parts = append(parts, typeParameters)
-		}
 		if method.Name == "<init>" {
 			// Every enum constructor starts with the generated name and
 			// ordinal; source declares neither.
@@ -11977,11 +11882,7 @@ func methodParts(method Member, classFile *ClassFile, reserved map[string]bool) 
 		head = strings.Join(parts, " ")
 		var thrown []string
 		for index, name := range ReadThrownExceptions(method, classFile.Pool) {
-			typ := typeName(name, scope)
-			if variable, ok := thrownVariables[index]; ok {
-				typ = variable
-			}
-			thrown = append(thrown, notes.typed(typ, "L"+name+";", targetThrows, index, nil))
+			thrown = append(thrown, notes.typed(typeName(name, scope), "L"+name+";", targetThrows, index, nil))
 		}
 		if len(thrown) > 0 {
 			head += " throws " + strings.Join(thrown, ", ")
@@ -12126,16 +12027,6 @@ func decompileBody(
 		typeErasures: typeErasures(
 			SignatureOf(classFile.Attributes, classFile.Pool), SignatureOf(method.Attributes, classFile.Pool)),
 		cuts: cuts,
-	}
-	if _, thrown := methodThrows(method, classFile); len(thrown) > 0 {
-		d.thrownVariables = map[string]string{}
-		for _, variable := range thrown {
-			if erased, ok := d.typeErasures[variable]; ok {
-				if _, taken := d.thrownVariables[typeName(erased, d.scope())]; !taken {
-					d.thrownVariables[typeName(erased, d.scope())] = variable
-				}
-			}
-		}
 	}
 	if lines != nil {
 		d.lineMethod = lines.method

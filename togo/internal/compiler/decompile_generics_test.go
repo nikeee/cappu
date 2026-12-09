@@ -79,42 +79,46 @@ public class User {
 	wantNoText(t, decompiled["User"], "Box<Runnable>")
 }
 
-// A method that throws its own type variable is written with its type
-// parameters and `throws X` (#96): erased to its bound, every caller would
-// have to catch that. The parameters stay erased, so a call infers X from
-// the throws clause alone, as RuntimeException, and a value of the bound that
-// is thrown is cast to X.
-func TestDecompileThrowsAMethodTypeVariable(t *testing.T) {
-	source := roundTrip(t, "Throwing", `import java.io.IOException;
+// A throws clause that names a type variable of the method is written as its
+// bound, like the rest of the head (#96): a head that declared the variable
+// but left its parameters erased would infer it from the throws clause alone
+// and break an override of a generic supertype's method, a caller that
+// catches what its supplier makes, and a call in the body that throws the
+// bound.
+func TestDecompileErasesAThrownTypeVariable(t *testing.T) {
+	source := roundTrip(t, "Thrown", `import java.io.IOException;
+import java.util.List;
 import java.util.function.Supplier;
-public class Throwing {
-  static <X extends Throwable> void f(X x) throws X {
-    throw x;
+public class Thrown {
+  static abstract class Base<T> {
+    abstract <X extends Exception> T get(Supplier<X> s) throws X;
   }
-  static void g() {
-    f(new IllegalStateException("g"));
+  static class Sub extends Base<String> {
+    <X extends Exception> String get(Supplier<X> s) throws X { return "sub"; }
   }
-  static <X extends Exception> void h(boolean b, Supplier<? extends X> s) throws IOException, X {
+  interface ThrowingConsumer<T, X extends Throwable> { void accept(T t) throws X; }
+  static <T, X extends Throwable> void forEach(List<T> list, ThrowingConsumer<T, X> action) throws X {
+    for (T t : list) action.accept(t);
+  }
+  static <X extends Exception> void f(boolean b, Supplier<X> s) throws X {
     if (b) throw s.get();
-    if (s == null) throw new IOException("io");
   }
-  static void k() {
+  static String caught() throws Exception {
     try {
-      h(true, () -> new IllegalArgumentException("k"));
+      f(true, () -> new IOException("io"));
+      return "none";
     } catch (IOException e) {
-      System.out.println("io");
+      return "caught " + e.getMessage();
     }
   }
-  public static void main(String[] args) {
-    try { g(); } catch (IllegalStateException e) { System.out.println("caught " + e.getMessage()); }
-    try { k(); } catch (IllegalArgumentException e) { System.out.println("caught " + e.getMessage()); }
+  public static void main(String[] args) throws Throwable {
+    Base<String> b = new Sub();
+    StringBuilder out = new StringBuilder(b.get(IllegalStateException::new));
+    forEach(List.of("a", "b"), out::append);
+    System.out.println(out + " " + caught());
   }
 }
 `)
-	wantText(t, source,
-		"static <X extends Throwable> void f(Throwable arg0) throws X {",
-		"throw (X) arg0;",
-		"static <X extends Exception> void h(boolean arg0, Supplier arg1) throws IOException, X {",
-		"throw (X) (Exception) arg1.get();",
-		`throw new IOException("io");`)
+	wantText(t, source, "Object get(Supplier arg0) throws Exception;", "void f(boolean arg0, Supplier arg1) throws Exception {")
+	wantNoText(t, source, "<X")
 }
