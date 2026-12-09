@@ -748,7 +748,15 @@ func (classFile *ClassFile) nestedClass(binary string) (nested, known bool) {
 
 // scopeOf is the typeScope of classFile.
 func scopeOf(classFile *ClassFile) typeScope {
-	scope := typeScope{name: selfOf(classFile), from: classFile}
+	scope := nestingScope(classFile)
+	scope.name = selfOf(classFile)
+	return scope
+}
+
+// nestingScope is scopeOf without the name of the class itself, which
+// selfOf writes with it.
+func nestingScope(classFile *ClassFile) typeScope {
+	scope := typeScope{from: classFile}
 	if _, ok := FindAttribute(classFile.Attributes, "InnerClasses"); !ok {
 		return scope
 	}
@@ -1231,8 +1239,9 @@ func selfOf(classFile *ClassFile) string {
 	if classFile.DeclaredNested {
 		// The file declares it under the name source wrote, so a reference to
 		// itself is converted like any other - `Outer$Inner` resolves to
-		// nothing where the declaration says `Inner`.
-		return strings.ReplaceAll(name, "$", ".")
+		// nothing where the declaration says `Inner` - and so is its outer
+		// class's name, whose `$` may be its own (`Lib$Gen.X`, #96).
+		return sourceTypeText(name, nestingScope(classFile))
 	}
 	return name
 }
@@ -7003,8 +7012,9 @@ func (d *bodyDecompiler) tryStatement(region *tryRegion) (int, error) {
 }
 
 // endsTheMethod reports whether the block at start returns or throws and goes
-// nowhere else, outside every `try`, `finally` and `synchronized`: no handler
-// takes over from it, and no copy of a `finally` is in it.
+// nowhere else, outside every `try` and `finally`: no handler takes over from
+// it, and no copy of a `finally` is in it. Inside `synchronized` it may be: it
+// releases the monitor before it leaves, which the statement writes (#96).
 func (d *bodyDecompiler) endsTheMethod(start int) bool {
 	b := d.blocks[start]
 	if b == nil || len(b.Successors) > 0 || len(b.Instructions) == 0 ||
@@ -7018,11 +7028,6 @@ func (d *bodyDecompiler) endsTheMethod(start int) bool {
 	}
 	for i := range d.finallys {
 		if d.finallys[i].protects(start) || containsInt(d.finallys[i].Copies, start) {
-			return false
-		}
-	}
-	for _, monitor := range d.monitors {
-		if start >= monitor.StartPc && start < monitor.EndPc {
 			return false
 		}
 	}
@@ -10354,6 +10359,11 @@ func (d *bodyDecompiler) step(
 	mnemonic, pc := instruction.Mnemonic, instruction.Pc
 	d.pc = pc + 1
 	pool := d.classFile.Pool
+	// A pre-increment used as a value waits for the load right after it
+	// (prefixedAt): anything else stepped first would leave it out (#96).
+	if d.prefixedAt != 0 && d.prefixedAt != pc+1 {
+		return bail("an increment whose load does not follow it")
+	}
 
 	// Constants.
 	switch {

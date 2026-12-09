@@ -377,3 +377,39 @@ func TestJavaTokensLeaveOutLiteralsAndComments(t *testing.T) {
 		t.Errorf("tokens = %q, want %q", strings.Join(got, " "), want)
 	}
 }
+
+// A class written inside the one that declares it names itself as source
+// does, and its outer class may be a top-level class with a `$` in its name:
+// `lib.Lib$Gen.X`, not `lib.Lib.Gen.X` (#96). A body written around a part
+// may name the class itself, which it would not be by the other name: the
+// body would be refused whole.
+func TestDecompileNamesANestedClassOfADollarClass(t *testing.T) {
+	if !hasTool("javac") {
+		t.Skip("no JDK (javac)")
+	}
+	dir, _ := decompileProgram(t, map[string]string{"Lib$Gen.java": `package lib;
+public class Lib$Gen {
+  public static class X {
+    int v;
+    static int around(int[] a) {
+      if (a == null) return -1;
+      X x = new X();
+      int sum = x.v;
+      for (int one : a) sum += one;
+      if (sum > 100) {
+        class Twice { int of(int v) { return 2 * v; } }
+        sum = new Twice().of(sum);
+      }
+      return sum * 3;
+    }
+  }
+}
+`})
+	got, err := DecompileWith(readFile(t, dir+"/lib/Lib$Gen.class"), siblingsIn(dir+"/lib"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, got, "part not decompiled")
+	wantNoText(t, got, "Lib.Gen", `"cappu: not decompiled"`)
+	recompile(t, map[string]string{"Lib$Gen": got})
+}

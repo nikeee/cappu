@@ -536,3 +536,40 @@ func TestExtractLineMarkers(t *testing.T) {
 		}
 	}
 }
+
+// A class named like an anonymous one, `Made$1`, may be a top-level class with
+// a text of its own: a refused body of Made that creates it does not take its
+// lines to its throw (#96). Only a class that lists itself in its own
+// InnerClasses is one Made declares.
+func TestDecompileMapsNoTopLevelDollarClassToAThrow(t *testing.T) {
+	classes := compileJava(t, map[string]string{
+		"Made$1.java": "public class Made$1 {\n  int v() {\n    return 1;\n  }\n}\n",
+		"Made.java": `public class Made {
+  static int whole(int[] a) {
+    int sum = 0;
+    for (int x : a) sum += x;
+    int r;
+    if (sum > 100) {
+      class Thrice { int of(int v) { return 3 * v; } }
+      r = new Thrice().of(sum) + new Made$1().v();
+    } else {
+      r = -1;
+    }
+    return r + sum;
+  }
+}
+`})
+	text, lines, err := DecompileMapped(readClass(t, classes, "Made"), SiblingsBeside(filepath.Join(classes, "Made.class"), "Made"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, `"cappu: not decompiled"`) {
+		t.Fatalf("whole is not refused:\n%s", text)
+	}
+	wantMappedLines(t, text, methodMap(lines, "Made$1Thrice", "of"), map[int]string{7: `"cappu: not decompiled"`})
+	for key := range lines {
+		if key.Class == "Made$1" {
+			t.Errorf("the top-level Made$1 has lines in Made's text: %v", key)
+		}
+	}
+}

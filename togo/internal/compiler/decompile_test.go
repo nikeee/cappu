@@ -3,6 +3,7 @@ package compiler
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -1618,6 +1619,58 @@ func TestDecompileWritesATernaryReturnedInsideALoop(t *testing.T) {
 `)
 	wantText(t, source, "return (arg0[var2] & 2) != 0;", "return arg0[var2] > 2 ? 7 : 8;",
 		" = arg2 ? Long.numberOfLeadingZeros(")
+	wantNoText(t, source, "cappu:")
+}
+
+// Inside `synchronized` too: the block the arms meet in releases the monitor
+// and returns, which the statement writes as its `return` (#96).
+func TestDecompileWritesATernaryReturnedInsideALoopInsideSynchronized(t *testing.T) {
+	source := roundTrip(t, "Locked", `public class Locked {
+  static int pick(Object lock, int[] a, boolean big) {
+    synchronized (lock) {
+      for (int i = 0; i < a.length; i++) {
+        if (a[i] > 2) return big ? a[i] >> 1 : a[i] << 1;
+      }
+      return -1;
+    }
+  }
+  static int out(Object lock, int[] a, boolean big) {
+    synchronized (lock) {
+      for (int i = 0; i < a.length; i++) {
+        if (a[i] > 2) {
+          int o = big ? a[i] >> 1 : a[i] << 1;
+          return i + o;
+        }
+      }
+    }
+    return -1;
+  }
+  static int fail(Object lock, int[] a, boolean big) {
+    synchronized (lock) {
+      for (int i = 0; i < a.length; i++) {
+        if (a[i] > 2) throw big ? new IllegalStateException("s" + i) : new IllegalArgumentException("a" + i);
+      }
+      return a.length;
+    }
+  }
+  static String failed(Object lock, int[] a, boolean big) {
+    try {
+      return "" + fail(lock, a, big);
+    } catch (RuntimeException e) {
+      return e.getMessage() + (Thread.holdsLock(lock) ? " held" : "");
+    }
+  }
+  public static void main(String[] args) {
+    Object lock = new Object();
+    int[] a = {1, 6, 3};
+    System.out.println(pick(lock, a, true) + " " + pick(lock, a, false) + " " + pick(lock, new int[] {1}, true) + " " +
+        out(lock, a, true) + " " + out(lock, a, false) + " " + out(lock, new int[0], true) + " " +
+        failed(lock, a, true) + " " + failed(lock, a, false) + " " + failed(lock, new int[] {1}, true));
+  }
+}
+`)
+	wantText(t, source, "synchronized (", "return arg2 ? arg1[var4] >> 1 : arg1[var4] << 1;",
+		"var5 = arg2 ? arg1[var4] >> 1 : arg1[var4] << 1;", "throw arg2 ? ")
 	wantNoText(t, source, "cappu:")
 }
 
@@ -4081,6 +4134,18 @@ func TestDecompileKeepsAnIncrementOutOfALoadOfAnotherVariable(t *testing.T) {
 		}
 		wantText(t, got, "an increment of a variable that is already on the stack")
 		wantNoText(t, got, "--var")
+	}
+}
+
+// A pre-increment used as a value is written by the load right after it; an
+// instruction stepped before that load refuses, where it would drop the
+// increment (#96). javac writes the two side by side, so the test steps one.
+func TestDecompileRefusesAnIncrementItsLoadDoesNotFollow(t *testing.T) {
+	d := &bodyDecompiler{classFile: &ClassFile{}, prefixedAt: 8, prefixed: "--var2"}
+	err := d.step(Instruction{Mnemonic: "nop", Pc: 9}, 10, nil, nil)
+	var reason *notDecompilable
+	if !errors.As(err, &reason) || reason.reason != "an increment whose load does not follow it" {
+		t.Errorf("step = %v, want the increment refused", err)
 	}
 }
 

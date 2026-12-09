@@ -145,8 +145,9 @@ func madeLines(classFile *ClassFile, instructions []Instruction, marks *lineMeth
 
 // made is what one instruction creates whose code the text writes where it is
 // created: the method of a lambda of classFile, or an anonymous or local class
-// declared in it, which javac names for the method with a number. key tells
-// them apart, and is empty for anything else.
+// declared in it, which javac names for the method with a number. A top-level
+// class may bear such a name too (`Made$1`), and says so (typeScope.topLevel,
+// #96). key tells them apart, and is empty for anything else.
 func made(classFile *ClassFile, bootstraps []BootstrapMethod, one Instruction) (string, *Member, *ClassFile) {
 	switch one.Mnemonic {
 	case "invokedynamic":
@@ -173,6 +174,9 @@ func made(classFile *ClassFile, bootstraps []BootstrapMethod, one Instruction) (
 		name := PoolClassName(classFile.Pool, uint16(one.Arg))
 		tail, ok := strings.CutPrefix(name, classFile.ThisClass+"$")
 		if !ok || tail == "" || tail[0] < '0' || tail[0] > '9' || classFile.Siblings == nil {
+			return "", nil, nil
+		}
+		if scopeOf(classFile).topLevel(strings.ReplaceAll(name, "/", ".")) {
 			return "", nil, nil
 		}
 		if nested, ok := SiblingClass(classFile.Siblings, name); ok {

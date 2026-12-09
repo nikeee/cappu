@@ -1458,7 +1458,9 @@ argument to a method of a call's result is written with the receiver cast to
 its raw class (`ClassFile.rawReceivers`) only in a second pass of a body the
 first pass refused for exactly that, and only when that pass writes the body
 whole and `writtenInPart` lets it through; otherwise the first pass's refusal
-stands. A body the first pass writes is never touched.
+stands. A body the first pass writes is never touched. The cast may name the
+class itself by its binary name, even a local class's: a local class is never
+written inside its method, only in a file of its own under that name.
 
 ## Line mapping: markers in comments, carried over the formatter
 
@@ -1497,7 +1499,7 @@ line several are built on, the first's). A
 body refused whole maps every line to its throw, a refused part its lines to
 the part's throw, and so do the lambdas and the local and anonymous classes
 created in them, which the text writes nowhere (`madeLines`, following what
-those create in turn). A method the text leaves out (a bridge, one of an anonymous
+those create in turn; a top-level class named like one, `Made$1`, is none). A method the text leaves out (a bridge, one of an anonymous
 class too, `values`, a record accessor, an implicit constructor) has no lines
 rather than a guess - except an anonymous class's constructor, whose lines
 are the statement that creates it (`classLines`, which skips the bridges and
@@ -1713,7 +1715,8 @@ a class the list does not hold is asked itself (`typeScope.topLevel`,
 its own InnerClasses, read through the siblings, and a member class of the
 JDK's is among the names its outer class has in the table of the JDK's. The
 whole name is asked first: a top-level `A$C$Ex` keeps every `$` though
-`A$C`, which is no class, knows nothing. Then each `$` is asked of the name
+`A$C`, which is no class, knows nothing. A class written inside its outer
+one names itself by the same rule (`selfOf`): `Lib$Gen.X`. Then each `$` is asked of the name
 up to it. Only a class neither knows falls back on the list: not in it is
 top-level, and with no list at all the `$` still splits. Two gaps remain: a
 member class whose own simple name holds a `$` (`A.B$C`) is written
