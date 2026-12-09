@@ -1510,9 +1510,9 @@ below the parameter, also a tentative variable, an overload of a parameter
 above it, erased, does not count (`wider`): `m(Object)` never binds instead
 of `m(Hidden)`. Nor is the argument cast to a type this class may not
 name, a package-private one of another package, a protected nested one of
-another package outside a subclass of the class around it, or a private
-one of another top-level class (`accessible`), which source could not have
-written either.
+another package outside a subclass of the class around it and the classes
+written in its text, or a private one of another top-level class
+(`accessible`), which source could not have written either.
 An argument to a method of a class read beside this one is cast the same
 where the called method's signature gives no parameter a type variable
 (`overloadedBeside`; not its private overloads, which the call does not
@@ -1520,12 +1520,18 @@ see): against one, the cast to its erased parameter may not compile
 (`Box<Integer>.put((Object) x)`). The cast names the parameter's type
 arguments (`(List<String>) l`): cast raw, the method takes the argument by
 unchecked conversion only, javac erases its result, and a call on that
-binds another way, or two overloads become ambiguous. There an overload
-whose signature gives the parameter a type variable of its class counts
-even where it is wider, erased: `put(T)` of a `Bag<StringBuilder>` is
-narrower than `put(CharSequence)`. Not one in a type argument
-(`Collection<T>` is never below `List<String>`) or the method's own, which
-is inferred from the argument; javac's signature of an inner class's
+binds another way, or two overloads become ambiguous. A call goes through
+the raw type first (`(Collection<String>) (Collection) List.of()`), as a
+cast types it on its own, not by the parameter. The cast is raw where the
+parameter names a class nested in a parameterized one
+(`Api<String>.Priv`), one this class may not name, or one this class's
+file names nowhere, which the text would write qualified and so keep the
+file from imports. There an overload whose signature gives the parameter a
+type variable of its class counts even where it is wider, erased: `put(T)`
+of a `Bag<StringBuilder>` is narrower than `put(CharSequence)`. Not one in
+a type argument (`Collection<T>` is never below `List<String>`) or the
+method's own, which is inferred from the argument, unless one of the
+class's bounds it (`<X extends T>`); javac's signature of an inner class's
 constructor leaves out the outer instance in front (`signatureParameter`).
 The file's own classes are written erased with raw receivers, where a type
 variable narrows nothing. Of a library's methods the overloads are not
@@ -1535,7 +1541,9 @@ owner (`new Sb().put(..)` of a `Base<T>`'s `put(T)` and
 `put(CharSequence)`), a lambda or method reference passed beside an
 overload of another functional interface, a field typed by a type variable
 read through a call, a variable that has held only null retyped to an array
-after a call took it (`m(var1)` of a `String[] var1` beside `m(Object)`).
+after a call took it (`m(var1)` of a `String[] var1` beside `m(Object)`),
+and a raw value source passed by unchecked conversion, whose result javac
+erased (`m(rawList()).put(null)`): the cast with type arguments keeps it.
 Decompiled whole, the classes beside are written erased, and a call of
 their `put(T)` then binds `put(CharSequence)`; decompiled alone, it binds
 as source did.

@@ -4513,19 +4513,29 @@ func (d *bodyDecompiler) overloadedInThisFile(owner, name, descriptor string, at
 // gives the descriptor's parameter at, of count, a type variable of its
 // class, which the receiver's type arguments may make narrower than its
 // erasure. A type variable the method declares is inferred from the
-// argument, and one in a type argument never makes the parameter narrower.
-// (An array is cast to anyway: no argument is known to fit one.)
+// argument, unless it is bounded by one of the class (`<X extends T>`), and
+// one in a type argument never makes the parameter narrower. (An array is
+// cast to anyway: no argument is known to fit one.)
 func parameterTakesTypeVariable(signature string, at, count int) bool {
 	param, declared := signatureParameter(signature, at, count)
-	return strings.HasPrefix(param, "T") && !slices.Contains(declared, strings.TrimSuffix(param[1:], ";"))
+	for depth := 0; strings.HasPrefix(param, "T") && depth < 8; depth++ {
+		bound, own := declared[strings.TrimSuffix(param[1:], ";")]
+		if !own {
+			return true
+		}
+		param = bound
+	}
+	return false
 }
 
 // signatureParameter is the parameter of a method's generic signature that
 // the descriptor's parameter at, of count, stands for, with the type
-// variables the method declares. javac's signature leaves out what it adds
-// in front: an inner class's outer instance, an enum's name and ordinal.
-func signatureParameter(signature string, at, count int) (string, []string) {
-	var declared []string
+// variables the method declares and the first bound of each. javac's
+// signature leaves out what it adds in front, an inner class's outer
+// instance; a local class's captured values, which it adds at the end, are
+// not read here, as no call of one is.
+func signatureParameter(signature string, at, count int) (string, map[string]string) {
+	declared := map[string]string{}
 	from := 0
 	if strings.HasPrefix(signature, "<") {
 		for from = 1; from < len(signature) && signature[from] != '>'; {
@@ -4533,10 +4543,15 @@ func signatureParameter(signature string, at, count int) (string, []string) {
 			if colon < 0 {
 				return "", nil
 			}
-			declared = append(declared, signature[from:from+colon])
+			name := signature[from : from+colon]
+			declared[name] = ""
 			for from += colon; from < len(signature) && signature[from] == ':'; {
 				if from++; from < len(signature) && strings.IndexByte("LT[", signature[from]) >= 0 {
-					from = skipSignatureType(signature, from)
+					end := skipSignatureType(signature, from)
+					if declared[name] == "" {
+						declared[name] = signature[from:min(end, len(signature))]
+					}
+					from = end
 				}
 			}
 		}
@@ -4580,10 +4595,13 @@ func skipSignatureType(signature string, at int) int {
 // parameters declared there too, like overloadedInThisFile; not a private
 // one, which this class does not see. Only one whose signature gives no
 // parameter a type variable. The cast names the parameter's type arguments
-// where it has some (generic), which this class may name: cast to a raw
-// `List`, the argument would take the method by unchecked conversion only,
-// whose result javac then erases, and overloads of the result bind another
-// way (`m((List) l).put(sb)`).
+// where it has some (generic): cast to a raw `List`, the argument would take
+// the method by unchecked conversion only, whose result javac then erases,
+// and overloads of the result bind another way (`m((List) l).put(sb)`). Not
+// where it names a class nested in a parameterized one (`Api<String>.Priv`),
+// one this class may not name, or one this class's file does not, which the
+// text would write by its qualified name and keep the file from imports;
+// there the cast is raw.
 func (d *bodyDecompiler) overloadedBeside(owner, name, descriptor string, at int, takes func(string, bool) bool) (overloaded bool, generic string) {
 	if strings.SplitN(owner, "$", 2)[0] == strings.SplitN(d.classFile.ThisClass, "$", 2)[0] {
 		return false, ""
@@ -4601,9 +4619,18 @@ func (d *bodyDecompiler) overloadedBeside(owner, name, descriptor string, at int
 		signature := SignatureOf(one.Attributes, declaring.Pool)
 		if one.Descriptor == descriptor {
 			called = !takesTypeVariable(signature)
-			if param, _ := signatureParameter(signature, at, len(params)); strings.Contains(param, "<") &&
-				!slices.ContainsFunc(signatureClasses(param), func(class string) bool { return !d.accessible(class) }) {
-				generic, _, _ = fieldTypeSignature(param, 0, d.scope())
+			if param, _ := signatureParameter(signature, at, len(params)); strings.Contains(param, "<") && !strings.Contains(param, ".") {
+				named := map[string]bool{}
+				namedClasses(d.classFile, named)
+				if !slices.ContainsFunc(signatureClasses(param), func(class string) bool {
+					top := strings.ReplaceAll(class, "/", ".")
+					if cut := strings.IndexByte(top[strings.LastIndexByte(top, '.')+1:], '$'); cut >= 0 {
+						top = top[:strings.LastIndexByte(top, '.')+1+cut]
+					}
+					return !d.accessible(class) || !named[top]
+				}) {
+					generic, _, _ = fieldTypeSignature(param, 0, d.scope())
+				}
 			}
 			continue
 		}
@@ -4650,8 +4677,9 @@ func (d *bodyDecompiler) wider(param, other string) bool {
 // accessible reports whether this class may name the class, as far as the
 // siblings read it: one of another package only where it is public or
 // protected, a protected nested one there only in a subclass of the class
-// around it, a private nested one only in the same top-level class, and the
-// classes around a nested one too. A class they do not read is taken to be.
+// around it or a class written in one's text, a private nested one only in the same
+// top-level class, and the classes around a nested one too. A class they do
+// not read is taken to be.
 func (d *bodyDecompiler) accessible(class string) bool {
 	top := func(binary string) string { return strings.SplitN(binary, "$", 2)[0] }
 	for depth := 0; class != "" && depth < 64; depth++ {
@@ -4673,7 +4701,12 @@ func (d *bodyDecompiler) accessible(class string) bool {
 		case flags&(accPublic|accProtected|accPrivate) == 0 && packageOf(class) != packageOf(d.classFile.ThisClass):
 			return false
 		case flags&accProtected != 0 && packageOf(class) != packageOf(d.classFile.ThisClass):
-			if subclass, _ := d.reaches(d.classFile.ThisClass, outer); !subclass {
+			// The body of a subclass, with the classes written in its text.
+			subclass := false
+			for around := d.classFile; around != nil && !subclass; around = around.around {
+				subclass, _ = d.reaches(around.ThisClass, outer)
+			}
+			if !subclass {
 				return false
 			}
 		}
@@ -4794,14 +4827,16 @@ func (d *bodyDecompiler) inThisFile(owner string, constructor bool, matches func
 // call names (ClassFile.rawReceivers), whose members are erased as the
 // descriptor is. A `new` of a class is no such receiver, written raw, unless
 // of an anonymous one, which names its type arguments (`new ArrayList<String>()
-// { .. }`); a call on a `new` is.
+// { .. }`), or of an inner class through an instance, which is of that
+// instance's parameterized type (`o.new Inner()`); a call on a `new` is.
 func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiver bool) ([]string, error) {
 	params := parameterSlots(descriptor, true)
 	receiverIsCall := false
 	receiverAt := len(d.stack) - len(params) - 1
 	if hasReceiver && receiverAt >= 0 {
 		receiver := d.stack[receiverAt]
-		receiverIsCall = receiver.Effects && receiver.Pending == 0 && (!receiver.Allocated || strings.Contains(receiver.Type, "<"))
+		receiverIsCall = receiver.Effects && receiver.Pending == 0 &&
+			(!receiver.Allocated || strings.Contains(receiver.Type, "<") || !strings.HasPrefix(receiver.Text, "new "))
 	}
 	rawReceiver := false
 	args := make([]string, len(params))
@@ -4921,8 +4956,15 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 				if cast == "" {
 					cast = typ
 				}
-				if overloaded {
-					text = "(" + cast + ") " + at(value, precUnary)
+				// A call is typed on its own inside a cast, not by the parameter
+				// (`(List<String>) List.of()` is a List<Object>), also one source
+				// cast raw: through the raw type, the cast with type arguments
+				// takes it.
+				if operand := at(value, precUnary); overloaded {
+					if cast != typ && value.Effects {
+						operand = "(" + typ + ") " + operand
+					}
+					text = "(" + cast + ") " + operand
 				}
 			}
 		}
