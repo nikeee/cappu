@@ -1492,21 +1492,31 @@ many parameters there too, of another reference type at the argument's
 position that may take it, as far as the siblings and the JDK's names tell
 (`overloadedInThisFile`, `mayTake`; an array is a Cloneable and a
 Serializable too), the argument is cast to the parameter its descriptor
-names unless it is of that type. A variable is of the type it is declared
-where that is settled, not while it is open or tentative; a literal and a
-value of a subclass are not, nor a call that returns Object or Object[],
-which may be a generic method's whose type javac infers
-(`pub((Object) id("z"))`, `many((Object[]) Arrays.copyOf(a, 1))`). An
-overload above the parameter (`wider`) does not count where the argument is
-known to be below it: `m(Object)` never binds where `m(Hidden)` would, and
-the cast for it may name a type the call cannot see. So is one to a method of a class read beside this one whose signature gives no
-parameter a type variable (`overloadedBeside`; not its private overloads,
-which the call does not see). Against a type variable the cast to its erased
-parameter may not compile (`Box<Integer>.put((Object) x)`), and of a
-library's methods the overloads are not known. Still open: overloads split
-between a class and its superclass in another file, a lambda or method
-reference passed beside an overload of another functional interface, a
-field typed by a type variable read through a call.
+names unless it is of that type. A variable is of the type it is declared,
+not of what was last stored in it; one only tentatively of it may be
+declared narrower yet, after the call is written, so which overloads take
+it is not known. A literal and a value of a subclass are not of the type,
+nor a call that returns Object or Object[], which may be a generic method's
+whose type javac infers (`pub((Object) id("z"))`,
+`many((Object[]) Arrays.copyOf(a, 1))`); a `new` is of the class it names
+(`expr.Allocated`), not a call on it. Where the argument is known to be
+below the parameter, also a tentative variable, an overload of a parameter
+above it, erased, does not count (`wider`): `m(Object)` never binds instead
+of `m(Hidden)`. Unless the overload's signature gives that parameter a type
+variable: `put(T)` of a `Bag<StringBuilder>` is narrower than
+`put(CharSequence)`. Nor is the argument cast to a type this class may not
+name, a package-private one of another package or a private one of another
+top-level class (`accessible`), which source could not have written either.
+An argument to a method of a class read beside this one is cast the same
+where the called method's signature gives no parameter a type variable
+(`overloadedBeside`; not its private overloads, which the call does not
+see): against one, the cast to its erased parameter may not compile
+(`Box<Integer>.put((Object) x)`). Of a library's methods the overloads are
+not known. Still open: overloads split between a class and its superclass
+in another file, a lambda or method reference passed beside an overload of
+another functional interface, a field typed by a type variable read
+through a call, a variable that has held only null retyped to an array
+after a call took it (`m(var1)` of a `String[] var1` beside `m(Object)`).
 
 javac names the type of the instance source wrote as a member's owner, and a
 package-private member is none of a subclass in another package, which may

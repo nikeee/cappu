@@ -1792,9 +1792,11 @@ interface NullArgFinder { Optional<Object> find(String k); }
 // like one of the file's own (`add((Collection) l)`). One with a type
 // variable does not, as the cast to its erased parameter may not compile
 // against its type arguments, and a private overload, which the call does
-// not see, a wider one, which never binds instead and whose type the call may
-// not see either (`m(Object)` beside a package-private `m(Hidden)`), and a
-// call of a known type no other takes, do not count.
+// not see, a wider one, which never binds instead (`m(Object)` beside a
+// package-private `m(Hidden)`), and a call of a known type no other takes, do
+// not count. One of a type variable is not wider (`Bag<StringBuilder>`'s
+// `put(T)`). A type this class may not name is no cast, also for a variable
+// of a tentative type (`(Hidden)`, a private `(Api2.Key)`).
 func TestDecompileCastsAnArgumentWhereAnOverloadBesideWouldTakeIt(t *testing.T) {
 	sources := map[string]string{
 		"Pm.java": `public class Pm {
@@ -1822,23 +1824,61 @@ public class Reg {
 class Hidden {}
 `,
 		"Pub.java": `package p;
-public class Pub extends Hidden {}
+public class Pub extends Hidden { public String t() { return "t"; } }
+`,
+		"A.java": `package p;
+public class A extends Pub {}
+`,
+		"B.java": `package p;
+public class B extends Pub {}
 `,
 		"Api.java": `package p;
 public class Api {
   public String m(Hidden h) { return "h"; }
   public String m(Object o) { return "o"; }
+  public String n(Hidden h) { return "h"; }
+  public String n(String s) { return "s"; }
+}
+`,
+		"Api2.java": `public class Api2 {
+  private static class Key {}
+  public static class PubKey extends Key { public String t() { return "t"; } }
+  public static class K1 extends PubKey {}
+  public static class K2 extends PubKey {}
+  public String m(Key k) { return "k"; }
+  public String m(String s) { return "s"; }
+}
+`,
+		"Bag.java": `public class Bag<T> {
+  public String put(T t) { return "T"; }
+  public String put(CharSequence c) { return "C"; }
+  public String at(int k, T t) { return "T"; }
+  public String at(int k, CharSequence c) { return "C"; }
+  public static Bag<StringBuilder> make() { return new Bag<>(); }
 }
 `,
 		"Use.java": `import java.util.*;
 public class Use {
   static <X> X id(X x) { return x; }
+  static String merged(boolean f) {
+    p.Pub x;
+    if (f) x = new p.A(); else x = new p.B();
+    String r = new p.Api().n(x) + new p.Api().m(x);
+    return r + x.t();
+  }
+  static String keyed(boolean f) {
+    Api2.PubKey x;
+    if (f) x = new Api2.K1(); else x = new Api2.K2();
+    return new Api2().m(x) + x.t();
+  }
   public static void main(String[] args) {
+    StringBuilder sb = new StringBuilder("b");
     Pm pm = new Pm();
     List<String> l = new ArrayList<>();
     System.out.println(pm.take((CharSequence) "s") + pm.take("s") + Box.of().put(5) + pm.hid("h")
         + pm.any(Integer.valueOf(4)) + new Reg().add((Collection<String>) l) + new p.Api().m(new p.Pub())
-        + Box.of().put(id(6)));
+        + Box.of().put(id(6)) + merged(true) + keyed(false) + Bag.make().put((CharSequence) sb)
+        + Bag.make().at(1, (CharSequence) sb));
   }
 }
 `,
@@ -1856,16 +1896,18 @@ public class Use {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantText(t, text, ".put((Integer) id(")
+	wantText(t, text, ".put((Integer) id(", ".put((CharSequence) ", ".at(1, (CharSequence) ")
 	compileWithJavacOn(t, filepath.Join(t.TempDir(), "again"), "Use", text, classes)
 }
 
 // Beside an overload of as many parameters, an argument javac compiled
 // against a wider parameter binds the narrower one where nothing says its
 // type: a literal, a call whose type javac infers, a value of a subclass, a
-// variable of a guessed type. Cast to the parameter, it binds the same, also
-// a constructor's. Where the overloads take the same type, or none of the
-// others could take the argument, it is not cast.
+// variable of a guessed type, a call on a `new`. Cast to the parameter, it
+// binds the same, also a constructor's. Where the overloads take the same
+// type, none of the others could take the argument, or the other one is of a
+// parameter above it (`coll(List)` beside `coll(Collection)`) and the
+// argument is known to be below it, it is not cast.
 func TestDecompileCastsAnArgumentWhereAnOverloadWouldTakeIt(t *testing.T) {
 	for _, flags := range [][]string{nil, {"-g"}} {
 		source := roundTripAll(t, "Ov", map[string]string{"Ov.java": `import java.util.*;
@@ -1889,6 +1931,10 @@ public class Ov {
   static class Job implements Runnable { public void run() {} }
   String six(Object o) { return "6o"; }
   String six(Runnable r) { return "6r"; }
+  String coll(java.util.Collection<?> c) { return "cc"; }
+  String coll(java.util.List<?> l) { return "cl"; }
+  String ser(Object o) { return "so"; }
+  String ser(java.io.Serializable s) { return "ss"; }
   String arr(Object o) { return "ao"; }
   String arr(Cloneable c) { return "ac"; }
   String many(Object[] o) { return "mo"; }
@@ -1914,14 +1960,15 @@ public class Ov {
         + pub((Object) id("z")) + pub(id("z")) + pub((Object) l.get(0)) + pub(l.get(0)) + pub((Object) this)
         + pub((CharSequence) new StringBuilder("q")) + two("a", (Object) "b") + three("t") + three((Object) 3) + four(new Leaf())
         + five((Object) new Job()) + arr((Object) new String[] {"a"}) + many((Object[]) java.util.Arrays.copyOf(new String[] {"b"}, 1))
-        + open(true) + six(new Object()) + made + new Ov("n").made;
+        + open(true) + six(new Object()) + coll(new java.util.ArrayList<String>()) + ser((Object) new String[] {"s"})
+        + five(new String[] {"x"}) + pub((Object) new java.util.ArrayList<String>(List.of("a")) {}.get(0)) + made + new Ov("n").made;
   }
   public static void main(String[] args) { System.out.println(new Ov().run()); }
 }
 `}, flags...)["Ov"]
 		wantText(t, source, `pub((Object) "s")`, `pub((CharSequence) "s")`, `pub((Object) id("z"))`, `this((Object) "k")`,
 			`two("a", (Object) "b")`, `three("t")`, `three((Object) Integer.valueOf(3))`, `five((Object) new `, `many((Object[]) Arrays.copyOf(`)
-		wantNoText(t, source, "four((Object)", "six((Object)")
+		wantNoText(t, source, "four((Object)", "six((Object)", "coll((List)", "five((Object) new String[]")
 	}
 }
 
@@ -3498,7 +3545,7 @@ func TestDecompileTypesAMergedVariableByItsFirstUse(t *testing.T) {
 		"cappu: a variable whose uses ask for different types",
 		"Object var1;", "synchronized (var1) {",
 		"Number var2;", "Number var3 = var2;",
-		"Object var3 = var2;", "return useN((Object) var3);", "return useN((Number) var2);",
+		"Object var3 = var2;", "return useN((Object) var3);", "return useN(var2);",
 		"Number var3 = (Number) var2;",
 		"IOException var1 = null;", "throw var1;",
 		// nulled: `append((CharSequence) s)` and `append(s)` ask for two types

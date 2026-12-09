@@ -140,6 +140,9 @@ type expr struct {
 	// Effects marks a value that does something when it runs - a call. Dropping
 	// it has to keep it as a statement, and nothing may write it twice.
 	Effects bool
+	// Allocated is set on a `new` of a class: it is of the class it names, not
+	// of what a generic method's call returns.
+	Allocated bool
 	// Pending is the id of the object `new` left on the stack, which is not a
 	// value until its constructor has run. Every copy carries the same id, so
 	// the call can put `new C(...)` in all of their places at once. Zero means
@@ -4477,7 +4480,7 @@ func descriptorParameters(descriptor string) []string {
 // inherits counts when the class or interface it is inherited from is one of
 // those too; a constructor is never inherited.
 func (d *bodyDecompiler) declaredInThisFile(owner, name, descriptor string) bool {
-	return d.inThisFile(owner, name == "<init>", func(one Member) bool {
+	return d.inThisFile(owner, name == "<init>", func(one Member, _ *ClassFile) bool {
 		return one.Name == name && one.Descriptor == descriptor
 	})
 }
@@ -4486,17 +4489,51 @@ func (d *bodyDecompiler) declaredInThisFile(owner, name, descriptor string) bool
 // that has an overload of as many parameters declared there too, of another
 // reference type at the parameter at, which takes the argument: a call may
 // bind that one instead where the argument is of a narrower type than the
-// parameter. Not javac's bridges, which source does not declare.
-func (d *bodyDecompiler) overloadedInThisFile(owner, name, descriptor string, at int, takes func(string) bool) bool {
+// parameter. Not javac's bridges, which source does not declare. takes is
+// told the overload's parameter and whether its signature gives it a type
+// variable, which a receiver's type arguments may make narrower than its
+// erasure.
+func (d *bodyDecompiler) overloadedInThisFile(owner, name, descriptor string, at int, takes func(string, bool) bool) bool {
 	params := descriptorParameters(descriptor)
-	return d.inThisFile(owner, name == "<init>", func(one Member) bool {
+	return d.inThisFile(owner, name == "<init>", func(one Member, declaring *ClassFile) bool {
 		if one.Name != name || one.Descriptor == descriptor || one.Flags&(accBridge|accSynthetic) != 0 {
 			return false
 		}
 		other := descriptorParameters(one.Descriptor)
 		return len(other) == len(params) && other[at] != params[at] && strings.IndexByte("L[", other[at][0]) >= 0 &&
-			takes(other[at])
+			takes(other[at], parameterTakesTypeVariable(SignatureOf(one.Attributes, declaring.Pool), at))
 	})
+}
+
+// parameterTakesTypeVariable reports whether a method's generic signature
+// gives its parameter at a type variable, also in a type argument.
+func parameterTakesTypeVariable(signature string, at int) bool {
+	open := strings.IndexByte(signature, '(')
+	if open < 0 {
+		return false
+	}
+	for i, from := 0, open+1; from < len(signature) && signature[from] != ')'; i++ {
+		end := from
+		for end < len(signature) && signature[end] == '[' {
+			end++
+		}
+		if end < len(signature) && (signature[end] == 'L' || signature[end] == 'T') {
+			for depth := 0; end < len(signature) && (signature[end] != ';' || depth > 0); end++ {
+				switch signature[end] {
+				case '<':
+					depth++
+				case '>':
+					depth--
+				}
+			}
+		}
+		end++
+		if i == at {
+			return takesTypeVariable("(" + signature[from:min(end, len(signature))] + ")V")
+		}
+		from = end
+	}
+	return false
 }
 
 // overloadedBeside reports a method or constructor of a class read beside
@@ -4506,7 +4543,7 @@ func (d *bodyDecompiler) overloadedInThisFile(owner, name, descriptor string, at
 // parameter a type variable, whose parameter types are the ones its
 // descriptor names, erased: a cast to one of those compiles against the
 // class itself as well as decompiled.
-func (d *bodyDecompiler) overloadedBeside(owner, name, descriptor string, at int, takes func(string) bool) bool {
+func (d *bodyDecompiler) overloadedBeside(owner, name, descriptor string, at int, takes func(string, bool) bool) bool {
 	if strings.SplitN(owner, "$", 2)[0] == strings.SplitN(d.classFile.ThisClass, "$", 2)[0] {
 		return false
 	}
@@ -4526,7 +4563,8 @@ func (d *bodyDecompiler) overloadedBeside(owner, name, descriptor string, at int
 		}
 		other := descriptorParameters(one.Descriptor)
 		overloaded = overloaded || len(other) == len(params) && other[at] != params[at] &&
-			strings.IndexByte("L[", other[at][0]) >= 0 && takes(other[at])
+			strings.IndexByte("L[", other[at][0]) >= 0 &&
+			takes(other[at], parameterTakesTypeVariable(SignatureOf(one.Attributes, declaring.Pool), at))
 	}
 	return called && overloaded
 }
@@ -4551,21 +4589,45 @@ func (d *bodyDecompiler) mayTake(typ, param string) bool {
 	return reached || !known
 }
 
-// wider reports whether the parameter type other is above param, as far as
-// the siblings and the JDK's names tell: for an argument whose type is known
-// to be below param, an overload that takes other never binds where one that
-// takes param would not.
+// wider reports whether the class type other is above the class type param,
+// as far as the siblings and the JDK's names tell: for an argument whose type
+// is known to be below param, an overload that takes other, erased, never
+// binds instead of one that takes param.
 func (d *bodyDecompiler) wider(param, other string) bool {
-	switch {
-	case other == "Ljava/lang/Object;":
-		return true
-	case param[0] == '[':
-		return other == "Ljava/lang/Cloneable;" || other == "Ljava/io/Serializable;"
-	case param[0] != 'L' || other[0] != 'L':
+	if other[0] != 'L' {
 		return false
 	}
 	reached, _ := d.reaches(param[1:len(param)-1], other[1:len(other)-1])
 	return reached
+}
+
+// accessible reports whether this class may name the class, as far as the
+// siblings read it: one of another package only where it is public or
+// protected, a private nested one only in the same top-level class, and the
+// classes around a nested one too. A class they do not read is taken to be.
+func (d *bodyDecompiler) accessible(class string) bool {
+	top := func(binary string) string { return strings.SplitN(binary, "$", 2)[0] }
+	for depth := 0; class != "" && depth < 64; depth++ {
+		read, ok := d.classFile, class == d.classFile.ThisClass
+		if !ok {
+			read, ok = SiblingClass(d.classFile.Siblings, class)
+		}
+		if !ok {
+			return true
+		}
+		flags := read.Flags
+		if inner, nested := InnerClassFlags(read)[class]; nested {
+			flags = inner
+		}
+		switch {
+		case flags&accPrivate != 0 && top(class) != top(d.classFile.ThisClass):
+			return false
+		case flags&(accPublic|accProtected|accPrivate) == 0 && packageOf(class) != packageOf(d.classFile.ThisClass):
+			return false
+		}
+		class = innerClasses(read)[class].outer
+	}
+	return true
 }
 
 // reaches reports whether want, an internal name, is class or a type above
@@ -4634,7 +4696,7 @@ func (d *bodyDecompiler) internalOf(dotted string) string {
 // inThisFile reports whether owner, a class this file writes but an
 // anonymous or local one, declares a member that matches, or inherits one
 // from such a class; a constructor is never inherited.
-func (d *bodyDecompiler) inThisFile(owner string, constructor bool, matches func(Member) bool) bool {
+func (d *bodyDecompiler) inThisFile(owner string, constructor bool, matches func(Member, *ClassFile) bool) bool {
 	top := func(binary string) string {
 		if cut := strings.IndexByte(binary, '$'); cut >= 0 {
 			return binary[:cut]
@@ -4659,7 +4721,7 @@ func (d *bodyDecompiler) inThisFile(owner string, constructor bool, matches func
 			}
 			declaring = read
 		}
-		if slices.ContainsFunc(declaring.Methods, matches) {
+		if slices.ContainsFunc(declaring.Methods, func(one Member) bool { return matches(one, declaring) }) {
 			return true
 		}
 		if constructor {
@@ -4766,24 +4828,21 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 			!primitiveTypeNames[value.Type] {
 			typ, writable := sourceTypeName(target, d.scope())
 			// A variable is of the type it is declared, whatever was last
-			// stored in it - where that type is settled: one still open, or
-			// only tentatively of it, may be declared narrower yet. A call that returns Object or an array of
-			// it may be of any type, as a generic method's.
-			valueType := value.Type
+			// stored in it. A call that returns Object or an array of it may
+			// be of any type, as a generic method's, not a `new`.
+			valueType, settled := value.Type, true
 			if held, named := d.byName[value.Text]; named {
-				valueType = held.Type
-				if held.Open || held.Tentative {
-					valueType = ""
-				}
+				valueType, settled = held.Type, !held.Open && !held.Tentative
 			}
 			if valueType == typ && (target == "java.lang.Object" || target == "java.lang.Object[]") && value.Effects &&
-				!value.Cast && !strings.HasPrefix(value.Text, "new ") {
+				!value.Cast && !value.Allocated {
 				valueType = ""
 			}
-			// An overload above the parameter never binds instead of it for an
-			// argument known to be below the parameter, and the cast for it
-			// may name a type the call cannot see; for any other argument it
-			// may be the only one that takes it as written.
+			// An overload of a parameter above this one, erased, never binds
+			// instead of it for an argument known to be below this one. A
+			// variable only tentatively of its type is below it all the same,
+			// but may be declared narrower yet, after the call is written:
+			// which overloads take it is not known.
 			param := descriptorParameters(descriptor)[i]
 			fits := false
 			if valueType != "" && param[0] == 'L' && !strings.HasSuffix(valueType, "[]") {
@@ -4791,9 +4850,18 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 					fits, _ = d.reaches(class, param[1:len(param)-1])
 				}
 			}
-			takes := func(other string) bool { return d.mayTake(valueType, other) && (!fits || !d.wider(param, other)) }
-			if writable && valueType != typ && (d.declaredInThisFile(owner, name, descriptor) &&
-				d.overloadedInThisFile(owner, name, descriptor, i, takes) || d.overloadedBeside(owner, name, descriptor, i, takes)) {
+			if !settled {
+				valueType = ""
+			}
+			takes := func(other string, variable bool) bool {
+				return d.mayTake(valueType, other) && (!fits || variable || !d.wider(param, other))
+			}
+			// Nor is it cast to a type this class may not name, which source
+			// could not have written either.
+			element := strings.TrimLeft(param, "[")
+			if writable && valueType != typ && (element[0] != 'L' || d.accessible(element[1:len(element)-1])) &&
+				(d.declaredInThisFile(owner, name, descriptor) && d.overloadedInThisFile(owner, name, descriptor, i, takes) ||
+					d.overloadedBeside(owner, name, descriptor, i, takes)) {
 				text = "(" + typ + ") " + at(value, precUnary)
 			}
 		}
@@ -6417,10 +6485,11 @@ func (d *bodyDecompiler) construct(target MemberRef) error {
 		valueType = anonType
 	}
 	value := expr{
-		Text:    text,
-		Prec:    precPrimary,
-		Type:    valueType,
-		Effects: true,
+		Text:      text,
+		Prec:      precPrimary,
+		Type:      valueType,
+		Effects:   true,
+		Allocated: true,
 	}
 	// An enum constant's `new` carries the name and the ordinal javac added in
 	// front of what source wrote.
