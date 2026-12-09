@@ -1725,12 +1725,11 @@ body. A class written inside its outer one names itself by the same rule
 no name source can write and keeps its binary one, which `writtenInPart`
 lets no body name, not even its own. Only a class neither knows falls back
 on the list: not in it is top-level, and with no list at all the `$` still
-splits. Two gaps remain: a
-member class whose own simple name holds a `$` (`A.B$C`) is written
-`A$B.C`, since the outer class an entry names is not read; and a type
-annotation inside a nested name (`annotationSet.piece`) still requires every
-`$` to be listed, so one on a top-level `$` class is left out with a
-comment.
+splits. Two gaps remain: a member class whose own simple name holds a `$`
+(`A.B$C`) is written `A$B.C`, since the outer class an entry names is not
+read; and a type annotation inside a nested name (`annotationSet.piece`)
+still requires every `$` to be listed, so one on a top-level `$` class is
+left out with a comment.
 
 ## Generic method heads: erased, also where the throws clause names a variable
 
