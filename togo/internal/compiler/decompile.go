@@ -4466,7 +4466,7 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 		// with a `String` overload alongside it also re-resolves. Closing it needs
 		// the callee's other overloads, which live outside this class file.
 		if text == "null" && target == "java.lang.Object" && receiverIsCall {
-			if !d.classFile.rawReceivers || isAnonymousOrLocal(owner) || d.stack[receiverAt].Shared != 0 {
+			if !d.classFile.rawReceivers || d.stack[receiverAt].Shared != 0 {
 				return nil, bail(nullArgumentOfACall)
 			}
 			rawReceiver = true

@@ -1808,6 +1808,39 @@ public class RawBar {
 	wantNoText(t, source, "RawBar$1Count")
 }
 
+// A local class is never written inside the method it lives in, only in a
+// file of its own, under its binary name: there the pass that casts a call's
+// result to its raw class may name the class itself (#96).
+func TestDecompileCastsALocalClassReceiverToItself(t *testing.T) {
+	if !hasTool("javac") || !hasTool("java") {
+		t.Skip("no JDK (javac/java)")
+	}
+	classes, decompiled := decompileProgram(t, map[string]string{"Loc.java": `public class Loc {
+  static Object run() {
+    class Local {
+      Local self() { return this; }
+      Object foo(Object o) { return o == null ? "null" : "x"; }
+      Object bar() { return self().foo(null); }
+    }
+    return new Local().bar();
+  }
+  public static void main(String[] args) { System.out.println(run()); }
+}
+`})
+	wantText(t, decompiled["Loc"], "cappu: a local class")
+	local, err := DecompileWith(readClass(t, classes, "Loc$1Local"), siblingsIn(classes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, local, "return ((Loc$1Local) this.self()).foo((Object) null);")
+	wantNoText(t, local, "cappu:")
+	again := t.TempDir()
+	compileWithJavacOn(t, again, "Loc$1Local", local, classes)
+	if got := runJava(t, again+string(os.PathListSeparator)+classes, "Loc"); got != "null\n" {
+		t.Errorf("the decompiled local class runs differently: %q", got)
+	}
+}
+
 // An assignment the stack still wants is the expression it is, in place: a
 // long or double local (`dup2; lstore`), a field (`dup_x1; putfield`, `dup;
 // putstatic`), an array element (`dup_x2; iastore`). And a receiver copied for
@@ -4018,8 +4051,8 @@ func TestDecompileWritesAPreIncrementUsedAsAValue(t *testing.T) {
 
 // The increment goes into the load after it only where that load reads the
 // variable it increments (#96). javac writes no other shape, so the test
-// makes one: the load after `iinc 2 -1` is turned into one of h, which `--i`
-// in its place would no longer read.
+// makes one: the load after `iinc 2 -1` is turned into one of h or of k,
+// which `--i` in its place would no longer read.
 func TestDecompileKeepsAnIncrementOutOfALoadOfAnotherVariable(t *testing.T) {
 	if !hasTool("javac") {
 		t.Skip("no JDK (javac)")
@@ -4028,24 +4061,27 @@ func TestDecompileKeepsAnIncrementOutOfALoadOfAnotherVariable(t *testing.T) {
   static int hash(byte[] val) {
     int h = 0;
     int i = val.length;
+    int k = i * 31;
     while (i > 0) h += i * val[--i];
-    return h;
+    return h + k;
   }
 }
 `})
-	b := readClass(t, dir, "Pre")
 	incrementAndLoad := []byte{0x84, 2, 0xff, 0x1c} // iinc 2 -1, iload_2
-	at := bytes.Index(b, incrementAndLoad)
-	if at < 0 || bytes.Count(b, incrementAndLoad) != 1 {
-		t.Fatalf("not one `iinc 2 -1; iload_2` in the class")
+	for _, load := range []byte{0x1b, 0x1d} {       // iload_1, iload_3
+		b := readClass(t, dir, "Pre")
+		at := bytes.Index(b, incrementAndLoad)
+		if at < 0 || bytes.Count(b, incrementAndLoad) != 1 {
+			t.Fatalf("not one `iinc 2 -1; iload_2` in the class")
+		}
+		b[at+3] = load
+		got, err := DecompileWith(b, siblingsIn(dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantText(t, got, "an increment of a variable that is already on the stack")
+		wantNoText(t, got, "--var")
 	}
-	b[at+3] = 0x1b // iload_1
-	got, err := DecompileWith(b, siblingsIn(dir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantText(t, got, "an increment of a variable that is already on the stack")
-	wantNoText(t, got, "--var")
 }
 
 // An increment is not a value that may be written twice or moved - and it is
