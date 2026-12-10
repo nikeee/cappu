@@ -4901,58 +4901,104 @@ func (d *bodyDecompiler) innerOfGeneric(dotted string) bool {
 // arguments (`ArrayList raw()`), not of one that has some, a type variable
 // or a class without type parameters. javac names the type of the receiver
 // as the owner, so the member may be one owner inherits, which the classes
-// above it declare: the superclasses first, as a class's method wins over an
-// interface's, then the interfaces, and not a private one above owner. One
-// javac added has no Signature to tell: a bridge that makes a method public
-// is passed for the method it calls above, and a captured `val$x` or a
-// `this$0`, declared nowhere else, is taken to have type arguments.
+// above it declare, looked up as Java does: the first a class of owner's
+// superclass chain declares where it is a field or a method not abstract;
+// else that abstract one and every method of the interfaces above but one
+// another of them overrides (`J extends I`), raw only where all of them are,
+// as javac takes the one of the most specific type. Not a member owner does
+// not inherit: a private one of a class above, a package-private one of
+// another package, an interface's static method. One javac added has no
+// Signature to tell: a bridge that makes a method public is passed for the
+// method it calls above, and a captured `val$x` or a `this$0`, declared
+// nowhere else, is taken to have type arguments.
 func (d *bodyDecompiler) rawSource(owner, name, descriptor string) bool {
-	members := func(read *ClassFile) []Member {
-		if strings.HasPrefix(descriptor, "(") {
-			return read.Methods
+	method := strings.HasPrefix(descriptor, "(")
+	read := func(class string) (*ClassFile, bool) {
+		if class == d.classFile.ThisClass {
+			return d.classFile, true
 		}
-		return read.Fields
+		return SiblingClass(d.classFile.Siblings, class)
 	}
-	var read *ClassFile
-	at := -1
-	for next, seen := []string{owner}, map[string]bool{}; at < 0 && len(next) > 0; next = next[1:] {
-		if seen[next[0]] {
-			continue
+	declared := func(class string, one *ClassFile) (Member, bool) {
+		members := one.Fields
+		if method {
+			members = one.Methods
 		}
-		seen[next[0]] = true
-		one, ok := d.classFile, next[0] == d.classFile.ThisClass
-		if !ok {
-			one, ok = SiblingClass(d.classFile.Siblings, next[0])
-		}
-		if !ok {
-			continue
-		}
-		read, at = one, slices.IndexFunc(members(one), func(m Member) bool {
+		at := slices.IndexFunc(members, func(m Member) bool {
 			return m.Name == name && m.Descriptor == descriptor && m.Flags&accSynthetic == 0 &&
-				(m.Flags&accPrivate == 0 || next[0] == owner)
+				(m.Flags&accPrivate == 0 || class == owner) &&
+				(m.Flags&(accPublic|accProtected|accPrivate) != 0 || packageOf(class) == packageOf(owner)) &&
+				(!method || one.Flags&accInterface == 0 || m.Flags&accStatic == 0 || class == owner)
 		})
-		next = append([]string{next[0], one.SuperClass}, append(next[1:], one.Interfaces...)...)
+		if at < 0 {
+			return Member{}, false
+		}
+		return members[at], true
 	}
-	if at < 0 {
-		return false
+	raw := func(one *ClassFile, member Member) bool {
+		typ := descriptor[strings.LastIndexByte(descriptor, ')')+1:]
+		if signature := SignatureOf(member.Attributes, one.Pool); signature != "" {
+			signature, _, _ = strings.Cut(signature, "^")
+			typ = signature[strings.LastIndexByte(signature, ')')+1:]
+		}
+		if !strings.HasPrefix(typ, "L") || strings.Contains(typ, "<") {
+			return false
+		}
+		if declaring, ok := read(typ[1 : len(typ)-1]); ok {
+			return strings.HasPrefix(SignatureOf(declaring.Attributes, declaring.Pool), "<")
+		}
+		return jdkNames()[typ[1:len(typ)-1]].generic
 	}
-	typ := descriptor[strings.LastIndexByte(descriptor, ')')+1:]
-	if signature := SignatureOf(members(read)[at].Attributes, read.Pool); signature != "" {
-		signature, _, _ = strings.Cut(signature, "^")
-		typ = signature[strings.LastIndexByte(signature, ')')+1:]
+	type candidate struct {
+		class  string
+		read   *ClassFile
+		member Member
 	}
-	if !strings.HasPrefix(typ, "L") || strings.Contains(typ, "<") {
-		return false
+	var found []candidate
+	var interfaces []string
+	for class, depth := owner, 0; class != "" && depth < 64; depth++ {
+		one, ok := read(class)
+		if !ok {
+			break
+		}
+		interfaces = append(interfaces, one.Interfaces...)
+		if member, ok := declared(class, one); ok {
+			if !method || one.Flags&accInterface == 0 && member.Flags&accAbstract == 0 {
+				return raw(one, member)
+			}
+			found = append(found, candidate{class, one, member})
+			if one.Flags&accInterface == 0 {
+				break
+			}
+		}
+		class = one.SuperClass
 	}
-	class := typ[1 : len(typ)-1]
-	declaring, ok := d.classFile, class == d.classFile.ThisClass
-	if !ok {
-		declaring, ok = SiblingClass(d.classFile.Siblings, class)
+	for seen := map[string]bool{}; len(interfaces) > 0; interfaces = interfaces[1:] {
+		class := interfaces[0]
+		one, ok := read(class)
+		if seen[class] || !ok {
+			continue
+		}
+		seen[class] = true
+		if member, ok := declared(class, one); ok {
+			found = append(found, candidate{class, one, member})
+		}
+		interfaces = append(interfaces, one.Interfaces...)
 	}
-	if ok {
-		return strings.HasPrefix(SignatureOf(declaring.Attributes, declaring.Pool), "<")
+	all := false
+	for _, one := range found {
+		if slices.ContainsFunc(found, func(other candidate) bool {
+			overrides, _ := d.reaches(other.class, one.class)
+			return other.class != one.class && overrides
+		}) {
+			continue
+		}
+		if !raw(one.read, one.member) {
+			return false
+		}
+		all = true
 	}
-	return jdkNames()[class].generic
+	return all
 }
 
 // superConstructor tells, of the constructor of an anonymous class read

@@ -2252,12 +2252,12 @@ func TestDecompileCastsAnArgumentWhereAnInheritedOverloadWouldTakeIt(t *testing.
 // o()), not a private one above it (S13's F), and also an interface's field or
 // default method, one with a generic `throws`, an instance field, a class of
 // the JDK's or of the siblings without type parameters, a member of the class
-// itself, also a private one. A member javac added has no Signature: a bridge that makes a method
-// public is read for the method above it (Pub13's r()), and a captured
-// variable is taken to have type arguments. A null
-// passed to an inner class of a static class, or of one of the JDK's without
-// type parameters, is written beside a lambda, and a top-level class with a
-// `$` in its name is named by it.
+// itself, also a private one. A member javac added has no Signature: a bridge
+// that makes a method public is read for the method above it (Pub13's r()),
+// and a captured variable is taken to have type arguments. A null passed to an
+// inner class of a static class, or of one of the JDK's without type
+// parameters, is written beside a lambda, and a top-level class with a `$` in
+// its name is named by it.
 func TestDecompileTellsARawSourceFromOneWithTypeArguments(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
@@ -2363,6 +2363,93 @@ public class Use13 {
 	again := filepath.Join(t.TempDir(), "again")
 	compileWithJavacOn(t, again, "Use13", text, classes)
 	if actual, expected := runJava(t, again+string(os.PathListSeparator)+classes, "Use13"), runJava(t, classes, "Use13"); actual != expected {
+		t.Errorf("the decompiled program runs differently: %q vs %q", actual, expected)
+	}
+}
+
+// A member owner inherits is looked up as Java does: a class's method that
+// is not abstract wins over an interface's, but an abstract one beside an
+// interface's of type arguments does not (O16's o()), a sub-interface's
+// overrides the one above (Od16's d(), Oe16's e()), as an abstract one does
+// the class's above it (Ob16's o()), and what owner does not inherit is none:
+// a package-private field of another package (Of16's F), an interface's
+// static method (Os16's and Ou16's d()); a private member of a class this
+// file nests is (Holder's F).
+func TestDecompileTellsARawSourceAsJavaLooksItUp(t *testing.T) {
+	if !hasTool("javac") || !hasTool("java") {
+		t.Skip("no JDK (javac/java)")
+	}
+	raw, typed := "@SuppressWarnings(\"rawtypes\") java.util.ArrayList", "java.util.ArrayList<String>"
+	sources := map[string]string{
+		"Bag16.java": `public class Bag16<T> {
+  public String put(T t) { return "T"; }
+  public String put(CharSequence c) { return "C"; }
+}
+`,
+		"Api16.java": `import java.util.*;
+public class Api16<T> {
+  public Bag16<StringBuilder> m(List<String> l) { return new Bag16<>(); }
+  public String m(T t) { return "t"; }
+  public static Api16<Integer> make() { return new Api16<>(); }
+}
+`,
+		"SS16.java": "public abstract class SS16 { public abstract " + raw + " o(); }\n",
+		"S16.java":  "public abstract class S16 extends SS16 {}\n",
+		"I16.java":  "public interface I16 { default " + typed + " o() { return new java.util.ArrayList<>(); } }\n",
+		"O16.java": `@SuppressWarnings("unchecked") public abstract class O16 extends S16 implements I16 {
+  public static O16 make() { return new O16() { public java.util.ArrayList<String> o() { return new java.util.ArrayList<>(); } }; }
+}
+`,
+		"Id16.java": "public interface Id16 { default " + raw + " d() { return new java.util.ArrayList(); } }\n",
+		"Jd16.java": "public interface Jd16 extends Id16 { default " + typed + " d() { return new java.util.ArrayList<>(); } }\n",
+		"Sd16.java": "public class Sd16 implements Jd16 {}\n",
+		"Od16.java": "public class Od16 extends Sd16 implements Id16 {}\n",
+		"Ie16.java": "public interface Ie16 { default " + typed + " e() { return new java.util.ArrayList<>(); } }\n",
+		"Je16.java": "@SuppressWarnings(\"unchecked\") public interface Je16 extends Ie16 { default " + raw + " e() { return new java.util.ArrayList(); } }\n",
+		"Se16.java": "public class Se16 implements Je16 {}\n",
+		"Oe16.java": "public class Oe16 extends Se16 implements Ie16 {}\n",
+		"Pp16.java": "package a;\npublic class Pp16 { static " + raw + " F = new java.util.ArrayList(); }\n",
+		"Pq16.java": "package a;\npublic class Pq16 extends Pp16 {}\n",
+		"If16.java": "public interface If16 { " + typed + " F = new java.util.ArrayList<>(); }\n",
+		"Of16.java": "public class Of16 extends a.Pq16 implements If16 {}\n",
+		"Is16.java": "public interface Is16 { static " + raw + " d() { return new java.util.ArrayList(); } }\n",
+		"It16.java": "public interface It16 { default " + typed + " d() { return new java.util.ArrayList<>(); } }\n",
+		"Os16.java": "public class Os16 implements Is16, It16 {}\n",
+		"Iu16.java": "public interface Iu16 { static " + typed + " d() { return new java.util.ArrayList<>(); } }\n",
+		"Iv16.java": "public interface Iv16 { default " + raw + " d() { return new java.util.ArrayList(); } }\n",
+		"Ou16.java": "public class Ou16 implements Iu16, Iv16 {}\n",
+		"Sa16.java": "public class Sa16 { public " + typed + " o() { return new java.util.ArrayList<>(); } }\n",
+		"Sb16.java": "@SuppressWarnings(\"unchecked\") public abstract class Sb16 extends Sa16 { public abstract " + raw + " o(); }\n",
+		"Ob16.java": `public abstract class Ob16 extends Sb16 {
+  public static Ob16 make() { return new Ob16() { public java.util.ArrayList<String> o() { return new java.util.ArrayList<>(); } }; }
+}
+`,
+		"Use16.java": `public class Use16 {
+  static class Holder { @SuppressWarnings("rawtypes") private static java.util.ArrayList F = new java.util.ArrayList(); }
+  @SuppressWarnings("unchecked")
+  public static void main(String[] a) {
+    StringBuilder sb = new StringBuilder();
+    System.out.println(Api16.make().m(O16.make().o()).put(sb) + Api16.make().m(new Od16().d()).put(sb)
+        + Api16.make().m(new Oe16().e()).put(sb) + Api16.make().m(Of16.F).put(sb)
+        + Api16.make().m(new Os16().d()).put(sb) + Api16.make().m(Holder.F).put(sb)
+        + Api16.make().m(new Ou16().d()).put(sb) + Api16.make().m(Ob16.make().o()).put(sb));
+  }
+}
+`,
+	}
+	classes, _ := decompileProgram(t, sources)
+	at := filepath.Join(classes, "Use16.class")
+	text, err := DecompileWith(readFile(t, at), SiblingsBeside(at, "Use16"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, text, ".m((List<String>) (List) O16.make().o())", ".m((List<String>) (List) new Od16().d())",
+		".m((List) new Oe16().e())", ".m((List<String>) (List) Of16.F)", ".m((List<String>) (List) new Os16().d())",
+		"Holder.F)", ".m((List) new Ou16().d())", ".m((List) Ob16.make().o())")
+	wantNoText(t, text, "(List<String>) (List) Use16.Holder.F", "(List<String>) (List) Holder.F")
+	again := filepath.Join(t.TempDir(), "again")
+	compileWithJavacOn(t, again, "Use16", text, classes)
+	if actual, expected := runJava(t, again+string(os.PathListSeparator)+classes, "Use16"), runJava(t, classes, "Use16"); actual != expected {
 		t.Errorf("the decompiled program runs differently: %q vs %q", actual, expected)
 	}
 }
