@@ -274,10 +274,13 @@ func javaHome() string {
 }
 
 // jdknames.txt holds what lib/ct.sym of the JDK (javaHome) says of each
-// release from 8 on, exactly but for the names, which are those of any
-// release, and the mark of a class with type parameters, which is one of a
-// release ct.sym holds unless the table lists the class in none of them. `UPDATE_BASELINES=1` writes it anew from that
-// JDK, whose ct.sym has to hold every release the table does.
+// release from 8 up to the table's newest, exactly but for the names, which
+// are those of any release, and the mark of a class with type parameters,
+// which is one of a release ct.sym holds unless the table lists the class in
+// none of them. A newer release ct.sym holds is logged: the table tells class
+// files of it nothing until it is updated under that JDK.
+// `UPDATE_BASELINES=1` writes it anew from that JDK, whose ct.sym has to hold
+// every release the table does.
 func TestJdkNamesAreTheJdks(t *testing.T) {
 	sym := filepath.Join(javaHome(), "lib", "ct.sym")
 	if _, err := os.Stat(sym); javaHome() == "" || err != nil {
@@ -290,9 +293,11 @@ func TestJdkNamesAreTheJdks(t *testing.T) {
 		byRelease[release] = jdkNamesOf(t, classes[release])
 	}
 	if baselines.Update {
-		if releases[len(releases)-1] < jdkNamesNewest() {
-			t.Fatalf("ct.sym holds releases up to %d, jdknames.txt up to %d: update it under a newer JDK",
-				releases[len(releases)-1], jdkNamesNewest())
+		for _, release := range jdkNamesReleases() {
+			if !slices.Contains(releases, release) {
+				t.Fatalf("%s does not hold release %d, which jdknames.txt does: update it under a JDK whose ct.sym holds them all",
+					sym, release)
+			}
 		}
 		if err := os.WriteFile("jdknames.txt", []byte(jdkNamesFile(releases, jdkNamesMerged(releases, byRelease))), 0o644); err != nil {
 			t.Fatal(err)
@@ -303,8 +308,10 @@ func TestJdkNamesAreTheJdks(t *testing.T) {
 	for _, release := range releases {
 		// JDK 25's ct.sym, which wrote the table, holds none before 8.
 		if !slices.Contains(jdkNamesReleases(), release) {
-			if release >= 8 {
-				t.Fatalf("jdknames.txt does not know release %d%s", release, update)
+			if release > jdkNamesNewest() {
+				t.Logf("%s holds release %d, newer than jdknames.txt: under this JDK%s", sym, release, update)
+			} else if release >= 8 {
+				t.Fatalf("jdknames.txt does not know release %d, which %s holds%s", release, sym, update)
 			}
 			continue
 		}
@@ -393,6 +400,19 @@ func TestJdkNamesWriteAndReadBack(t *testing.T) {
 	}
 	if got := parseJdkNames(text); !reflect.DeepEqual(got, table) {
 		t.Errorf("%s reads back as %+v", text, got)
+	}
+	// What each release has merges into the marks of the releases that have
+	// it, the names and the type parameters of any.
+	merged := jdkNamesMerged([]int{8, 9, 17, 18}, map[int]map[string]jdkClassNames{
+		8:  {"p/A": {supers: []string{"q/C"}, names: []string{"M"}, methods: map[string][]int{}}},
+		9:  {"p/A": {supers: []string{"p/B", "q/C"}, names: []string{"N"}, methods: map[string][]int{"m()": nil}}},
+		17: {"p/A": {supers: []string{"p/B", "q/C"}, methods: map[string][]int{"n()": nil}, generic: true}},
+		18: {"p/A": {supers: []string{"q/C"}, methods: map[string][]int{"m()": nil, "n()": nil}}},
+	})
+	want := map[string]jdkClassNames{"p/A": {supers: []string{"p/B", "q/C"}, superIn: map[string][]int{"p/B": {9, 17}},
+		names: []string{"M", "N"}, methods: map[string][]int{"m()": {9, 18}, "n()": {17, 18}}, generic: true}}
+	if !reflect.DeepEqual(merged, want) {
+		t.Errorf("merged as %+v", merged)
 	}
 }
 

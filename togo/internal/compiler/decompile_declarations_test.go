@@ -624,12 +624,34 @@ public class PVY extends Mid implements G<String> { public String m(String s) { 
 // St, compiled for 17, needs the bridge Stack's addFirst asks for, which
 // javac of 17 does not write, and K21, compiled for 21, has javac write it.
 // ForkJoinPool is a ScheduledExecutorService only from 25, CompletableFuture
-// has a completeOnTimeout from 9. javax.xml.bind left the JDK with 11: Ad,
-// compiled for 17 against a library's XmlAdapter, is read as against any
-// library's type.
+// has a completeOnTimeout from 9. javax.xml.bind left the JDK with 11: a
+// library's XmlAdapter beside a class compiled for 17 is read as the JDK's of
+// 10, whose API it has. Ad's unmarshal needs no bridge javac does not write
+// itself, Cm's compare of a Comparator beside it does, also compiled for 10.
 func TestDecompileWritesTheBridgeTheJDKOfItsReleaseNeeds(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
+	}
+	adapter := `package javax.xml.bind.annotation.adapters;
+public abstract class XmlAdapter<V, B> {
+  public abstract B unmarshal(V v) throws Exception;
+  public abstract V marshal(B v) throws Exception;
+}
+`
+	comparing := func(name string) string {
+		return strings.ReplaceAll(`abstract class BaseCm extends javax.xml.bind.annotation.adapters.XmlAdapter<String, Integer> {
+  public String marshal(Integer v) { return "" + v; }
+  public Integer unmarshal(String v) { return Integer.valueOf(v); }
+}
+public class Cm extends BaseCm implements java.util.Comparator<String> {
+  public int compare(String a, String b) { return a.length() - b.length(); }
+  public static void main(String[] a) {
+    java.util.List<String> l = new java.util.ArrayList<>(java.util.List.of("ccc", "a", "bb"));
+    l.sort(new Cm());
+    System.out.print(l);
+  }
+}
+`, "Cm", name)
 	}
 	for _, c := range []struct {
 		release, name, source, bridge string
@@ -676,17 +698,15 @@ public class Ad extends BaseAd implements Comparable<Ad> {
     javax.xml.bind.annotation.adapters.XmlAdapter<String, Integer> x = new Ad(); x.unmarshal("x");
   }
 }
-`, "unmarshal(Object", false, `package javax.xml.bind.annotation.adapters;
-public abstract class XmlAdapter<V, B> {
-  public abstract B unmarshal(V v) throws Exception;
-  public abstract V marshal(B v) throws Exception;
-}
-`},
+`, "unmarshal(Object", false, adapter},
+		{"17", "Cm", comparing("Cm"), "Object arg0, ", true, adapter},
+		{"10", "Cn", comparing("Cn"), "Object arg0, ", true, adapter},
 	} {
 		dir := t.TempDir()
 		classes, again, lib := filepath.Join(dir, "classes"), filepath.Join(dir, "again"), filepath.Join(dir, "lib")
 		if c.lib != "" {
-			at := filepath.Join(dir, "XmlAdapter.java")
+			class := c.lib[strings.Index(c.lib, "class ")+len("class "):]
+			at := filepath.Join(dir, class[:strings.IndexAny(class, " <{")]+".java")
 			if err := os.WriteFile(at, []byte(c.lib), 0o644); err != nil {
 				t.Fatal(err)
 			}

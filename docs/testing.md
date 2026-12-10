@@ -58,7 +58,7 @@ These families are rewritten:
 | `language-service/fourslash-baselines/*.txt` | `TestFourslashCompletions` (internal/services) |
 | `language-service/fourslash-hover-baselines/*.txt` | `TestFourslashHover` (internal/services) |
 | `format/baselines/<style>/*.output` | `TestFormatGolden` (internal/format), needs a gjf jar |
-| `togo/internal/compiler/jdknames.txt` | `TestJdkNamesAreTheJdks` (internal/compiler), from `lib/ct.sym` of the JDK of JAVA_HOME or of the javac on PATH, which has to hold the table's newest release; without the flag it compares every release from 8 on that ct.sym holds |
+| `togo/internal/compiler/jdknames.txt` | `TestJdkNamesAreTheJdks` (internal/compiler), from `lib/ct.sym` of the JDK of JAVA_HOME or of the javac on PATH, which has to hold every release of the table; without the flag it compares every release from 8 up to the table's newest that ct.sym holds, and logs a newer one (a JDK newer than the table) |
 
 Two families are deliberately read-only:
 
