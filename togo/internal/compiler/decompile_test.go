@@ -2070,8 +2070,8 @@ public class Api6<T> {
 // result as before (a char[] read off it is an Object to `String.valueOf`);
 // a null passed to an inner class's method goes through its raw class where
 // a class further out has type parameters or is not read; and a type
-// argument nested in a class not read is cast raw rather than named by its
-// binary name.
+// argument nested in a class not read is named as the class declaring the
+// method knows it, not by its binary name.
 func TestDecompileCastsAnArgumentAsItsSourceDeclaresIt(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
@@ -2081,20 +2081,20 @@ func TestDecompileCastsAnArgumentAsItsSourceDeclaresIt(t *testing.T) {
 public class Api12<T> {
   public List<char[]> g(List<Long> l) { return List.<char[]>of(new char[] {'a', 'b'}); }
   public String g(T t) { return "t"; }
-  public String m(List<q.Lib.Item> l) { return "L"; }
-  public String m(T t) { return "t"; }
+  public String n(List<q.Lib.Item.Deep> l) { return "D"; }
+  public String n(T t) { return "t"; }
   public static Api12<String> make() { return new Api12<>(); }
   @SuppressWarnings("rawtypes") public static ArrayList raw() { return new ArrayList(); }
   @SuppressWarnings("rawtypes") public static ArrayList RAW = new ArrayList();
   public static ArrayList<Long> longs() { return new ArrayList<>(); }
-  public static ArrayList<q.Lib.Item> items() { return new ArrayList<>(); }
+  public static ArrayList<q.Lib.Item.Deep> deeps() { return new ArrayList<>(); }
 }
 `,
 		"Lib.java": `package q;
 public class Lib<T> {
   public class Taker { public String put(T t) { return "t" + t; } }
   public static Lib<StringBuilder> make() { return new Lib<>(); }
-  public static class Item {}
+  public static class Item { public static class Deep {} }
 }
 `,
 		"Outer3.java": `public class Outer3<T> {
@@ -2111,7 +2111,7 @@ public class Lib<T> {
     System.out.println(String.valueOf(Api12.make().g(Api12.raw()).get(0)).startsWith("[C")
         + " " + String.valueOf(Api12.make().g(Api12.RAW).get(0)).startsWith("[C")
         + " " + String.valueOf(Api12.make().g(Api12.longs()).get(0)).startsWith("[C")
-        + Api12.make().m(Api12.items()) + taker() + mid());
+        + Api12.make().n(Api12.deeps()) + taker() + mid());
   }
   static String taker() { return q.Lib.make().new Taker().put(null); }
   static String mid() { return Outer3.mid().new Inner().take(null); }
@@ -2144,11 +2144,108 @@ public class Lib<T> {
 		t.Fatal(err)
 	}
 	wantText(t, text, ".g((List) Api12.raw())", ".g((List) Api12.RAW)", ".g((List<Long>) (List) Api12.longs())",
-		".m((List) Api12.items())", "((Lib.Taker) ", "((Outer3.Mid.Inner) ")
+		".n((List<Lib.Item.Deep>) (List) Api12.deeps())", "((Lib.Taker) ", "((Outer3.Mid.Inner) ")
 	wantNoText(t, text, "Lib$Item")
 	again := filepath.Join(t.TempDir(), "again")
 	compileWithJavacOn(t, again, "UseRaw", text, classes)
 	if actual, expected := runJava(t, again+string(os.PathListSeparator)+classes, "UseRaw"), runJava(t, classes, "UseRaw"); actual != expected {
+		t.Errorf("the decompiled program runs differently: %q vs %q", actual, expected)
+	}
+}
+
+// What tells a raw value from one with type arguments, decompiled on its own
+// against classes read beside: a member owner inherits (javac names the
+// receiver's type as the owner), one with a generic `throws`, an instance
+// field, a class of the JDK's or of the siblings without type parameters, a
+// member of the class itself; a member javac added has no Signature, and is
+// none (a captured variable, a bridge that makes a method public). A null
+// passed to an inner class of a static class, or of one of the JDK's without
+// type parameters, is written beside a lambda, and a top-level class with a
+// `$` in its name is named by it.
+func TestDecompileTellsARawSourceFromOneWithTypeArguments(t *testing.T) {
+	if !hasTool("javac") || !hasTool("java") {
+		t.Skip("no JDK (javac/java)")
+	}
+	sources := map[string]string{
+		"Bag13.java": `public class Bag13<T> {
+  public String put(T t) { return "T"; }
+  public String put(CharSequence c) { return "C"; }
+}
+`,
+		"Api13.java": `import java.util.*;
+public class Api13<T> {
+  public Bag13<StringBuilder> m(List<String> l) { return new Bag13<>(); }
+  public String m(T t) { return "t"; }
+  public Bag13<StringBuilder> p(Map<Object, Object> m) { return new Bag13<>(); }
+  public String p(T t) { return "t"; }
+  public Bag13<StringBuilder> d(List<My$Item> l) { return new Bag13<>(); }
+  public String d(T t) { return "t"; }
+  public static Api13<Integer> make() { return new Api13<>(); }
+}
+`,
+		"My$Item.java": "public class My$Item {}\n",
+		"Src13.java": `import java.util.*;
+public class Src13 {
+  @SuppressWarnings("rawtypes") public static ArrayList raw() { return new ArrayList(); }
+  @SuppressWarnings("rawtypes") public static <X extends Exception> ArrayList rthr() throws X { return new ArrayList(); }
+  @SuppressWarnings("rawtypes") public ArrayList field = new ArrayList();
+  public static Properties props() { return new Properties(); }
+  public static Longs13 longs() { return new Longs13(); }
+  public static ArrayList<My$Item> items() { return new ArrayList<>(); }
+}
+`,
+		"Sub13.java":   "public class Sub13 extends Src13 {}\n",
+		"Longs13.java": "public class Longs13 extends java.util.ArrayList<String> {}\n",
+		"Base13.java":  "package v;\nabstract class Base13 { public java.util.ArrayList<String> f() { return new java.util.ArrayList<>(); } }\n",
+		"Pub13.java":   "package v;\npublic class Pub13 extends Base13 {}\n",
+		"Outer13.java": `public class Outer13<T> {
+  public static class Mid { public class Inner { public String take(Object o) { return "o"; } public String take(String s) { return "s"; } } }
+  public static Mid mid() { return new Mid(); }
+}
+`,
+		"Use13.java": `import java.util.*;
+public class Use13 {
+  @SuppressWarnings("rawtypes") static ArrayList own() { return new ArrayList(); }
+  @SuppressWarnings("unchecked")
+  public static void main(String[] a) throws Exception {
+    List.of(1).forEach(x -> System.out.print(""));
+    ArrayList<String> l = new ArrayList<>();
+    StringBuilder sb = new StringBuilder();
+    javax.swing.text.PlainDocument doc = new javax.swing.text.PlainDocument();
+    String[] got = new String[1];
+    new Runnable() { public void run() { got[0] = Api13.make().m(l).put(sb); } }.run();
+    System.out.println(Api13.make().m(Src13.raw()).put(sb) + Api13.make().m(Sub13.raw()).put(sb)
+        + Api13.make().m(Src13.rthr()).put(sb) + Api13.make().m(new Src13().field).put(sb)
+        + Api13.make().p(Src13.props()).put(sb) + Api13.make().m(Src13.longs()).put(sb)
+        + Api13.make().m(own()).put(sb) + got[0] + Api13.make().m(new v.Pub13().f()).put(sb)
+        + Api13.make().d(Src13.items()).put(sb) + Outer13.mid().new Inner().take((Object) null)
+        + doc.new LeafElement(null, null, 0, 0).equals(null));
+  }
+}
+`,
+	}
+	classes, _ := decompileProgram(t, sources)
+	var text string
+	for _, name := range []string{"Use13", "Use13$1"} {
+		at := filepath.Join(classes, name+".class")
+		one, err := DecompileWith(readFile(t, at), SiblingsBeside(at, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text += one
+	}
+	wantText(t, text, ".m((List) Sub13.raw())", ".m((List) Src13.rthr())", ".m((List) new Src13().field)",
+		".p((Map<Object, Object>) (Map) Src13.props())", ".m((List<String>) (List) Src13.longs())",
+		".m((List<String>) (List) new Pub13().f())", ".d((List<My$Item>) (List) Src13.items())")
+	wantNoText(t, text, "cappu:")
+	at := filepath.Join(classes, "Use13.class")
+	text, err := DecompileWith(readFile(t, at), SiblingsBeside(at, "Use13"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := filepath.Join(t.TempDir(), "again")
+	compileWithJavacOn(t, again, "Use13", text, classes)
+	if actual, expected := runJava(t, again+string(os.PathListSeparator)+classes, "Use13"), runJava(t, classes, "Use13"); actual != expected {
 		t.Errorf("the decompiled program runs differently: %q vs %q", actual, expected)
 	}
 }

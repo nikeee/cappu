@@ -1527,16 +1527,19 @@ the raw type first (`(Collection<String>) (Collection) List.of()`), as a
 cast types it on its own, not by the parameter. The cast is raw where the
 parameter names a class this class may not name, also one nested in a
 parameterized one (`Api<String>.Priv`, which `signatureClasses` names
-`Api$Priv`), or one nested in a class the siblings do not read, which only
-its binary name would write; and where the value is a call or a field the
-siblings read declared of a generic class without type arguments (`ArrayList
-raw()`, `expr.Raw`): source passed it by unchecked conversion, and javac
-erased the call's result, which a cast with type arguments would not
-(`String.valueOf(g(raw()).get(0))` takes `valueOf(Object)`, not
-`valueOf(char[])`). Which classes are generic the siblings say, or the JDK's
-table (`ArrayList<`). A class the file names nowhere else is imported all
-the same (`ClassFile.castSignatures`): a qualified `java.lang.Integer` in
-the text would keep `withSimpleNames` from every `java` import. An overload
+`Api$Priv`), and where the value is a call or a field the siblings read
+declared of a generic class without type arguments (`ArrayList raw()`,
+`expr.Raw`, also one the owner javac names inherits, `Sub.raw()`): source
+passed it by unchecked conversion, and javac erased the call's result, which
+a cast with type arguments would not (`String.valueOf(g(raw()).get(0))`
+takes `valueOf(Object)`, not `valueOf(char[])`). A member javac added has no
+Signature to tell, and is taken to have type arguments (a captured `val$x`,
+`this$0`, a bridge that makes a method public). Which classes are generic
+the siblings say, or the JDK's table (`ArrayList<`). A class the file names
+nowhere else is imported all the same (`ClassFile.castSignatures`): a
+qualified `java.lang.Integer` in the text would keep `withSimpleNames` from
+every `java` import. Which of them are member classes the class declaring
+the method says (`learnNesting`, below). An overload
 whose signature gives the parameter a type variable of its class counts even
 where it is wider, erased: `put(T)` of a `Bag<StringBuilder>` is narrower
 than `put(CharSequence)`. Not one in a type argument (`Collection<T>` is
@@ -1552,10 +1555,13 @@ call names as its owner (`new Sb().put(..)` of a `Base<T>`'s `put(T)` and
 of another functional interface, a field typed by a type variable read
 through a call, a variable that has held only null retyped to an array after
 a call took it (`m(var1)` of a `String[] var1` beside `m(Object)`), and a
-raw value source the siblings do not tell (a variable, a library's call),
-which the cast with type arguments takes as if source had not passed it by
-unchecked conversion; a generic call javac follows with a `checkcast`
-(`s(id(l))`), which is of the parameter's raw type and gets no cast; a cast
+raw value source the siblings do not tell (a variable, a library's call) or
+this does not read (a call on a raw receiver, `raw.f()` of an
+`ArrayList<T> f()`, a conditional, a field read through an `access$000`, a
+raw `Outer.Inner` of a generic `Outer`), which the cast with type arguments
+takes as if source had not passed it by unchecked conversion; a generic call
+javac follows with a `checkcast` (`s(id(l))`), which is of the parameter's
+raw type and gets no cast; a cast
 to a protected class that a class nested in a subclass, decompiled on its
 own, may no longer write, which it then leaves out. Decompiled whole, the
 classes beside are written erased, and a call of their `put(T)` then binds
@@ -1609,12 +1615,13 @@ The same bar holds for any rule that writes what used to be refused, since
 the bodies it lets through bring every gap they hold into the sweep. A null
 argument to a method of a call's result (or of a `new` of an inner class
 through an instance, where a class around it out to the first static one
-has type parameters, or is not read: `innerOfGeneric`) is written with the
-receiver cast to its raw class (`ClassFile.rawReceivers`) only in a second
-pass of a body the
-first pass refused for exactly that, and only when that pass writes the body
-whole and `writtenInPart` lets it through; otherwise the first pass's refusal
-stands. A body the first pass writes is never touched. The cast may name the
+has type parameters, or is neither read nor in the JDK's table, which says
+which have: `innerOfGeneric`) is written with the receiver cast to its raw
+class (`ClassFile.rawReceivers`) only in a second pass of a body the first
+pass refused for exactly that, and only when that pass writes the body whole
+and `writtenInPart` lets it through; otherwise the first pass's refusal
+stands. A library's class not read is taken to have type parameters, which
+refuses a body that passes a lambda as it is beside such a `new`. A body the first pass writes is never touched. The cast may name the
 class itself by its binary name, even a local class's: a local class is never
 written inside its method, only in a file of its own under that name.
 
@@ -1959,7 +1966,8 @@ class file of that release: a library's `javax.xml.bind` after 10 is read as
 any library's type. Its test compares it with ct.sym of the JDK of the
 machine (`javaHome`: JAVA_HOME, or the javac on PATH) for every release from
 8 on that ct.sym holds, which the table has to know too (a subset check for
-the names, an exact one both ways for the rest, so every leg of the CI matrix
+the names, an exact one both ways for the rest, the mark of type parameters
+against the releases ct.sym holds, so every leg of the CI matrix
 with a JDK runs it, the legs with JDK 21 up to 20), and `UPDATE_BASELINES=1`
 writes it anew from a JDK whose ct.sym holds its newest release; without a
 JDK, it is checked to read back as it is written
@@ -1982,7 +1990,11 @@ the simple-name pass cuts the top-level class out of a name at the same place
 (`namedClasses`). The list is the one of the class file whose constant pool
 holds the name: the supertypes of an anonymous class are listed in the
 anonymous class's own, not in the one of the class that creates it, so its
-`new Super() {` is written with both (`typeScope.with`).
+`new Super() {` is written with both (`typeScope.with`). A cast with type
+arguments to a parameter of a class read beside (`overloadedBeside`) names
+classes the file need not list: the file takes the member classes among them
+as the class declaring the method lists them (`learnNesting`), so that one
+nested in a class the siblings do not read is not written by its binary name.
 
 That list is not the whole answer (#96). javac writes no InnerClasses at all
 into a class that names no nested class, so a file without one may well name

@@ -274,8 +274,9 @@ func javaHome() string {
 }
 
 // jdknames.txt holds what lib/ct.sym of the JDK (javaHome) says of each
-// release from 8 on, exactly but for the names and the type parameters, which
-// are those of any release. `UPDATE_BASELINES=1` writes it anew from that
+// release from 8 on, exactly but for the names, which are those of any
+// release, and the mark of a class with type parameters, which is one of a
+// release ct.sym holds unless the table lists the class in none of them. `UPDATE_BASELINES=1` writes it anew from that
 // JDK, whose ct.sym has to hold every release the table does.
 func TestJdkNamesAreTheJdks(t *testing.T) {
 	sym := filepath.Join(javaHome(), "lib", "ct.sym")
@@ -339,6 +340,17 @@ func TestJdkNamesAreTheJdks(t *testing.T) {
 			if _, ok := got[name]; !ok && inReleases(had.in, release) {
 				t.Fatalf("jdknames.txt lists %s, which release %d does not have%s", name, release, update)
 			}
+		}
+	}
+	for name, had := range jdkNames() {
+		listed, generic := false, false
+		for _, release := range releases {
+			if entry, ok := byRelease[release][name]; ok && slices.Contains(jdkNamesReleases(), release) {
+				listed, generic = true, generic || entry.generic
+			}
+		}
+		if had.generic && listed && !generic {
+			t.Fatalf("jdknames.txt: %s has type parameters in no release%s", name, update)
 		}
 	}
 }

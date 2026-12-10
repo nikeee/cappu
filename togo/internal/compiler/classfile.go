@@ -139,7 +139,8 @@ type ClassFile struct {
 	// raw class (callArguments).
 	rawReceivers bool
 	// nested are the classes InnerClasses lists, by their binary names with
-	// `.` between the packages (scopeOf), once read.
+	// `.` between the packages (scopeOf), once read, and the member classes
+	// the casts of castSignatures name (learnNesting).
 	nested map[string]bool
 	// nestedClasses are what nestedClass found out about the classes it was
 	// asked of, by the same names: whether each is nested, and whether that is

@@ -20,17 +20,17 @@ import (
 // the releases javac's --release takes, its own perhaps not (JDK 21's holds
 // 8 to 20). TestJdkNamesAreTheJdks writes it under UPDATE_BASELINES=1, from a
 // JDK whose ct.sym holds the table's newest release, and it is checked in, so
-// that what is decompiled does not depend on the JDK of the machine. Its first line names the releases. It lists every
-// public or protected class of the `java.`, `javax.` and `org.` packages: a
-// line that names a package, then one line per class of it,
+// that what is decompiled does not depend on the JDK of the machine. Its
+// first line names the releases. It lists every public or protected class of
+// the `java.`, `javax.` and `org.` packages: a line that names a package,
+// then one line per class of it,
 //
 //	 SequencedMap<@21-25:Map putFirst(Ljava/lang/Object;Ljava/lang/Object;) putLast(Ljava/lang/Object;Ljava/lang/Object;)
 //
 // which is the class, a `<` where it has type parameters in any release
-// (`javax.xml.crypto.NodeSetData` from 9), with the releases that have it
-// where not all do, the
-// classes it extends and implements among those listed (one of the same
-// package without it), and the public and protected member classes and
+// (`javax.xml.crypto.NodeSetData` from 9), with the releases that have it where
+// not all do, the classes it extends and implements among those listed (one of
+// the same package without it), and the public and protected member classes and
 // fields it declares itself - or takes from a type that is not listed, a
 // superclass internal to the JDK - in any release: a name one of them hands
 // down is taken in a class compiled against it. `java/lang/Object` declares

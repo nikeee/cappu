@@ -4606,9 +4606,10 @@ func skipSignatureType(signature string, at int) int {
 // the method by unchecked conversion only, whose result javac then erases,
 // and overloads of the result bind another way (`m((List) l).put(sb)`). Not
 // where it names a class this class may not name (`Api<String>.Priv`, a
-// private class nested in a parameterized one), or one nested in a class the
-// siblings do not read: there the cast is raw. The file imports the classes
-// it names (ClassFile.castSignatures).
+// private class nested in a parameterized one): there the cast is raw. The
+// file imports the classes it names (ClassFile.castSignatures), and learns
+// which of them are member classes from the class declaring the method,
+// whose InnerClasses javac lists them in (learnNesting).
 func (d *bodyDecompiler) overloadedBeside(owner, name, descriptor string, at int, takes func(string, bool) bool) (overloaded bool, generic string) {
 	var named string
 	if strings.SplitN(owner, "$", 2)[0] == strings.SplitN(d.classFile.ThisClass, "$", 2)[0] {
@@ -4629,11 +4630,9 @@ func (d *bodyDecompiler) overloadedBeside(owner, name, descriptor string, at int
 			called = !takesTypeVariable(signature)
 			if param, _ := signatureParameter(signature, at, len(params)); strings.Contains(param, "<") &&
 				!slices.ContainsFunc(signatureClasses(param), func(class string) bool { return !d.accessible(class) }) {
-				// A class nested in one the siblings do not read is written
-				// by its binary name, which names nothing: raw then.
-				if text, _, _ := fieldTypeSignature(param, 0, d.scope()); !strings.Contains(text, "$") {
-					generic, named = text, param
-				}
+				d.learnNesting(declaring, param)
+				generic, _, _ = fieldTypeSignature(param, 0, d.scope())
+				named = param
 			}
 			continue
 		}
@@ -4646,6 +4645,25 @@ func (d *bodyDecompiler) overloadedBeside(owner, name, descriptor string, at int
 		d.classFile.castSignatures = append(d.classFile.castSignatures, named)
 	}
 	return called && overloaded, generic
+}
+
+// learnNesting takes the member classes the signature names, as the
+// InnerClasses of from lists them, for ones of this class's scope too: a
+// class need not list a class it does not name itself, and one nested in a
+// class the siblings do not read would be written by its binary name, which
+// names nothing. The scope of a class without InnerClasses takes every `$`
+// for one already (typeScope.member).
+func (d *bodyDecompiler) learnNesting(from *ClassFile, signature string) {
+	scope, listed := d.scope(), innerClasses(from)
+	if scope.nested == nil {
+		return
+	}
+	for _, class := range signatureClasses(signature) {
+		for depth := 0; listed[class].outer != "" && depth < 64; depth++ {
+			scope.nested[strings.ReplaceAll(class, "/", ".")] = true
+			class = listed[class].outer
+		}
+	}
 }
 
 // mayTake reports whether a value of typ, as the text names it, may be
@@ -4826,9 +4844,9 @@ func (d *bodyDecompiler) inThisFile(owner string, constructor bool, matches func
 
 // innerOfGeneric reports whether the class of that dotted name is an inner
 // class of a class with type parameters, also of one further out through
-// inner classes (`Outer<T>.Mid.Inner`), as InnerClasses and the siblings
-// say. A class they do not read may be one, and so may a name the scope does
-// not know.
+// inner classes (`Outer<T>.Mid.Inner`), as InnerClasses, the siblings and
+// the JDK's table say. A class none of them knows may be one, and so may a
+// name the scope does not know.
 func (d *bodyDecompiler) innerOfGeneric(dotted string) bool {
 	class := d.internalOf(dotted)
 	if class == "" {
@@ -4844,7 +4862,8 @@ func (d *bodyDecompiler) innerOfGeneric(dotted string) bool {
 		if !ok {
 			read, ok = SiblingClass(d.classFile.Siblings, outer)
 		}
-		if !ok || strings.HasPrefix(SignatureOf(read.Attributes, read.Pool), "<") {
+		if entry, jdk := jdkNames()[outer]; !ok && (!jdk || entry.generic) ||
+			ok && strings.HasPrefix(SignatureOf(read.Attributes, read.Pool), "<") {
 			return true
 		}
 		class = outer
@@ -4855,25 +4874,39 @@ func (d *bodyDecompiler) innerOfGeneric(dotted string) bool {
 // rawSource reports whether the method or field of owner, as the siblings
 // read it, is declared of a class with type parameters without type
 // arguments (`ArrayList raw()`), not of one that has some, a type variable
-// or a class without type parameters.
+// or a class without type parameters. javac names the type of the receiver
+// as the owner, so the member may be one owner inherits, which the classes
+// above it declare. One javac added (a captured `val$x`, `this$0`, a bridge)
+// has no Signature to tell: it is taken to be declared with type arguments.
 func (d *bodyDecompiler) rawSource(owner, name, descriptor string) bool {
-	read, ok := d.classFile, owner == d.classFile.ThisClass
-	if !ok {
-		read, ok = SiblingClass(d.classFile.Siblings, owner)
+	members := func(read *ClassFile) []Member {
+		if strings.HasPrefix(descriptor, "(") {
+			return read.Methods
+		}
+		return read.Fields
 	}
-	if !ok {
-		return false
+	var read *ClassFile
+	at := -1
+	for next, seen := []string{owner}, map[string]bool{}; at < 0 && len(next) > 0; next = next[1:] {
+		if seen[next[0]] {
+			continue
+		}
+		seen[next[0]] = true
+		one, ok := d.classFile, next[0] == d.classFile.ThisClass
+		if !ok {
+			one, ok = SiblingClass(d.classFile.Siblings, next[0])
+		}
+		if !ok {
+			continue
+		}
+		read, at = one, slices.IndexFunc(members(one), func(m Member) bool { return m.Name == name && m.Descriptor == descriptor })
+		next = append(append(next, one.SuperClass), one.Interfaces...)
 	}
-	members := read.Fields
-	if strings.HasPrefix(descriptor, "(") {
-		members = read.Methods
-	}
-	at := slices.IndexFunc(members, func(m Member) bool { return m.Name == name && m.Descriptor == descriptor })
-	if at < 0 {
+	if at < 0 || members(read)[at].Flags&accSynthetic != 0 {
 		return false
 	}
 	typ := descriptor[strings.LastIndexByte(descriptor, ')')+1:]
-	if signature := SignatureOf(members[at].Attributes, read.Pool); signature != "" {
+	if signature := SignatureOf(members(read)[at].Attributes, read.Pool); signature != "" {
 		signature, _, _ = strings.Cut(signature, "^")
 		typ = signature[strings.LastIndexByte(signature, ')')+1:]
 	}
