@@ -2023,11 +2023,12 @@ public class Api6<T> {
 	wantText(t, text, ".m((List<String>) ", ".i((List<Integer>) ", ".u((List<Api10<String>.Pub>) ", "import java.util.Map;")
 	wantNoText(t, text, "java.lang.System.")
 	// Sub5's N is written inside Sub5, and may name Key like Sub5 itself; on
-	// its own, it may not.
+	// its own, it may not. Sub5's own call needs none: on a raw `new Api5()`,
+	// m(T) is m(Object), which a PubKey binds after m(Key).
 	for _, one := range []struct {
 		name  string
 		casts int
-	}{{"Sub5", 2}, {"p/Same", 1}, {"Sub5$N", 0}} {
+	}{{"Sub5", 1}, {"p/Same", 1}, {"Sub5$N", 0}} {
 		at = filepath.Join(classes, filepath.FromSlash(one.name)+".class")
 		nested, err := DecompileWith(readFile(t, at), SiblingsBeside(at, one.name))
 		if err != nil {
@@ -2149,6 +2150,99 @@ public class Lib<T> {
 	again := filepath.Join(t.TempDir(), "again")
 	compileWithJavacOn(t, again, "UseRaw", text, classes)
 	if actual, expected := runJava(t, again+string(os.PathListSeparator)+classes, "UseRaw"), runJava(t, classes, "UseRaw"); actual != expected {
+		t.Errorf("the decompiled program runs differently: %q vs %q", actual, expected)
+	}
+}
+
+// Which overloads a call of an inherited method sees, as Java looks them up:
+// the superclass chain's method before an interface's of the same erasure
+// (Own17's m(Object), not I17's m(T)); a private overload of the owner where
+// this file declares it (P17's m(String)), not one above the owner (of P217)
+// or of a class beside (Q17's); and above a class this file writes, which it
+// names raw (`extends Gen17`), no type variable narrows an overload, also
+// further up (N2's): Gen17's put(T) is put(Object) there, beside which
+// put(CharSequence) binds a StringBuilder. An anonymous class keeps the type
+// arguments of its `new`.
+func TestDecompileSeesTheOverloadsJavaSeesAbove(t *testing.T) {
+	if !hasTool("javac") || !hasTool("java") {
+		t.Skip("no JDK (javac/java)")
+	}
+	sources := map[string]string{
+		"Gen17.java": `public class Gen17<T> {
+  public String put(T t) { return "G.t "; }
+  public String put(CharSequence c) { return "G.c "; }
+}
+`,
+		"Base17.java": `public class Base17 {
+  public String m(Object o) { return "B.obj "; }
+  public String m(String s) { return "B.str "; }
+}
+`,
+		"BaseP17.java": "public class BaseP17 { public String m(Object o) { return \"P.obj \"; } }\n",
+		"I17.java":     "public interface I17<T> { default String m(T t) { return \"I.t \"; } }\n",
+		"Mid17.java":   "public class Mid17 extends Base17 {}\n",
+		"Own17.java":   "public class Own17 extends Mid17 implements I17<Object> {}\n",
+		"Mid17G.java":  "public class Mid17G<T> extends Gen17<T> {}\n",
+		"GSub17.java": `public class GSub17<U> extends Gen17<U> {
+  public static GSub17<StringBuilder> make() { return new GSub17<>(); }
+  @SuppressWarnings("rawtypes") public static GSub17 raw() { return new GSub17<>(); }
+}
+`,
+		"Sb17.java": "public class Sb17 extends Gen17<StringBuilder> {}\n",
+		"GenC17.java": `public class GenC17<T> {
+  public final String s;
+  public GenC17(T t) { s = "C.t "; }
+  public GenC17(CharSequence c) { s = "C.c "; }
+}
+`,
+		"Q17.java": `public class Q17 {
+  public String m(Object o) { return "Q.obj "; }
+  private String m(String s) { return "Q.str "; }
+}
+`,
+		"Use17.java": `public class Use17 extends Gen17<StringBuilder> {
+  static class N<T> extends Gen17<T> {}
+  static class S extends Gen17<StringBuilder> {}
+  static class N2 extends Mid17G<StringBuilder> {}
+  static class P17 extends BaseP17 { private String m(String s) { return "P.str "; } }
+  static class P217 extends P17 {}
+  String go(StringBuilder sb) {
+    return put(sb) + this.put(sb) + new N<StringBuilder>().put(sb) + new S().put(sb) + new N2().put(sb);
+  }
+  static String anon(StringBuilder sb) {
+    return new Gen17<StringBuilder>() { String go(StringBuilder b) { return put(b); } }.go(sb)
+        + new GenC17<StringBuilder>(sb) {}.s + new GenC17<Object>((Object) sb) {}.s;
+  }
+  public static void main(String[] a) {
+    System.out.println(new Use17().go(new StringBuilder()) + anon(new StringBuilder()) + new Own17().m((Object) "x")
+        + new P17().m((Object) "y") + new P217().m("z") + new Q17().m("q") + raw(new StringBuilder()));
+  }
+  @SuppressWarnings({"rawtypes", "unchecked"})
+  static String raw(StringBuilder sb) {
+    GSub17<StringBuilder> g = new GSub17<>();
+    Sb17 s = new Sb17();
+    Gen17 r = s;
+    return r.put((Object) sb) + g.put(sb) + new GSub17<StringBuilder>().put(sb) + GSub17.raw().put((Object) sb) + s.put(sb)
+        + GSub17.make().put(sb) + new GenC17<StringBuilder>(sb).s;
+  }
+}
+`,
+	}
+	classes, _ := decompileProgram(t, sources)
+	at := filepath.Join(classes, "Use17.class")
+	text, err := DecompileWith(readFile(t, at), SiblingsBeside(at, "Use17"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, text, "return this.put((Object) arg0) + this.put((Object) arg0) + new Use17.N().put((Object) arg0)",
+		"new Use17.S().put((Object) arg0) + new Use17.N2().put((Object) arg0)", "return this.put(arg0);", "new GenC17<StringBuilder>(arg0) {", "new GenC17<Object>((Object) arg0) {",
+		`new Own17().m((Object) "x")`, `P17().m((Object) "y")`, `P217().m("z")`, `new Q17().m("q")`,
+		"return var3.put(arg0) + var1.put((Object) arg0) + new GSub17().put((Object) arg0) + GSub17.raw().put((Object) arg0)",
+		"+ var2.put(arg0) + GSub17.make().put(arg0)",
+		"new GenC17((Object) arg0).s;")
+	again := filepath.Join(t.TempDir(), "again")
+	compileWithJavacOn(t, again, "Use17", text, classes)
+	if actual, expected := runJava(t, again+string(os.PathListSeparator)+classes, "Use17"), runJava(t, classes, "Use17"); actual != expected {
 		t.Errorf("the decompiled program runs differently: %q vs %q", actual, expected)
 	}
 }

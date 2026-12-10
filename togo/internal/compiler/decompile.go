@@ -4602,27 +4602,37 @@ func skipSignatureType(signature string, at int) int {
 // overloadedInThisFile, declared there or in a class above it, also one this
 // file writes (`new N().m((Object) x)` of an `N extends Base` beside
 // `Base.m(String)`): javac names the receiver's type as the owner, and a
-// method inherited is a candidate as much as one declared. Not a private
-// one, which this class does not see; a constructor is never inherited. The
-// called method is the one the class nearest the owner declares, and only
-// one whose signature gives no parameter a type variable. Of a class this
-// file writes, erased with raw receivers, no type variable narrows an
-// overload. The cast names the parameter's type arguments
-// where it has some (generic): cast to a raw `List`, the argument would take
-// the method by unchecked conversion only, whose result javac then erases,
-// and overloads of the result bind another way (`m((List) l).put(sb)`). Not
-// where it names a class this class may not name (`Api<String>.Priv`, a
-// private class nested in a parameterized one): there the cast is raw. The
-// file imports the classes it names (ClassFile.castSignatures), and learns
-// which of them are member classes from the class declaring the method,
-// whose InnerClasses javac lists them in (learnNesting).
-func (d *bodyDecompiler) overloadedBeside(owner, name, descriptor string, at int, takes func(string, bool) bool) (overloaded bool, generic string) {
+// method inherited is a candidate as much as one declared. Not a private one,
+// which this class does not see, but one of the owner a class of this file
+// declares; a constructor is never inherited. The called method is the first
+// the superclass chain declares, then the interfaces', as a class's method
+// wins over an interface's, and only one whose signature gives no parameter a
+// type variable. No type variable narrows an overload of a class this file
+// writes, erased, nor of one above it but an anonymous class, which names its
+// superclass's type arguments, nor of owner where raw says the text names it
+// raw (a `new` of it, a variable, a raw value source, a constructor:
+// callArguments). The cast names the parameter's type arguments where it has
+// some (generic): cast to a raw `List`, the argument would take the method by
+// unchecked conversion only, whose result javac then erases, and overloads of
+// the result bind another way (`m((List) l).put(sb)`). Not where it names a
+// class this class may not name (`Api<String>.Priv`, a private class nested
+// in a parameterized one): there the cast is raw. The file imports the
+// classes it names (ClassFile.castSignatures), and learns which of them are
+// member classes from the class declaring the method, whose InnerClasses
+// javac lists them in (learnNesting).
+func (d *bodyDecompiler) overloadedBeside(owner string, raw bool, name, descriptor string, at int, takes func(string, bool) bool) (overloaded bool, generic string) {
 	var named string
 	top := func(binary string) string { return strings.SplitN(binary, "$", 2)[0] }
 	params := descriptorParameters(descriptor)
 	called, found := false, false
-	for next, seen := []string{owner}, map[string]bool{}; len(next) > 0; next = next[1:] {
-		class := next[0]
+	chain, interfaces, erased := []string{owner}, []string(nil), map[string]bool{}
+	for seen := map[string]bool{}; len(chain)+len(interfaces) > 0; {
+		next := &chain
+		if len(chain) == 0 {
+			next = &interfaces
+		}
+		class := (*next)[0]
+		*next = (*next)[1:]
 		if class == "" || seen[class] {
 			continue
 		}
@@ -4635,12 +4645,16 @@ func (d *bodyDecompiler) overloadedBeside(owner, name, descriptor string, at int
 			continue
 		}
 		written := top(class) == top(d.classFile.ThisClass)
+		if class == owner && raw && strings.HasPrefix(SignatureOf(declaring.Attributes, declaring.Pool), "<") {
+			erased[class] = true
+		}
 		for _, one := range declaring.Methods {
-			if one.Name != name || one.Flags&(accBridge|accSynthetic|accPrivate) != 0 {
+			if one.Name != name || one.Flags&(accBridge|accSynthetic) != 0 ||
+				one.Flags&accPrivate != 0 && (class != owner || !written) {
 				continue
 			}
 			signature := SignatureOf(one.Attributes, declaring.Pool)
-			if written {
+			if written || erased[class] {
 				signature = ""
 			}
 			if one.Descriptor == descriptor {
@@ -4662,7 +4676,13 @@ func (d *bodyDecompiler) overloadedBeside(owner, name, descriptor string, at int
 				takes(other[at], parameterTakesTypeVariable(signature, at, len(other)))
 		}
 		if name != "<init>" {
-			next = append(append(next, declaring.SuperClass), declaring.Interfaces...)
+			chain, interfaces = append(chain, declaring.SuperClass), append(interfaces, declaring.Interfaces...)
+			if cut := strings.LastIndexByte(class, '$'); erased[class] || written && (cut < 0 || cut+1 == len(class) ||
+				class[cut+1] < '0' || class[cut+1] > '9') {
+				for _, above := range append([]string{declaring.SuperClass}, declaring.Interfaces...) {
+					erased[above] = true
+				}
+			}
 		}
 	}
 	if called && overloaded && named != "" {
@@ -5055,12 +5075,18 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 			binds, bindsDescriptor, bindsAt = super, superDescriptor, at
 		}
 	}
-	receiverIsCall := false
+	receiverIsCall, rawOwner := false, name == "<init>"
 	receiverAt := len(d.stack) - len(params) - 1
 	if hasReceiver && receiverAt >= 0 {
 		receiver := d.stack[receiverAt]
 		receiverIsCall = receiver.Effects && receiver.Pending == 0 && (!receiver.Allocated ||
 			strings.Contains(receiver.Type, "<") || !strings.HasPrefix(receiver.Text, "new ") && d.innerOfGeneric(receiver.Type))
+		// The text names the owner raw where the receiver is a `new` of it, a
+		// variable of it or a raw value source of it, and so does every
+		// constructor call: a `new` names no type arguments, and an anonymous
+		// class's constructor has its superclass's in.
+		_, variable := d.byName[receiver.Text]
+		rawOwner = rawOwner || (receiver.Raw || variable || receiver.Allocated) && d.internalOf(receiver.Type) == owner
 	}
 	rawReceiver := false
 	args := make([]string, len(params))
@@ -5178,7 +5204,7 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 				overloaded, cast := d.declaredInThisFile(binds, name, bindsDescriptor) &&
 					d.overloadedInThisFile(binds, name, bindsDescriptor, bound, takes), ""
 				if !overloaded {
-					overloaded, cast = d.overloadedBeside(binds, name, bindsDescriptor, bound, takes)
+					overloaded, cast = d.overloadedBeside(binds, rawOwner, name, bindsDescriptor, bound, takes)
 				}
 				if cast == "" || value.Raw {
 					cast = typ

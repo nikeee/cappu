@@ -1515,14 +1515,21 @@ subclass of the class around it and the classes written in its text, or a
 private one of another top-level class (`accessible`), which source could
 not have written either. An argument to a method of a class read beside this
 one is cast the same where the called method's signature gives no parameter
-a type variable (`overloadedBeside`; not its private overloads, which the
-call does not see): against one, the cast to its erased parameter may not
-compile (`Box<Integer>.put((Object) x)`). The overloads are those of the
-owner javac names, the receiver's type, and of every class above it, this
-file's or one beside, as an inherited method is a candidate as much as one
-declared (`new N().m((Object) x)` of an `N extends Base` beside
-`Base.m(String)`); the called method is the one the class nearest the owner
-declares, and a class this file writes, erased, takes no type variable. The
+a type variable (`overloadedBeside`; not a private overload, which the call
+does not see, but one of the owner where this file declares it): against one,
+the cast to its erased parameter may not compile (`Box<Integer>.put((Object)
+x)`). The overloads are those of the owner javac names, the receiver's type,
+and of every class above it, this file's or one beside, as an inherited method
+is a candidate as much as one declared (`new N().m((Object) x)` of an `N
+extends Base` beside `Base.m(String)`); the called method is the first the
+superclass chain declares, then the interfaces', as a class's method wins over
+an interface's. No type variable narrows an overload where the text names a
+class raw: a class this file writes, and every class above one but an
+anonymous class, which names its superclass's type arguments (`extends Gen` of
+a `Use extends Gen<StringBuilder>`); the owner's own generic class as a `new`,
+a variable or a raw value source names it; and a constructor, as a `new` names
+its class raw and an anonymous class's constructor takes its superclass's with
+the type arguments in (`new GenC<Object>((Object) sb) {}`). The
 cast names the parameter's type arguments (`(List<String>) l`): cast raw, the
 method takes the argument by unchecked conversion only, javac erases its
 result, and a call on that binds another way, or two overloads become
@@ -1576,7 +1583,11 @@ member class (`My.Item`); a generic call javac follows with a `checkcast`
 a protected class that a class nested in a subclass, decompiled on its own,
 may no longer write, which it then leaves out. Decompiled whole, the classes
 beside are written erased, and a call of their `put(T)` then binds
-`put(CharSequence)`; decompiled alone, it binds as source did.
+`put(CharSequence)`; decompiled alone, it binds as source did, but through a
+receiver the text names raw as a generic class below the owner, a field of
+this file's or a cast, where a type variable of a class above is taken to
+narrow an overload, and above a class the siblings do not read, where the
+overloads are not known.
 
 javac names the type of the instance source wrote as a member's owner, and a
 package-private member is none of a subclass in another package, which may
