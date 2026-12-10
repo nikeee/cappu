@@ -6149,8 +6149,12 @@ func (d *bodyDecompiler) qualified(instance expr, owner, name, descriptor string
 // take instead (overloadTakes): one the call sees, not a private one but of
 // the type the text names, the class's superclass or its one interface, in
 // this nest, which the call binds also where it has the member's descriptor,
-// nor a package-private one of another package, nor an interface's static
-// one, which is not inherited. A class not read binds apart.
+// nor a package-private one of another package. As the JDK's methods are not
+// known, which the call may bind where the guess is wrong (`print(short)`
+// beside a `PrintStream`, which takes it as `print(int)`), an interface's
+// static method counts too, though it is not inherited, and a primitive is
+// related to any reference type: cast where source needed none, rather than
+// bound to another method silently. A class not read binds apart.
 func (d *bodyDecompiler) bindsApart(owner, name, descriptor string) bool {
 	read, ok := d.classFile, true
 	if owner != d.classFile.ThisClass {
@@ -6199,7 +6203,7 @@ func (d *bodyDecompiler) bindsApart(owner, name, descriptor string) bool {
 		}
 		overloaded = overloaded || slices.ContainsFunc(super.Methods, func(m Member) bool {
 			return m.Name == name && (m.Descriptor != descriptor || m.Flags&accPrivate != 0) &&
-				m.Flags&(accBridge|accSynthetic) == 0 && (m.Flags&accStatic == 0 || super.Flags&accInterface == 0) &&
+				m.Flags&(accBridge|accSynthetic) == 0 &&
 				(m.Flags&accPrivate == 0 || one == named && top(one) == top(d.classFile.ThisClass)) &&
 				(m.Flags&(accPublic|accProtected) != 0 || packageOf(one) == packageOf(d.classFile.ThisClass)) &&
 				d.overloadTakes(m, descriptor)
@@ -6238,10 +6242,10 @@ func (d *bodyDecompiler) overloadTakes(overload Member, descriptor string) bool 
 // interface the siblings read and the other no final class they read, which a
 // class of the JDK's, whose table does not tell, is taken for: a lambda fits
 // two functional interfaces. A primitive type is related to any but boolean
-// beside another primitive, and to a class a box is of or below (Object,
-// Number, Integer), which it may be boxed to or unboxed from; an array to an
-// array of a related reference element type, and to Object, Cloneable and
-// Serializable.
+// beside another primitive, and to any reference type, wider than boxing
+// reaches, which bindsApart needs beside the JDK's methods it does not know;
+// an array to an array of a related reference element type, and to Object,
+// Cloneable and Serializable.
 func (d *bodyDecompiler) related(one, other string) bool {
 	if one == other {
 		return true
@@ -6251,16 +6255,7 @@ func (d *bodyDecompiler) related(one, other string) bool {
 	case !reference(one) && !reference(other):
 		return (one == "Z") == (other == "Z")
 	case !reference(one) || !reference(other):
-		class := other
-		if !reference(other) {
-			class = one
-		}
-		for _, box := range wrapperByPrim {
-			if up, _ := d.reaches(string(box), class[1:len(class)-1]); up {
-				return true
-			}
-		}
-		return false
+		return true
 	case one[0] == '[' && other[0] == '[':
 		return reference(one[1:]) && reference(other[1:]) && d.related(one[1:], other[1:])
 	case one[0] == '[' || other[0] == '[':
