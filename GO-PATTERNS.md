@@ -1537,36 +1537,44 @@ the siblings read declared of a generic class without type arguments
 `Sub.raw()`): source passed it by unchecked conversion, and javac erased the
 call's result, which a cast with type arguments would not
 (`String.valueOf(g(raw()).get(0))` takes `valueOf(Object)`, not
-`valueOf(char[])`). A member javac added has no Signature to tell, and is
-taken to have type arguments (a captured `val$x`, `this$0`, a bridge that
-makes a method public). Which classes are generic the siblings say, or the
-JDK's table (`ArrayList<`). A class the file names nowhere else is imported
-all the same (`ClassFile.castSignatures`): a qualified `java.lang.Integer` in
-the text would keep `withSimpleNames` from every `java` import. Which of them
-are member classes the class declaring the method says (`learnNesting`,
-below). An overload whose signature gives the parameter a type variable of its
-class counts even where it is wider, erased: `put(T)` of a
-`Bag<StringBuilder>` is narrower than `put(CharSequence)`. Not one in a type
-argument (`Collection<T>` is never below `List<String>`) or the method's own,
-which is inferred from the argument, unless one of the class's bounds it (`<X
-extends T>`); javac's signature of an inner class's constructor leaves out the
-outer instance in front (`signatureParameter`). The file's own classes are
-written erased with raw receivers, where a type variable narrows nothing. Of a
-library's methods the overloads are not known. Still open: a lambda or method
-reference passed beside an overload of another functional interface, a field
-typed by a type variable read through a call, a variable that has held only
-null retyped to an array after a call took it (`m(var1)` of a `String[] var1`
-beside `m(Object)`), and a raw value source the siblings do not tell (a
-variable, a library's call) or this does not read (a call on a raw receiver,
-`raw.f()` of an `ArrayList<T> f()`, a conditional, a field read through an
-`access$000`, a raw `Outer.Inner` of a generic `Outer`), which the cast with
-type arguments takes as if source had not passed it by unchecked conversion; a
-generic call javac follows with a `checkcast` (`s(id(l))`), which is of the
-parameter's raw type and gets no cast; a cast to a protected class that a
-class nested in a subclass, decompiled on its own, may no longer write, which
-it then leaves out. Decompiled whole, the classes beside are written erased,
-and a call of their `put(T)` then binds `put(CharSequence)`; decompiled alone,
-it binds as source did.
+`valueOf(char[])`). The member is looked up as Java does: the superclasses
+first, as a class's method wins over an interface's, then the interfaces,
+never a private one above the owner. A member javac added has no Signature to
+tell: a bridge that makes a method public is passed for the method it calls
+above, and a captured `val$x` or a `this$0` is taken to have type arguments.
+Which classes are generic the siblings say, or the JDK's table (`ArrayList<`).
+A class the file names nowhere else is imported all the same
+(`ClassFile.castSignatures`): a qualified `java.lang.Integer` in the text
+would keep `withSimpleNames` from every `java` import. Which of them are
+member classes the class declaring the method says (`learnNesting`, below). An
+overload whose signature gives the parameter a type variable of its class
+counts even where it is wider, erased: `put(T)` of a `Bag<StringBuilder>` is
+narrower than `put(CharSequence)`. Not one in a type argument (`Collection<T>`
+is never below `List<String>`) or the method's own, which is inferred from the
+argument, unless one of the class's bounds it (`<X extends T>`); javac's
+signature of an inner class's constructor leaves out the outer instance in
+front (`signatureParameter`). The file's own classes are written erased with
+raw receivers, where a type variable narrows nothing. Of a library's methods
+the overloads are not known. Still open: a lambda or method reference passed
+beside an overload of another functional interface, a field typed by a type
+variable read through a call, a variable that has held only null retyped to an
+array after a call took it (`m(var1)` of a `String[] var1` beside
+`m(Object)`), and a raw value source the siblings do not tell (a variable, a
+library's call) or this does not read (a call on a raw receiver, `raw.f()` of
+an `ArrayList<T> f()`, a conditional, a field read through an `access$000`, a
+raw `Outer.Inner` of a generic `Outer`, a captured raw variable, a member
+above a class the siblings do not read in the middle of the chain), which the
+cast with type arguments takes as if source had not passed it by unchecked
+conversion; a parameter that names a protected class of a library the siblings
+do not read, which the cast names and does not compile, where source needed no
+cast; a top-level class with a `$` the siblings do not read, named in a cast
+by a class without InnerClasses, which writes it as a member class
+(`My.Item`); a generic call javac follows with a `checkcast` (`s(id(l))`),
+which is of the parameter's raw type and gets no cast; a cast to a protected
+class that a class nested in a subclass, decompiled on its own, may no longer
+write, which it then leaves out. Decompiled whole, the classes beside are
+written erased, and a call of their `put(T)` then binds `put(CharSequence)`;
+decompiled alone, it binds as source did.
 
 javac names the type of the instance source wrote as a member's owner, and a
 package-private member is none of a subclass in another package, which may
@@ -1633,9 +1641,10 @@ class (`ClassFile.rawReceivers`) only in a second pass of a body the first
 pass refused for exactly that, and only when that pass writes the body whole
 and `writtenInPart` lets it through; otherwise the first pass's refusal
 stands. A library's class not read is taken to have type parameters, which
-refuses a body that passes a lambda as it is beside such a `new`. A body the first pass writes is never touched. The cast may name the
-class itself by its binary name, even a local class's: a local class is never
-written inside its method, only in a file of its own under that name.
+refuses a body that passes a lambda as it is beside such a `new`. A body the
+first pass writes is never touched. The cast may name the class itself by its
+binary name, even a local class's: a local class is never written inside its
+method, only in a file of its own under that name.
 
 A nested class reaches what only the class around it may (a protected member
 of its superclass in another package, its superclass's method through
@@ -1981,19 +1990,21 @@ the nearest release that has it, whose API the library has. Its test compares
 it with ct.sym of the JDK of the machine (`javaHome`: JAVA_HOME, or the javac
 on PATH) for every release from 8 up to its newest that ct.sym holds, which
 the table has to know too (a subset check for the names, an exact one both
-ways for the rest, the mark of type parameters against the releases ct.sym
-holds, so every leg of the CI matrix with a JDK runs it, the legs with JDK 21
-up to 20); a newer release is logged, as a JDK newer than the table is no
-error. `UPDATE_BASELINES=1` writes it anew from a JDK whose ct.sym holds every
-release it does; without a JDK, it is checked to read back as it is written
-and to merge from its releases into itself (`TestJdkNamesWriteAndReadBack`).
-And the code refuses to answer names from it for a class file newer than its
-newest release, as it does for a class the table does not list; of its methods
-it reads the newest, where a method that release lacks writes a bridge that
-clashes rather than silently leaving one out. Still open: a class file of
-release 7 or older reads 8, whose generic methods (`Map.getOrDefault`) keep
-out a bridge the class file holds, which javac compiling for 7 does not write
-itself; JDK 25's ct.sym holds no release before 8.
+ways for the rest, so every leg of the CI matrix with a JDK runs it, the legs
+with JDK 21 up to 20; the mark of type parameters, which a class may gain in a
+release an older JDK's ct.sym lacks, only where ct.sym holds every release the
+table lists the class in); a newer release is logged, as a JDK newer than the
+table is no error. `UPDATE_BASELINES=1` writes it anew from a JDK whose ct.sym
+holds every release it does; without a JDK, it is checked to read back as it
+is written and to merge from its releases into itself
+(`TestJdkNamesWriteAndReadBack`). And the code refuses to answer names from it
+for a class file newer than its newest release, as it does for a class the
+table does not list; of its methods it reads the newest, where a method that
+release lacks writes a bridge that clashes rather than silently leaving one
+out. Still open: a class file of release 7 or older reads 8, whose generic
+methods (`Map.getOrDefault`) keep out a bridge the class file holds, which
+javac compiling for 7 does not write itself; JDK 25's ct.sym holds no release
+before 8.
 
 ## Nested class names: from InnerClasses, never from the `$`
 

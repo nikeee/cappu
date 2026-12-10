@@ -4900,8 +4900,11 @@ func (d *bodyDecompiler) innerOfGeneric(dotted string) bool {
 // arguments (`ArrayList raw()`), not of one that has some, a type variable
 // or a class without type parameters. javac names the type of the receiver
 // as the owner, so the member may be one owner inherits, which the classes
-// above it declare. One javac added (a captured `val$x`, `this$0`, a bridge)
-// has no Signature to tell: it is taken to be declared with type arguments.
+// above it declare: the superclasses first, as a class's method wins over an
+// interface's, then the interfaces, and not a private one above owner. One
+// javac added has no Signature to tell: a bridge that makes a method public
+// is passed for the method it calls above, and a captured `val$x` or a
+// `this$0`, declared nowhere else, is taken to have type arguments.
 func (d *bodyDecompiler) rawSource(owner, name, descriptor string) bool {
 	members := func(read *ClassFile) []Member {
 		if strings.HasPrefix(descriptor, "(") {
@@ -4923,10 +4926,13 @@ func (d *bodyDecompiler) rawSource(owner, name, descriptor string) bool {
 		if !ok {
 			continue
 		}
-		read, at = one, slices.IndexFunc(members(one), func(m Member) bool { return m.Name == name && m.Descriptor == descriptor })
-		next = append(append(next, one.SuperClass), one.Interfaces...)
+		read, at = one, slices.IndexFunc(members(one), func(m Member) bool {
+			return m.Name == name && m.Descriptor == descriptor && m.Flags&accSynthetic == 0 &&
+				(m.Flags&accPrivate == 0 || next[0] == owner)
+		})
+		next = append([]string{next[0], one.SuperClass}, append(next[1:], one.Interfaces...)...)
 	}
-	if at < 0 || members(read)[at].Flags&accSynthetic != 0 {
+	if at < 0 {
 		return false
 	}
 	typ := descriptor[strings.LastIndexByte(descriptor, ')')+1:]

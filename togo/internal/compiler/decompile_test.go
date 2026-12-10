@@ -2230,10 +2230,13 @@ func TestDecompileCastsAnArgumentWhereAnInheritedOverloadWouldTakeIt(t *testing.
 
 // What tells a raw value from one with type arguments, decompiled on its own
 // against classes read beside: a member owner inherits (javac names the
-// receiver's type as the owner), one with a generic `throws`, an instance
-// field, a class of the JDK's or of the siblings without type parameters, a
-// member of the class itself; a member javac added has no Signature, and is
-// none (a captured variable, a bridge that makes a method public). A null
+// receiver's type as the owner), of a superclass before an interface's (O13's
+// o()), not a private one above it (S13's F), and also an interface's field or
+// default method, one with a generic `throws`, an instance field, a class of
+// the JDK's or of the siblings without type parameters, a member of the class
+// itself, also a private one. A member javac added has no Signature: a bridge that makes a method
+// public is read for the method above it (Pub13's r()), and a captured
+// variable is taken to have type arguments. A null
 // passed to an inner class of a static class, or of one of the JDK's without
 // type parameters, is written beside a lambda, and a top-level class with a
 // `$` in its name is named by it.
@@ -2259,8 +2262,20 @@ public class Api13<T> {
 }
 `,
 		"My$Item.java": "public class My$Item {}\n",
+		"Top13.java":   "public class Top13 {}\n",
+		"SS13.java":    "public class SS13 { public java.util.ArrayList<String> o() { return new java.util.ArrayList<>(); } }\n",
+		"S13.java":     "public class S13 extends SS13 { @SuppressWarnings(\"rawtypes\") private static java.util.ArrayList F = new java.util.ArrayList(); }\n",
+		"I13.java": `@SuppressWarnings("rawtypes")
+public interface I13 {
+  java.util.ArrayList o();
+  java.util.ArrayList G = new java.util.ArrayList();
+  java.util.ArrayList<String> F = new java.util.ArrayList<>();
+  default java.util.ArrayList dm() { return new java.util.ArrayList(); }
+}
+`,
+		"O13.java": "public class O13 extends S13 implements I13 {}\n",
 		"Src13.java": `import java.util.*;
-public class Src13 {
+public class Src13 extends Top13 {
   @SuppressWarnings("rawtypes") public static ArrayList raw() { return new ArrayList(); }
   @SuppressWarnings("rawtypes") public static <X extends Exception> ArrayList rthr() throws X { return new ArrayList(); }
   @SuppressWarnings("rawtypes") public ArrayList field = new ArrayList();
@@ -2271,8 +2286,13 @@ public class Src13 {
 `,
 		"Sub13.java":   "public class Sub13 extends Src13 {}\n",
 		"Longs13.java": "public class Longs13 extends java.util.ArrayList<String> {}\n",
-		"Base13.java":  "package v;\nabstract class Base13 { public java.util.ArrayList<String> f() { return new java.util.ArrayList<>(); } }\n",
-		"Pub13.java":   "package v;\npublic class Pub13 extends Base13 {}\n",
+		"Base13.java": `package v;
+abstract class Base13 {
+  public java.util.ArrayList<String> f() { return new java.util.ArrayList<>(); }
+  @SuppressWarnings("rawtypes") public java.util.ArrayList r() { return new java.util.ArrayList(); }
+}
+`,
+		"Pub13.java": "package v;\npublic class Pub13 extends Base13 {}\n",
 		"Outer13.java": `public class Outer13<T> {
   public static class Mid { public class Inner { public String take(Object o) { return "o"; } public String take(String s) { return "s"; } } }
   public static Mid mid() { return new Mid(); }
@@ -2280,7 +2300,7 @@ public class Src13 {
 `,
 		"Use13.java": `import java.util.*;
 public class Use13 {
-  @SuppressWarnings("rawtypes") static ArrayList own() { return new ArrayList(); }
+  @SuppressWarnings("rawtypes") private static ArrayList own() { return new ArrayList(); }
   @SuppressWarnings("unchecked")
   public static void main(String[] a) throws Exception {
     List.of(1).forEach(x -> System.out.print(""));
@@ -2293,7 +2313,9 @@ public class Use13 {
         + Api13.make().m(Src13.rthr()).put(sb) + Api13.make().m(new Src13().field).put(sb)
         + Api13.make().p(Src13.props()).put(sb) + Api13.make().m(Src13.longs()).put(sb)
         + Api13.make().m(own()).put(sb) + got[0] + Api13.make().m(new v.Pub13().f()).put(sb)
-        + Api13.make().d(Src13.items()).put(sb) + Outer13.mid().new Inner().take((Object) null)
+        + Api13.make().d(Src13.items()).put(sb) + Api13.make().m(new v.Pub13().r()).put(sb)
+        + Api13.make().m(new O13().o()).put(sb) + Api13.make().m(O13.F).put(sb) + Api13.make().m(O13.G).put(sb)
+        + Api13.make().m(new O13().dm()).put(sb) + Outer13.mid().new Inner().take((Object) null)
         + doc.new LeafElement(null, null, 0, 0).equals(null));
   }
 }
@@ -2311,7 +2333,9 @@ public class Use13 {
 	}
 	wantText(t, text, ".m((List) Sub13.raw())", ".m((List) Src13.rthr())", ".m((List) new Src13().field)",
 		".p((Map<Object, Object>) (Map) Src13.props())", ".m((List<String>) (List) Src13.longs())",
-		".m((List<String>) (List) new Pub13().f())", ".d((List<My$Item>) (List) Src13.items())")
+		".m((List<String>) (List) new Pub13().f())", ".d((List<My$Item>) (List) Src13.items())",
+		".m((List) new Pub13().r())", ".m((List<String>) (List) new O13().o())", ".m((List<String>) (List) O13.F)",
+		".m((List) O13.G)", ".m((List) new O13().dm())", ".m((List) own())")
 	wantNoText(t, text, "cappu:")
 	at := filepath.Join(classes, "Use13.class")
 	text, err := DecompileWith(readFile(t, at), SiblingsBeside(at, "Use13"))

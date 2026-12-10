@@ -276,9 +276,10 @@ func javaHome() string {
 // jdknames.txt holds what lib/ct.sym of the JDK (javaHome) says of each
 // release from 8 up to the table's newest, exactly but for the names, which
 // are those of any release, and the mark of a class with type parameters,
-// which is one of a release ct.sym holds unless the table lists the class in
-// none of them. A newer release ct.sym holds is logged: the table tells class
-// files of it nothing until it is updated under that JDK.
+// which is one of a release the table lists the class in: checked where
+// ct.sym holds every one of them, as an older JDK's may lack the release a
+// class gained them in. A newer release ct.sym holds is logged: the table
+// tells class files of it nothing until it is updated under that JDK.
 // `UPDATE_BASELINES=1` writes it anew from that JDK, whose ct.sym has to hold
 // every release the table does.
 func TestJdkNamesAreTheJdks(t *testing.T) {
@@ -350,13 +351,14 @@ func TestJdkNamesAreTheJdks(t *testing.T) {
 		}
 	}
 	for name, had := range jdkNames() {
-		listed, generic := false, false
-		for _, release := range releases {
-			if entry, ok := byRelease[release][name]; ok && slices.Contains(jdkNamesReleases(), release) {
-				listed, generic = true, generic || entry.generic
+		held, generic := true, false
+		for _, release := range jdkNamesReleases() {
+			if inReleases(had.in, release) {
+				entry, ok := byRelease[release][name]
+				held, generic = held && ok, generic || ok && entry.generic
 			}
 		}
-		if had.generic && listed && !generic {
+		if had.generic && held && !generic {
 			t.Fatalf("jdknames.txt: %s has type parameters in no release%s", name, update)
 		}
 	}

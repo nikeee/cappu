@@ -28,13 +28,13 @@ import (
 //	 SequencedMap<@21-25:Map putFirst(Ljava/lang/Object;Ljava/lang/Object;) putLast(Ljava/lang/Object;Ljava/lang/Object;)
 //
 // which is the class, a `<` where it has type parameters in any release
-// (`javax.xml.crypto.NodeSetData` from 9), with the releases that have it where
-// not all do, the classes it extends and implements among those listed (one of
-// the same package without it), and the public and protected member classes and
-// fields it declares itself - or takes from a type that is not listed, a
-// superclass internal to the JDK - in any release: a name one of them hands
-// down is taken in a class compiled against it. `java/lang/Object` declares
-// nothing and is left out of every list. Then, by name and erased
+// (`javax.xml.crypto.NodeSetData` from 9), with the releases that have it
+// where not all do, the classes it extends and implements among those listed
+// (one of the same package without it), and the public and protected member
+// classes and fields it declares itself - or takes from a type that is not
+// listed, a superclass internal to the JDK - in any release: a name one of
+// them hands down is taken in a class compiled against it. `java/lang/Object`
+// declares nothing and is left out of every list. Then, by name and erased
 // parameters, the public and protected instance methods it declares or takes
 // from a type not listed whose generic signature gives a parameter a type
 // variable, also in a type argument or the method's own: as declaresAbove
