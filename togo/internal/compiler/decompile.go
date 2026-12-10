@@ -4936,53 +4936,78 @@ func (d *bodyDecompiler) innerOfGeneric(dotted string) bool {
 // arguments (`ArrayList raw()`), not of one that has some, a type variable
 // or a class without type parameters. javac names the type of the receiver
 // as the owner, so the member may be one owner inherits, which the classes
-// above it declare, looked up as Java does: the first a class of owner's
-// superclass chain declares where it is a field or a method not abstract;
-// else that abstract one and every method of the interfaces above but one
-// another of them overrides (`J extends I`), raw only where all of them are,
-// as javac takes the one of the most specific type. Not a member owner does
-// not inherit: a private one of a class above, a package-private one of
-// another package, an interface's static method. One javac added has no
-// Signature to tell: a bridge that makes a method public is passed for the
-// method it calls above, and a captured `val$x` or a `this$0`, declared
-// nowhere else, is taken to have type arguments.
+// above it declare: the first a class of owner's superclass chain declares
+// where it is a field or a method not abstract; else that abstract one,
+// alone where a class above it declares a method not abstract (javac takes
+// that one to implement the interfaces'), and else beside every method of
+// the interfaces above but one another of them overrides (`J extends I`),
+// raw only where all of them are. Not a member the call does not reach: a
+// private one of a class above, an interface's static method, a
+// package-private one where a class below it is of another package, which
+// does not inherit it, or of another package than this class's, nor a
+// protected one of another package where this class is not below its class.
+// Through a supertype named raw (`implements G`), and one above that, a
+// member is erased. A class of the chain neither the siblings nor the JDK's
+// table know may declare it, which leaves it unknown: not raw. One javac
+// added has no Signature to tell: a bridge that makes a method public is
+// passed for the method it calls above, and a captured `val$x` or a
+// `this$0`, declared nowhere else, is taken to have type arguments.
 func (d *bodyDecompiler) rawSource(owner, name, descriptor string) bool {
 	method := strings.HasPrefix(descriptor, "(")
+	caller := d.classFile.ThisClass
 	read := func(class string) (*ClassFile, bool) {
 		if class == d.classFile.ThisClass {
 			return d.classFile, true
 		}
 		return SiblingClass(d.classFile.Siblings, class)
 	}
-	declared := func(class string, one *ClassFile) (Member, bool) {
+	declared := func(class string, one *ClassFile, inherited bool) (Member, bool) {
 		members := one.Fields
 		if method {
 			members = one.Methods
 		}
+		here := packageOf(class) == packageOf(caller)
 		at := slices.IndexFunc(members, func(m Member) bool {
-			return m.Name == name && m.Descriptor == descriptor && m.Flags&accSynthetic == 0 &&
-				(m.Flags&accPrivate == 0 || class == owner) &&
-				(m.Flags&(accPublic|accProtected|accPrivate) != 0 || packageOf(class) == packageOf(owner)) &&
-				(!method || one.Flags&accInterface == 0 || m.Flags&accStatic == 0 || class == owner)
+			access := m.Flags & (accPublic | accProtected | accPrivate)
+			if m.Name != name || m.Descriptor != descriptor || m.Flags&accSynthetic != 0 ||
+				access == accPrivate && class != owner || access == 0 && (!inherited || !here) ||
+				method && one.Flags&accInterface != 0 && m.Flags&accStatic != 0 && class != owner {
+				return false
+			}
+			below, known := d.reaches(caller, class)
+			return access != accProtected || here || below || !known
 		})
 		if at < 0 {
 			return Member{}, false
 		}
 		return members[at], true
 	}
-	raw := func(one *ClassFile, member Member) bool {
+	generic := func(class string) bool {
+		if one, ok := read(class); ok {
+			return strings.HasPrefix(SignatureOf(one.Attributes, one.Pool), "<")
+		}
+		return jdkNames()[class].generic
+	}
+	erased := map[string]bool{}
+	erase := func(class string, one *ClassFile) {
+		all, _ := supertypeSignatures(one)
+		for _, supertype := range all {
+			if above, ok := classSignatureErasure(supertype); ok &&
+				(erased[class] || !strings.Contains(supertype, "<") && generic(above)) {
+				erased[above] = true
+			}
+		}
+	}
+	raw := func(class string, one *ClassFile, member Member) bool {
 		typ := descriptor[strings.LastIndexByte(descriptor, ')')+1:]
-		if signature := SignatureOf(member.Attributes, one.Pool); signature != "" {
+		if signature := SignatureOf(member.Attributes, one.Pool); signature != "" && !erased[class] {
 			signature, _, _ = strings.Cut(signature, "^")
 			typ = signature[strings.LastIndexByte(signature, ')')+1:]
 		}
 		if !strings.HasPrefix(typ, "L") || strings.Contains(typ, "<") {
 			return false
 		}
-		if declaring, ok := read(typ[1 : len(typ)-1]); ok {
-			return strings.HasPrefix(SignatureOf(declaring.Attributes, declaring.Pool), "<")
-		}
-		return jdkNames()[typ[1:len(typ)-1]].generic
+		return generic(typ[1 : len(typ)-1])
 	}
 	type candidate struct {
 		class  string
@@ -4991,19 +5016,33 @@ func (d *bodyDecompiler) rawSource(owner, name, descriptor string) bool {
 	}
 	var found []candidate
 	var interfaces []string
-	for class, depth := owner, 0; class != "" && depth < 64; depth++ {
+	abstract := false
+	packages := map[string]bool{}
+	for class, seen := owner, map[string]bool{}; class != "" && !seen[class]; {
+		seen[class] = true
 		one, ok := read(class)
 		if !ok {
+			if _, jdk := jdkNames()[class]; !jdk && !abstract {
+				return false
+			}
 			break
 		}
-		interfaces = append(interfaces, one.Interfaces...)
-		if member, ok := declared(class, one); ok {
-			if !method || one.Flags&accInterface == 0 && member.Flags&accAbstract == 0 {
-				return raw(one, member)
-			}
-			found = append(found, candidate{class, one, member})
-			if one.Flags&accInterface == 0 {
-				break
+		inherited := len(packages) == 0 || len(packages) == 1 && packages[packageOf(class)]
+		packages[packageOf(class)] = true
+		member, ok := declared(class, one, inherited)
+		concrete := ok && (!method || one.Flags&accInterface == 0 && member.Flags&accAbstract == 0)
+		switch {
+		case abstract && concrete:
+			return raw(found[len(found)-1].class, found[len(found)-1].read, found[len(found)-1].member)
+		case abstract:
+		case concrete:
+			return raw(class, one, member)
+		default:
+			erase(class, one)
+			interfaces = append(interfaces, one.Interfaces...)
+			if ok {
+				found = append(found, candidate{class, one, member})
+				abstract = one.Flags&accInterface == 0
 			}
 		}
 		class = one.SuperClass
@@ -5015,7 +5054,8 @@ func (d *bodyDecompiler) rawSource(owner, name, descriptor string) bool {
 			continue
 		}
 		seen[class] = true
-		if member, ok := declared(class, one); ok {
+		erase(class, one)
+		if member, ok := declared(class, one, true); ok {
 			found = append(found, candidate{class, one, member})
 		}
 		interfaces = append(interfaces, one.Interfaces...)
@@ -5028,7 +5068,7 @@ func (d *bodyDecompiler) rawSource(owner, name, descriptor string) bool {
 		}) {
 			continue
 		}
-		if !raw(one.read, one.member) {
+		if !raw(one.class, one.read, one.member) {
 			return false
 		}
 		all = true
