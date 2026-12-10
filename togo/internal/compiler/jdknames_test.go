@@ -130,7 +130,8 @@ func jdkNamesOf(t *testing.T, classes map[string]*ClassFile) map[string]jdkClass
 		supers, names, methods := map[string]bool{}, map[string]bool{}, map[string]bool{}
 		own(read, names, methods)
 		above(read, supers, names, methods)
-		entry := jdkClassNames{supers: sorted(supers), names: sorted(names), methods: map[string][]int{}}
+		entry := jdkClassNames{supers: sorted(supers), names: sorted(names), methods: map[string][]int{},
+			generic: strings.HasPrefix(SignatureOf(read.Attributes, read.Pool), "<")}
 		for method := range methods {
 			entry.methods[method] = nil
 		}
@@ -144,12 +145,14 @@ func jdkNamesOf(t *testing.T, classes map[string]*ClassFile) map[string]jdkClass
 // class's that have it, a name the class hands down in any.
 func jdkNamesMerged(releases []int, byRelease map[int]map[string]jdkClassNames) map[string]jdkClassNames {
 	in, superIn, methodIn, names := map[string][]int{}, map[string]map[string][]int{}, map[string]map[string][]int{}, map[string]map[string]bool{}
+	generic := map[string]bool{}
 	for _, release := range releases {
 		for name, entry := range byRelease[release] {
 			if in[name] == nil {
 				superIn[name], methodIn[name], names[name] = map[string][]int{}, map[string][]int{}, map[string]bool{}
 			}
 			in[name] = append(in[name], release)
+			generic[name] = generic[name] || entry.generic
 			for _, super := range entry.supers {
 				superIn[name][super] = append(superIn[name][super], release)
 			}
@@ -163,7 +166,8 @@ func jdkNamesMerged(releases []int, byRelease map[int]map[string]jdkClassNames) 
 	}
 	table := map[string]jdkClassNames{}
 	for name, classIn := range in {
-		entry := jdkClassNames{names: slices.Sorted(maps.Keys(names[name])), superIn: map[string][]int{}, methods: map[string][]int{}}
+		entry := jdkClassNames{names: slices.Sorted(maps.Keys(names[name])), superIn: map[string][]int{}, methods: map[string][]int{},
+			generic: generic[name]}
 		if !slices.Equal(classIn, releases) {
 			entry.in = classIn
 		}
@@ -214,7 +218,11 @@ func jdkNamesFile(releases []int, table map[string]jdkClassNames) string {
 	byPackage := map[string][]string{}
 	for name, entry := range table {
 		cut := strings.LastIndexByte(name, '/')
-		pkg, line := name[:cut], " "+marked(name[cut+1:], entry.in)
+		simple := name[cut+1:]
+		if entry.generic {
+			simple += "<"
+		}
+		pkg, line := name[:cut], " "+marked(simple, entry.in)
 		if len(entry.supers) > 0 {
 			short := make([]string, len(entry.supers))
 			for i, super := range entry.supers {
@@ -265,9 +273,9 @@ func javaHome() string {
 }
 
 // jdknames.txt holds what lib/ct.sym of the JDK on PATH says of each release
-// both know, exactly but for the names, which are those of any release.
-// `UPDATE_BASELINES=1` writes it anew from that JDK, which has to know every
-// release the table does.
+// both know, exactly but for the names and the type parameters, which are
+// those of any release. `UPDATE_BASELINES=1` writes it anew from that JDK,
+// which has to know every release the table does.
 func TestJdkNamesAreTheJdks(t *testing.T) {
 	sym := filepath.Join(javaHome(), "lib", "ct.sym")
 	if _, err := os.Stat(sym); javaHome() == "" || err != nil {
@@ -300,6 +308,9 @@ func TestJdkNamesAreTheJdks(t *testing.T) {
 			had, ok := jdkNames()[name]
 			if !ok || !inReleases(had.in, release) {
 				t.Fatalf("jdknames.txt does not list %s of release %d%s", name, release, update)
+			}
+			if entry.generic && !had.generic {
+				t.Fatalf("jdknames.txt: %s is not generic as in release %d%s", name, release, update)
 			}
 			if supers := slices.Sorted(slices.Values(had.supersIn(release))); !slices.Equal(supers, entry.supers) {
 				t.Fatalf("jdknames.txt: %s extends %v in release %d, not %v%s", name, supers, release, entry.supers, update)

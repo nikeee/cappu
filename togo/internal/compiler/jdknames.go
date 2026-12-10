@@ -24,9 +24,11 @@ import (
 // public or protected class of the `java.`, `javax.` and `org.` packages: a
 // line that names a package, then one line per class of it,
 //
-//	 SequencedMap@21-25:Map firstEntry() putFirst(Ljava/lang/Object;Ljava/lang/Object;)
+//	 SequencedMap<@21-25:Map firstEntry() putFirst(Ljava/lang/Object;Ljava/lang/Object;)
 //
-// which is the class, with the releases that have it where not all do, the
+// which is the class, a `<` where it has type parameters in any release
+// (`javax.xml.crypto.NodeSetData` from 9), with the releases that have it
+// where not all do, the
 // classes it extends and implements among those listed (one of the same
 // package without it), and the public and protected member classes and
 // fields it declares itself - or takes from a type that is not listed, a
@@ -78,6 +80,8 @@ type jdkClassNames struct {
 	in      []int
 	superIn map[string][]int
 	methods map[string][]int
+	// generic is set on a class with type parameters in any release.
+	generic bool
 }
 
 // inReleases reports whether release is one of in, nil for all.
@@ -133,7 +137,8 @@ var jdkNames = sync.OnceValue(func() map[string]jdkClassNames {
 		fields := strings.Fields(line)
 		head, supers, _ := strings.Cut(fields[0], ":")
 		name, in, marked := strings.Cut(head, "@")
-		entry := jdkClassNames{superIn: map[string][]int{}, methods: map[string][]int{}}
+		name, generic := strings.CutSuffix(name, "<")
+		entry := jdkClassNames{superIn: map[string][]int{}, methods: map[string][]int{}, generic: generic}
 		if marked {
 			entry.in = parseReleases(in)
 		}

@@ -1523,16 +1523,23 @@ type arguments (`(List<String>) l`): cast raw, the method takes the argument
 by unchecked conversion only, javac erases its result, and a call on that
 binds another way, or two overloads become ambiguous. A value goes through
 the raw type first (`(Collection<String>) (Collection) List.of()`), as a
-cast types it on its own, not by the parameter. The cast is raw only where
-the parameter names a class this class may not name, also one nested in a
+cast types it on its own, not by the parameter. The cast is raw where the
+parameter names a class this class may not name, also one nested in a
 parameterized one (`Api<String>.Priv`, which `signatureClasses` names
-`Api$Priv`). A class the file names nowhere else is imported all the same
-(`ClassFile.castSignatures`): a qualified `java.lang.Integer` in the text
-would keep `withSimpleNames` from every `java` import. An overload whose
-signature gives the parameter a type variable of its class counts even where
-it is wider, erased: `put(T)` of a `Bag<StringBuilder>` is narrower than
-`put(CharSequence)`. Not one in a type argument (`Collection<T>` is never
-below `List<String>`) or the method's own, which is inferred from the
+`Api$Priv`), or one nested in a class the siblings do not read, which only
+its binary name would write; and where the value is a call or a field the
+siblings read declared of a generic class without type arguments (`ArrayList
+raw()`, `expr.Raw`): source passed it by unchecked conversion, and javac
+erased the call's result, which a cast with type arguments would not
+(`String.valueOf(g(raw()).get(0))` takes `valueOf(Object)`, not
+`valueOf(char[])`). Which classes are generic the siblings say, or the JDK's
+table (`ArrayList<`). A class the file names nowhere else is imported all
+the same (`ClassFile.castSignatures`): a qualified `java.lang.Integer` in
+the text would keep `withSimpleNames` from every `java` import. An overload
+whose signature gives the parameter a type variable of its class counts even
+where it is wider, erased: `put(T)` of a `Bag<StringBuilder>` is narrower
+than `put(CharSequence)`. Not one in a type argument (`Collection<T>` is
+never below `List<String>`) or the method's own, which is inferred from the
 argument, unless one of the class's bounds it (`<X extends T>`); javac's
 signature of an inner class's constructor leaves out the outer instance in
 front (`signatureParameter`). The file's own classes are written erased with
@@ -1544,14 +1551,14 @@ call names as its owner (`new Sb().put(..)` of a `Base<T>`'s `put(T)` and
 of another functional interface, a field typed by a type variable read
 through a call, a variable that has held only null retyped to an array after
 a call took it (`m(var1)` of a `String[] var1` beside `m(Object)`), and a
-raw value source passed by unchecked conversion, whose result javac erased
-(`m(rawList()).put(null)`): the cast with type arguments keeps it; a generic
-call javac follows with a `checkcast` (`s(id(l))`), which is of the
-parameter's raw type and gets no cast; a cast to a protected class that a
-class nested in a subclass, decompiled on its own, may no longer write,
-which it then leaves out. Decompiled whole, the classes beside are written
-erased, and a call of their `put(T)` then binds `put(CharSequence)`;
-decompiled alone, it binds as source did.
+raw value source the siblings do not tell (a variable, a library's call),
+which the cast with type arguments takes as if source had not passed it by
+unchecked conversion; a generic call javac follows with a `checkcast`
+(`s(id(l))`), which is of the parameter's raw type and gets no cast; a cast
+to a protected class that a class nested in a subclass, decompiled on its
+own, may no longer write, which it then leaves out. Decompiled whole, the
+classes beside are written erased, and a call of their `put(T)` then binds
+`put(CharSequence)`; decompiled alone, it binds as source did.
 
 javac names the type of the instance source wrote as a member's owner, and a
 package-private member is none of a subclass in another package, which may
@@ -1599,8 +1606,11 @@ it.
 
 The same bar holds for any rule that writes what used to be refused, since
 the bodies it lets through bring every gap they hold into the sweep. A null
-argument to a method of a call's result is written with the receiver cast to
-its raw class (`ClassFile.rawReceivers`) only in a second pass of a body the
+argument to a method of a call's result (or of a `new` of an inner class
+through an instance, where a class around it out to the first static one
+has type parameters, or is not read: `innerOfGeneric`) is written with the
+receiver cast to its raw class (`ClassFile.rawReceivers`) only in a second
+pass of a body the
 first pass refused for exactly that, and only when that pass writes the body
 whole and `writtenInPart` lets it through; otherwise the first pass's refusal
 stands. A body the first pass writes is never touched. The cast may name the
@@ -1935,20 +1945,21 @@ so one JDK writes the table for all of them (8 to 25), which the jmods of a
 few JDKs never did: what came between them, or before the oldest, was
 guessed. Four rules keep such a table honest. A fact one too many only costs
 a little, it holds for any release: a name too many keeps a name qualified. A
-fact one too many is wrong about, it marks with the releases that hold it: a
-class, and of a class a supertype or a generic method, is listed with the
-releases that have it where not all do (`SequencedMap@21-25`,
-`ScheduledExecutorService@25` above ForkJoinPool), and read for the release
-of the class file asking (`jdkRelease`; an older one than the table's as its
-oldest, a newer one as its newest). Its test compares it with ct.sym of the
-JDK on PATH for every release both know (a subset check for the names, an
-exact one both ways for the rest, so every leg of the CI matrix with a JDK
-runs it), and `UPDATE_BASELINES=1` writes it anew from a JDK at least as new
-as its newest release. And the code refuses to answer names from it for a
-class file newer than its newest release, as it does for a class the table
-does not list; of its methods it reads the newest, where a method that
-release lacks writes a bridge that clashes rather than silently leaving one
-out.
+class is marked generic (`ArrayList<`) where any release gives it type
+parameters (`javax.xml.crypto.NodeSetData` has them from 9). A fact one too
+many is wrong about, it marks with the releases that hold it: a class, and of
+a class a supertype or a generic method, is listed with the releases that
+have it where not all do (`SequencedMap@21-25`, `ScheduledExecutorService@25`
+above ForkJoinPool), and read for the release of the class file asking
+(`jdkRelease`; an older one than the table's as its oldest, a newer one as
+its newest). Its test compares it with ct.sym of the JDK on PATH for every
+release both know (a subset check for the names, an exact one both ways for
+the rest, so every leg of the CI matrix with a JDK runs it), and
+`UPDATE_BASELINES=1` writes it anew from a JDK at least as new as its newest
+release. And the code refuses to answer names from it for a class file newer
+than its newest release, as it does for a class the table does not list; of
+its methods it reads the newest, where a method that release lacks writes a
+bridge that clashes rather than silently leaving one out.
 
 ## Nested class names: from InnerClasses, never from the `$`
 

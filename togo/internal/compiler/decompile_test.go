@@ -2064,6 +2064,95 @@ public class Api6<T> {
 	wantNoText(t, own, "cappu:", "((Own.Inner) ")
 }
 
+// Decompiled on its own against classes read beside, as a jar's are: a value
+// declared of a generic class without type arguments is cast raw, which
+// source passed by unchecked conversion, so that javac erases the call's
+// result as before (a char[] read off it is an Object to `String.valueOf`);
+// a null passed to an inner class's method goes through its raw class where
+// a class further out has type parameters or is not read; and a type
+// argument nested in a class not read is cast raw rather than named by its
+// binary name.
+func TestDecompileCastsAnArgumentAsItsSourceDeclaresIt(t *testing.T) {
+	if !hasTool("javac") || !hasTool("java") {
+		t.Skip("no JDK (javac/java)")
+	}
+	sources := map[string]string{
+		"Api12.java": `import java.util.*;
+public class Api12<T> {
+  public List<char[]> g(List<Long> l) { return List.<char[]>of(new char[] {'a', 'b'}); }
+  public String g(T t) { return "t"; }
+  public String m(List<q.Lib.Item> l) { return "L"; }
+  public String m(T t) { return "t"; }
+  public static Api12<String> make() { return new Api12<>(); }
+  @SuppressWarnings("rawtypes") public static ArrayList raw() { return new ArrayList(); }
+  @SuppressWarnings("rawtypes") public static ArrayList RAW = new ArrayList();
+  public static ArrayList<Long> longs() { return new ArrayList<>(); }
+  public static ArrayList<q.Lib.Item> items() { return new ArrayList<>(); }
+}
+`,
+		"Lib.java": `package q;
+public class Lib<T> {
+  public class Taker { public String put(T t) { return "t" + t; } }
+  public static Lib<StringBuilder> make() { return new Lib<>(); }
+  public static class Item {}
+}
+`,
+		"Outer3.java": `public class Outer3<T> {
+  public class Mid { public class Inner { public String take(T t) { return "T" + t; } } }
+  public static Outer3<Integer> make() { return new Outer3<>(); }
+  public static Outer3<Integer>.Mid mid() { return make().new Mid(); }
+}
+`,
+		"UseRaw.java": `public class UseRaw {
+  @SuppressWarnings("unchecked")
+  public static void main(String[] a) {
+    Runnable r = () -> System.out.print("");
+    r.run();
+    System.out.println(String.valueOf(Api12.make().g(Api12.raw()).get(0)).startsWith("[C")
+        + " " + String.valueOf(Api12.make().g(Api12.RAW).get(0)).startsWith("[C")
+        + " " + String.valueOf(Api12.make().g(Api12.longs()).get(0)).startsWith("[C")
+        + Api12.make().m(Api12.items()) + taker() + mid());
+  }
+  static String taker() { return q.Lib.make().new Taker().put(null); }
+  static String mid() { return Outer3.mid().new Inner().take(null); }
+}
+`,
+	}
+	classes, _ := decompileProgram(t, sources)
+	at := filepath.Join(classes, "UseRaw.class")
+	beside := SiblingsBeside(at, "UseRaw")
+	jar := func(name string) ([]byte, bool) {
+		if strings.HasPrefix(name, "q/") {
+			return nil, false
+		}
+		return beside(name)
+	}
+	// Of the jar, only Lib itself may be missing, not its nested classes.
+	nested := func(name string) ([]byte, bool) {
+		if strings.TrimSuffix(name, ".class") == "q/Lib" {
+			return nil, false
+		}
+		return beside(name)
+	}
+	text, err := DecompileWith(readFile(t, at), nested)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, text, "((Lib.Taker) ")
+	compileWithJavacOn(t, filepath.Join(t.TempDir(), "nested"), "UseRaw", text, classes)
+	if text, err = DecompileWith(readFile(t, at), jar); err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, text, ".g((List) Api12.raw())", ".g((List) Api12.RAW)", ".g((List<Long>) (List) Api12.longs())",
+		".m((List) Api12.items())", "((Lib.Taker) ", "((Outer3.Mid.Inner) ")
+	wantNoText(t, text, "Lib$Item")
+	again := filepath.Join(t.TempDir(), "again")
+	compileWithJavacOn(t, again, "UseRaw", text, classes)
+	if actual, expected := runJava(t, again+string(os.PathListSeparator)+classes, "UseRaw"), runJava(t, classes, "UseRaw"); actual != expected {
+		t.Errorf("the decompiled program runs differently: %q vs %q", actual, expected)
+	}
+}
+
 // Beside an overload of as many parameters, an argument javac compiled
 // against a wider parameter binds the narrower one where nothing says its
 // type: a literal, a call whose type javac infers, a value of a subclass, a

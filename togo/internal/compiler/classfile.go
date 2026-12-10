@@ -145,7 +145,7 @@ type ClassFile struct {
 	// asked of, by the same names: whether each is nested, and whether that is
 	// known.
 	nestedClasses map[string][2]bool
-	// castSignatures are the generic types of casts the text writes that the
+	// castSignatures are the generic types of casts the text may write that the
 	// class file need not name itself (the type arguments of a parameter of a
 	// class read beside, callArguments): namedClasses reads them too, so that
 	// the file imports their classes.
