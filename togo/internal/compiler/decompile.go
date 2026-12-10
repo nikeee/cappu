@@ -4954,6 +4954,37 @@ func (d *bodyDecompiler) rawSource(owner, name, descriptor string) bool {
 	return jdkNames()[class].generic
 }
 
+// superConstructor tells, of the constructor of an anonymous class read
+// beside, the superclass constructor the arguments source wrote in its `new`
+// go on to: the class, the descriptor, which javac gives the anonymous one's
+// parameters for them, and which of them each argument is, -1 for a value
+// javac captured (the enclosing instance, a variable the body reads).
+func (d *bodyDecompiler) superConstructor(owner, descriptor string) (string, string, []int, bool) {
+	cut := strings.LastIndexByte(owner, '$')
+	if cut < 0 || strings.Trim(owner[cut+1:], "0123456789") != "" || cut == len(owner)-1 ||
+		d.scope().topLevel(strings.ReplaceAll(owner, "/", ".")) {
+		return "", "", nil, false
+	}
+	anonymous, ok := SiblingClass(d.classFile.Siblings, owner)
+	if !ok {
+		return "", "", nil, false
+	}
+	captured, err := capturedFields(anonymous, descriptor)
+	if err != nil {
+		return "", "", nil, false
+	}
+	params := descriptorParameters(descriptor)
+	at, passed := make([]int, len(params)), []string{}
+	for i, one := range parameterSlots(descriptor, false) {
+		at[i] = -1
+		if _, capture := captured[one.Slot]; !capture {
+			at[i] = len(passed)
+			passed = append(passed, params[i])
+		}
+	}
+	return anonymous.SuperClass, "(" + strings.Join(passed, "") + ")V", at, true
+}
+
 // callArguments pops a call's arguments, coerced to the parameter types of
 // its descriptor. A literal `null` where `Object` is declared is cast - except
 // on a call whose receiver (when the call has one) is itself a call: that
@@ -4966,9 +4997,17 @@ func (d *bodyDecompiler) rawSource(owner, name, descriptor string) bool {
 // of an anonymous one, which names its type arguments (`new ArrayList<String>()
 // { .. }`), or of an inner class of a generic one through an instance, which
 // is of that instance's parameterized type (`o.new Inner()`, innerOfGeneric);
-// a call on a `new` is.
+// a call on a `new` is. The arguments of an anonymous class's `new` bind the
+// superclass constructor they go on to, and are cast for its overloads; what
+// javac captured is read back by name, and never cast.
 func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiver bool) ([]string, error) {
 	params := parameterSlots(descriptor, true)
+	binds, bindsDescriptor, bindsAt := owner, descriptor, []int(nil)
+	if name == "<init>" {
+		if super, superDescriptor, at, ok := d.superConstructor(owner, descriptor); ok {
+			binds, bindsDescriptor, bindsAt = super, superDescriptor, at
+		}
+	}
 	receiverIsCall := false
 	receiverAt := len(d.stack) - len(params) - 1
 	if hasReceiver && receiverAt >= 0 {
@@ -5025,6 +5064,10 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 			text = namedLambda(value).Text
 		}
 		d.lambdaArgument = d.lambdaArgument || value.Lambda && text == value.Text
+		bound := i
+		if bindsAt != nil {
+			bound = bindsAt[i]
+		}
 		// A variable whose type is only a guess - no debug table, and not a
 		// parameter - is declared as what was stored into it, which can be
 		// narrower than what source declared: javac then binds another
@@ -5035,10 +5078,9 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 		// members are written erased: one of a library keeps its type
 		// arguments, which an erased type does not satisfy (`a.compareTo((Enum)
 		// b)` - inherited from Enum - or `List.of((Object) x)`), and may take a
-		// type this class cannot name. Not the constructor of an anonymous
-		// class: what it is handed are its captures, read back by name.
-		if guessed, ok := d.byName[value.Text]; ok && text == value.Text && !guessed.Authoritative &&
-			d.declaredInThisFile(owner, name, descriptor) &&
+		// type this class cannot name.
+		if guessed, ok := d.byName[value.Text]; ok && text == value.Text && !guessed.Authoritative && bound >= 0 &&
+			d.declaredInThisFile(binds, name, bindsDescriptor) &&
 			!primitiveTypeNames[target] && !primitiveTypeNames[guessed.Type] &&
 			sourceTypeText(target, d.scope()) != guessed.Type {
 			text = "(" + sourceTypeText(target, d.scope()) + ") " + text
@@ -5051,7 +5093,7 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 		// (`pub(id("z"))`). Passed as the type the call was compiled against,
 		// it binds the same method.
 		if text == value.Text && text != "null" && !value.Lambda && !primitiveTypeNames[target] &&
-			!primitiveTypeNames[value.Type] {
+			!primitiveTypeNames[value.Type] && bound >= 0 {
 			typ, writable := sourceTypeName(target, d.scope())
 			// A variable is of the type it is declared, whatever was last
 			// stored in it. A call that returns Object or an array of it may
@@ -5069,7 +5111,7 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 			// variable only tentatively of its type is below it all the same,
 			// but may be declared narrower yet, after the call is written:
 			// which overloads take it is not known.
-			param := descriptorParameters(descriptor)[i]
+			param := descriptorParameters(bindsDescriptor)[bound]
 			fits := false
 			if valueType != "" && param[0] == 'L' && !strings.HasSuffix(valueType, "[]") {
 				if class := d.internalOf(valueType); class != "" {
@@ -5086,10 +5128,10 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 			// could not have written either.
 			element := strings.TrimLeft(param, "[")
 			if writable && valueType != typ && (element[0] != 'L' || d.accessible(element[1:len(element)-1])) {
-				overloaded, cast := d.declaredInThisFile(owner, name, descriptor) &&
-					d.overloadedInThisFile(owner, name, descriptor, i, takes), ""
+				overloaded, cast := d.declaredInThisFile(binds, name, bindsDescriptor) &&
+					d.overloadedInThisFile(binds, name, bindsDescriptor, bound, takes), ""
 				if !overloaded {
-					overloaded, cast = d.overloadedBeside(owner, name, descriptor, i, takes)
+					overloaded, cast = d.overloadedBeside(binds, name, bindsDescriptor, bound, takes)
 				}
 				if cast == "" || value.Raw {
 					cast = typ
@@ -6208,32 +6250,12 @@ func (d *bodyDecompiler) anonymousBody(
 		}
 	}
 	// What is left is the superclass constructor's, which source wrote inside
-	// the `new Super(..) { .. }` - an interface's `new` takes none.
-	var kept, keptTypes []string
-	params := descriptorParameters(target.Descriptor)
-	if outer != nil && len(params) > 0 {
-		params = params[1:]
-	}
+	// the `new Super(..) { .. }` - an interface's `new` takes none
+	// (callArguments casts them for its overloads).
+	var kept []string
 	for i, arg := range args {
 		if !taken[i] {
 			kept = append(kept, arg)
-			if i < len(params) {
-				keptTypes = append(keptTypes, params[i])
-			}
-		}
-	}
-	// What goes on to `super(..)` binds the superclass's constructor as any
-	// argument binds a call, and a variable whose type is a guess is passed
-	// as the type it was compiled against (see callArguments).
-	if len(keptTypes) == len(kept) &&
-		d.declaredInThisFile(anonymous.SuperClass, "<init>", "("+strings.Join(keptTypes, "")+")V") {
-		for i, arg := range kept {
-			target, _ := DescriptorType(keptTypes[i], 0)
-			if guessed, ok := d.byName[arg]; ok && !guessed.Authoritative &&
-				!primitiveTypeNames[target] && !primitiveTypeNames[guessed.Type] &&
-				sourceTypeText(target, d.scope()) != guessed.Type {
-				kept[i] = "(" + sourceTypeText(target, d.scope()) + ") " + arg
-			}
 		}
 	}
 	// A generic supertype is written with its type arguments - `new

@@ -2161,7 +2161,10 @@ public class Lib<T> {
 // as source did; a call of a type variable's method is not, but the class
 // nearest the owner tells which method is called (Ov14's put(Object) over
 // Gen15's put(T)), and a class this file writes takes no type variable, as
-// it is written erased. A constructor's overloads are its class's only.
+// it is written erased. A constructor's overloads are its class's only; an
+// anonymous class's `new` passes what source wrote on to its superclass's
+// constructor, whose overloads count (Ctor15's beside, L's of this file),
+// while what it captures is read back by name.
 func TestDecompileCastsAnArgumentWhereAnInheritedOverloadWouldTakeIt(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
@@ -2189,6 +2192,14 @@ func TestDecompileCastsAnArgumentWhereAnInheritedOverloadWouldTakeIt(t *testing.
 		"BaseW.java":  "public class BaseW { public String w(String s) { return \"BW.str \"; } }\n",
 		"Up14.java":   "public class Up14 { public Up14() {} public Up14(String s) {} }\n",
 		"Ctor14.java": "public class Ctor14 extends Up14 { public Ctor14(Object o) {} }\n",
+		"Top$1.java":  "public class Top$1 { final String made; public Top$1(Object o) { made = \"T.obj \"; } public Top$1(String s) { made = \"T.str \"; } }\n",
+		"Ctor15.java": `public class Ctor15 {
+  final String made;
+  public Ctor15(Object o) { made = "C.obj "; }
+  public Ctor15(String s) { made = "C.str "; }
+  public String m() { return made; }
+}
+`,
 		"Def14.java": `public interface Def14 {
   default String d(Object o) { return "D.obj "; }
   default String d(String s) { return "D.str "; }
@@ -2200,6 +2211,7 @@ func TestDecompileCastsAnArgumentWhereAnInheritedOverloadWouldTakeIt(t *testing.
   static class N3 extends Base14 { public String k(String s) { return "N3.k "; } }
   static class Im implements Def14 {}
   static class W<T> extends BaseW { public String w(T t) { return "W.t "; } }
+  static class L { final String made; L(Object o) { made = "L.obj "; } L(String s) { made = "L.str "; } }
   @SuppressWarnings({"rawtypes", "unchecked"})
   public static void main(String[] a) {
     StringBuilder sb = new StringBuilder();
@@ -2207,6 +2219,10 @@ func TestDecompileCastsAnArgumentWhereAnInheritedOverloadWouldTakeIt(t *testing.
         + new N3().k((Object) "v") + new Im().d((Object) "q") + new Sb14().put(sb)
         + new Sb14().put((CharSequence) sb) + new Ov14().put((Object) "s") + new W().w((Object) "x")
         + new Ctor14("c").getClass().getName());
+    int k = a.length;
+    Ctor15 c = new Ctor15((Object) "x") { public String m() { return made + k + " "; } };
+    L l = new L((Object) "y") { };
+    System.out.println(c.m() + l.made + new L((Object) "w").made + new Top$1((Object) "v").made);
   }
 }
 `,
@@ -2220,6 +2236,8 @@ func TestDecompileCastsAnArgumentWhereAnInheritedOverloadWouldTakeIt(t *testing.
 	wantText(t, text, "new Use14.N().m((Object) ", "new Use14.N2().m((Object) ", "new Sub14().m((Object) ",
 		"new Use14.N3().k((Object) ", "new Use14.Im().d((Object) ", "new Sb14().put((CharSequence) ",
 		"new Ov14().put((Object) ", "new Use14.W().w((Object) ")
+	wantText(t, text, "new Ctor15((Object) \"x\") {", "new Use14.L((Object) \"y\") {", "new Use14.L((Object) \"w\")",
+		"new Top$1((Object) \"v\")")
 	wantNoText(t, text, "new Ctor14((Object) ")
 	again := filepath.Join(t.TempDir(), "again")
 	compileWithJavacOn(t, again, "Use14", text, classes)
@@ -7179,7 +7197,7 @@ public class Names {
   static CharSequence mk() { return "m"; }
   static void f() { CharSequence s = mk(); Object x = s; log(x); log(s); }
   static class Base { Base(Object o) { System.out.print("BO "); } Base(CharSequence o) { System.out.print("BC "); } void hi() { } }
-  static void g() { Object x = mk(); Base b = new Base(x) { void hi() { System.out.print("hi "); } }; b.hi(); }
+  static void g() { Object x = mk(), y = mk(); Base b = new Base(x) { void hi() { System.out.print("hi " + y + " "); } }; b.hi(); }
   public static void main(String[] z) { f(); g(); System.out.println(); }
 }`, true, false},
 		// From the review of those. A library method keeps its type arguments,
