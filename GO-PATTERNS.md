@@ -2015,28 +2015,34 @@ after 10 is read as any library's type. Its generic methods, which keep a
 bridge out (`declaresAbove`), are read as of another release (`releaseOf`):
 the newest before that has it, whose API the libraries of such a package
 checked have (jaxb-api, jakarta.xml.bind-api 2), or, of a class the JDK gained
-later, which only a class file compiled without `--release` names, its newest,
-as the JDK that compiled it had the class. Its test compares it with ct.sym of
-the JDK of the machine (`javaHome`: JAVA_HOME, or the javac on PATH) for every
-release from 8 up to its newest that ct.sym holds, which the table has to know
-too (a subset check for the names, an exact one both ways for the rest, so
-every leg of the CI matrix with a JDK runs it, the legs with JDK 21 up to 20;
-the mark of type parameters, which a class may gain in a release an older
-JDK's ct.sym lacks, only where ct.sym holds every release the table lists the
-class in, so in practice only on the leg with the newest JDK); a newer release
-is logged, as a JDK newer than the table is no error. `UPDATE_BASELINES=1`
-writes it anew from a JDK whose ct.sym holds every release it does; without a
-JDK, it is checked to read back as it is written and to merge from its
-releases into itself (`TestJdkNamesWriteAndReadBack`). And the code refuses to
-answer names from it for a class file newer than its newest release, as it
-does for a class the table does not list; of its methods it reads the newest,
-where a method that release lacks writes a bridge that clashes rather than
-silently leaving one out. Still open: a library of a package the JDK dropped
-whose class has a generic method the JDK's last one lacks, whose bridge is
-then written and clashes; a class file of release 7 or older reads 8, whose
-generic methods (`Map.getOrDefault`) keep out a bridge the class file holds,
-which javac compiling for 7 does not write itself; JDK 25's ct.sym holds no
-release before 8.
+later, which a class file compiled without `--release` names (or against a
+library that has the class), its newest, as the JDK that compiled it had the
+class. The table's test compares it with ct.sym of the JDK of the machine
+(`javaHome`: JAVA_HOME, or the javac on PATH) for every release from 8 up to
+its newest that ct.sym holds, which the table has to know too (a subset check
+for the names, an exact one both ways for the rest, so every leg of the CI
+matrix with a JDK runs it, the legs with JDK 21 up to 20; the mark of type
+parameters, which a class may gain in a release an older JDK's ct.sym lacks,
+only where ct.sym holds every release the table lists the class in, so in
+practice only on the leg with the newest JDK); a newer release is logged, as a
+JDK newer than the table is no error. `UPDATE_BASELINES=1` writes it anew from
+a JDK whose ct.sym holds every release it does; without a JDK, it is checked
+to read back as it is written and to merge from its releases into itself
+(`TestJdkNamesWriteAndReadBack`). And the code refuses to answer names from it
+for a class file newer than its newest release, as it does for a class the
+table does not list; of its methods it reads the newest, where a method that
+release lacks writes a bridge that clashes rather than silently leaving one
+out. Still open: a library of a package the JDK dropped whose class has a
+generic method the JDK's last one lacks, whose bridge is then written and
+clashes; a class file of release 7 or older reads 8, whose generic methods
+(`Map.getOrDefault`) keep out a bridge the class file holds, which javac
+compiling for 7 does not write itself; JDK 25's ct.sym holds no release before
+8; a class file compiled with `-target 8` but not `--release` reads 8's API of
+a class 8 has (`AbstractElementVisitor8`), not that of the JDK that compiled
+it, and one of a class the JDK gained later the newest, where that JDK's was
+older (`ElementKindVisitor9` of JDK 11, which lacks `visitTypeAsRecord`): a
+bridge either has is then left out or written where javac does not, which does
+not compile.
 
 ## Nested class names: from InnerClasses, never from the `$`
 

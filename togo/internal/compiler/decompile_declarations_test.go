@@ -629,6 +629,9 @@ public class PVY extends Mid implements G<String> { public String m(String s) { 
 // library's XmlAdapter beside a class compiled for 17 is read as the JDK's of
 // 10, whose API it has. Ad's unmarshal needs no bridge javac does not write
 // itself, Cm's compare of a Comparator beside it does, also compiled for 10.
+// Ov, compiled with `-target 8` but not `--release`, extends a class the JDK
+// gained in 9, read as of the newest: javac writes visitRecordComponent's
+// bridge itself.
 func TestDecompileWritesTheBridgeTheJDKOfItsReleaseNeeds(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
@@ -702,7 +705,27 @@ public class Ad extends BaseAd implements Comparable<Ad> {
 `, "unmarshal(Object", false, adapter},
 		{"17", "Cm", comparing("Cm"), "Object arg0, ", true, adapter},
 		{"10", "Cn", comparing("Cn"), "Object arg0, ", true, adapter},
+		{"t8", "Ov", `import javax.lang.model.element.*;
+import javax.lang.model.util.*;
+abstract class BaseOv extends AbstractElementVisitor9<Object, String> {
+  public Object visitPackage(PackageElement e, String p) { return null; }
+  public Object visitType(TypeElement e, String p) { return null; }
+  public Object visitVariable(VariableElement e, String p) { return null; }
+  public Object visitExecutable(ExecutableElement e, String p) { return null; }
+  public Object visitTypeParameter(TypeParameterElement e, String p) { return null; }
+  public Object visitModule(ModuleElement e, String p) { return null; }
+}
+public class Ov extends BaseOv implements Comparable<Ov> {
+  public Object visitRecordComponent(RecordComponentElement e, String p) { System.out.print(p); return p; }
+  public int compareTo(Ov o) { return 0; }
+  public static void main(String[] a) { ElementVisitor<Object, String> r = new Ov(); r.visitRecordComponent(null, "x"); }
+}
+`, "visitRecordComponent(RecordComponentElement arg0, Object", false, ""},
 	} {
+		release := []string{"--release", c.release}
+		if c.release == "t8" {
+			release = []string{"-source", "8", "-target", "8", "-Xlint:-options"}
+		}
 		dir := t.TempDir()
 		classes, again, lib := filepath.Join(dir, "classes"), filepath.Join(dir, "again"), filepath.Join(dir, "lib")
 		if c.lib != "" {
@@ -710,7 +733,7 @@ public class Ad extends BaseAd implements Comparable<Ad> {
 			if err := os.WriteFile(at, []byte(c.lib), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if out, err := exec.Command("javac", "--release", c.release, "-d", lib, at).CombinedOutput(); err != nil {
+			if out, err := exec.Command("javac", append(release, "-d", lib, at)...).CombinedOutput(); err != nil {
 				t.Fatalf("javac: %v\n%s", err, out)
 			}
 		}
@@ -718,7 +741,7 @@ public class Ad extends BaseAd implements Comparable<Ad> {
 		if err := os.WriteFile(at, []byte(c.source), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if out, err := exec.Command("javac", "--release", c.release, "-d", classes, "-cp", lib, at).CombinedOutput(); err != nil {
+		if out, err := exec.Command("javac", append(release, "-d", classes, "-cp", lib, at)...).CombinedOutput(); err != nil {
 			t.Fatalf("javac: %v\n%s", err, out)
 		}
 		at = filepath.Join(classes, c.name+".class")
@@ -737,7 +760,7 @@ public class Ad extends BaseAd implements Comparable<Ad> {
 			t.Fatal(err)
 		}
 		path := classes + string(os.PathListSeparator) + lib
-		if out, err := exec.Command("javac", "--release", c.release, "-d", again, "-cp", path, at).CombinedOutput(); err != nil {
+		if out, err := exec.Command("javac", append(release, "-d", again, "-cp", path, at)...).CombinedOutput(); err != nil {
 			t.Fatalf("%s: javac: %v\n%s\n%s", c.name, err, out, text)
 		}
 		if out, want := runJava(t, again+string(os.PathListSeparator)+path, c.name), runJava(t, path, c.name); out != want {

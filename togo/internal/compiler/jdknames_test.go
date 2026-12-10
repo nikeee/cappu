@@ -279,7 +279,8 @@ func javaHome() string {
 // which is one of a release the table lists the class in: checked where
 // ct.sym holds every one of them, as an older JDK's may lack the release a
 // class gained them in. A newer release ct.sym holds is logged: the table
-// tells class files of it nothing until it is updated under that JDK.
+// reads class files of it as of its newest, and answers no names for them,
+// until it is updated under that JDK.
 // `UPDATE_BASELINES=1` writes it anew from that JDK, whose ct.sym has to hold
 // every release the table does.
 func TestJdkNamesAreTheJdks(t *testing.T) {
@@ -310,7 +311,7 @@ func TestJdkNamesAreTheJdks(t *testing.T) {
 		// JDK 25's ct.sym, which wrote the table, holds none before 8.
 		if !slices.Contains(jdkNamesReleases(), release) {
 			if release > jdkNamesNewest() {
-				t.Logf("%s holds release %d, newer than jdknames.txt's newest, which tells class files of it nothing%s",
+				t.Logf("%s holds release %d, newer than jdknames.txt's newest, as of which class files of it are read%s",
 					sym, release, update)
 			} else if release >= 8 {
 				t.Fatalf("jdknames.txt does not know release %d, which %s holds%s", release, sym, update)
@@ -440,8 +441,8 @@ func TestJdkNamesAreNotReadForALaterRelease(t *testing.T) {
 }
 
 // The table reads a class's generic methods and its supertypes for the
-// release a class was compiled for, one outside its releases for the nearest
-// of them.
+// release a class was compiled for, one outside its releases as releaseOf
+// says: the newest before it, else the newest.
 func TestJdkNamesReadAMethodByRelease(t *testing.T) {
 	schedule := "schedule(Ljava/util/concurrent/Callable;JLjava/util/concurrent/TimeUnit;)"
 	for _, c := range []struct {
@@ -474,7 +475,7 @@ func TestJdkNamesReadAMethodByRelease(t *testing.T) {
 		release, want int
 	}{
 		{nil, 17, 17}, {[]int{8, 9, 10}, 9, 9}, {[]int{8, 9, 10}, 17, 10}, {[]int{9, 10, 11}, 8, 11},
-		{[]int{9, 17, 18}, 12, 9}, {[]int{9, 17, 18}, 20, 18},
+		{[]int{9, 17, 18}, 12, 9}, {[]int{9, 10, 17, 18}, 12, 10}, {[]int{9, 17, 18}, 20, 18},
 	} {
 		if got := releaseOf(c.in, c.release); got != c.want {
 			t.Errorf("releaseOf(%v, %d) = %d, want %d", c.in, c.release, got, c.want)
