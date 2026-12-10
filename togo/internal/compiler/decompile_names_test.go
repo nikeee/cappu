@@ -1140,17 +1140,24 @@ public class Run {
 	// JDK's, or that only shares the name of a private one there, binds
 	// apart; so does one of a class whose file lost its InnerClasses, which
 	// its name tells anonymous, one beside a varargs overload of fewer
-	// parameters, and one that overrides nothing where every type above is
-	// read, or that is not public beside a JDK supertype. Not one beside
+	// parameters, also of more arguments than its array's one, and one that
+	// overrides nothing where every type above is read, or that is not public
+	// beside a JDK supertype; and one beside a package-private overload of the
+	// package, a static one, a private one of the type the text names in a
+	// class of this file (In2's, Pi's, not In3's above In4), or one of an
+	// interface the siblings read
+	// (Act, which a lambda fits as well as a Runnable). Not one beside
 	// overloads the call may not take: of an unrelated parameter type, of
-	// more or fewer parameters, a private one, a package-private one of
-	// another package.
+	// more or fewer parameters, a private one of another top-level class (Ib's
+	// of the package), a package-private one of another package.
 	classes, _ = decompileProgram(t, map[string]string{"JM.java": `public class JM {
   static class C implements Comparable<C> {
     public int compareTo(C o) { return 0; }
     public String m(Object o) { return "C"; }
     public String p(boolean b) { return "Cp"; }
     public String s(Integer i) { return "Cs"; }
+    String t(Object o) { return "Ct"; }
+    static String u(Object o) { return "Cu"; }
   }
   static class P { private int n() { return 1; } int call() { return n(); } }
   public static class Ev { public String m(Object o) { return "Ev"; } }
@@ -1164,8 +1171,14 @@ public class Run {
     public int read() { return 0; }
     public int read(String s) { return -2; }
     public static int read(byte[] b, String s) { return -3; }
-    private int read(Object o) { return -4; }
   }
+  static abstract class In2 extends java.io.InputStream { public int read() { return 0; } private int read(Object o) { return -4; } }
+  static abstract class In3 extends java.io.InputStream { public int read() { return 0; } private int read(Object o) { return -6; } }
+  static abstract class In4 extends In3 {}
+  interface Pi extends Runnable { private String go(Object o) { return "P"; } }
+  interface Act { void act(); }
+  static final class Fin {}
+  static abstract class Bf implements Runnable { public void run() {} public String go(Act a) { a.act(); return "B"; } }
   static class Va implements Comparable<Va> { public int compareTo(Va o) { return 0; } public String m(Object a, Object... rest) { return "Va"; } }
   static class Q {}
   static String more() throws Exception {
@@ -1175,21 +1188,92 @@ public class Run {
     var c = new C() { String r() { return "r"; } };
     var c2 = new C() { public String p(int i) { return "p"; } public String s(String x) { return "s"; } };
     var pb = new p.PBase() { public int read() { return 1; } public int read(byte[] b) { return 42; } };
-    return in.read(new byte[2]) + va.m("y") + q.q() + c.r() + c2.p(1) + c2.s("z") + pb.read(new byte[1]);
+    var ct = new C() { public String t(String s) { return "t"; } };
+    var cu = new C() { public String u(String s) { return "u"; } };
+    var in2 = new In2() { public int read(Thread t) { return 7; } };
+    var f = new Bf() { public String go(Runnable r) { r.run(); return "R"; } };
+    var va3 = new Va() { public String m(Object a, Object b, Object c) { return "anon3"; } };
+    var in4 = new In4() { public int read(Thread t) { return 8; } };
+    var pi = new Pi() { public void run() {} public String go(Thread t) { return "own"; } };
+    var ib = new Ib() { public int read(Thread t) { return 9; } };
+    return in.read(new byte[2]) + va.m("y") + q.q() + c.r() + c2.p(1) + c2.s("z") + pb.read(new byte[1])
+        + ct.t("x") + cu.u("x") + in2.read(Thread.currentThread()) + f.go((Runnable) () -> {}) + va3.m("a", "b", "c")
+        + in4.read(Thread.currentThread()) + pi.go(Thread.currentThread()) + ib.read(Thread.currentThread());
   }
 }
+`, "Ib.java": `public abstract class Ib extends java.io.InputStream {
+  public int read() { return 0; }
+  private int read(Object o) { return -7; }
+}
 `, "PBase.java": `package p;
-public abstract class PBase extends java.io.InputStream { int read(Object o) { return -2; } }
+public abstract class PBase extends java.io.InputStream {
+  int read(Object o) { return -2; }
+  private int read(java.io.Serializable s) { return -5; }
+}
 `})
 	at = filepath.Join(classes, "JM.class")
 	if text, err = DecompileWith(readFile(t, at), SiblingsBeside(at, "JM")); err != nil {
 		t.Fatal(err)
 	}
-	wantText(t, text, "((JM$1) ", "((JM$2) ", "((JM$3) ", "((JM$5) ", "((JM$6) ", "((JM$7) ")
-	wantNoText(t, text, "((JM$4) ", "((JM$8) ", "((JM$9) ")
+	wantText(t, text, "((JM$1) ", "((JM$2) ", "((JM$3) ", "((JM$5) ", "((JM$6) ", "((JM$7) ", "((JM$10) ",
+		"((JM$11) ", "((JM$12) ", "((JM$13) ", "((JM$14) ", "((JM$16) ")
+	wantNoText(t, text, "((JM$4) ", "((JM$8) ", "((JM$9) ", "((JM$15) ", "((JM$17) ")
+	// Of the classes read, an interface is related to any class but a final
+	// one, and two classes only through their supertypes.
+	d := &bodyDecompiler{classFile: &ClassFile{Major: 69, Siblings: SiblingsBeside(at, "JM")}}
+	for _, c := range []struct {
+		one, other string
+		want       bool
+	}{
+		{"LJM$Act;", "Ljava/lang/Runnable;", true}, {"LJM$Q;", "LJM$Act;", true}, {"LJM$Act;", "LJM$Fin;", false},
+		{"LJM$Q;", "LJM$Va;", false},
+	} {
+		if got := d.related(c.one, c.other); got != c.want {
+			t.Errorf("related(%s, %s) = %v", c.one, c.other, got)
+		}
+	}
 	stripped := bytes.ReplaceAll(readFile(t, at), []byte("InnerClasses"), []byte("InnerClassez"))
 	if text, err = DecompileWith(stripped, SiblingsBeside(at, "JM")); err != nil {
 		t.Fatal(err)
 	}
 	wantText(t, text, "((JM$3) ")
+}
+
+// One value may be passed to parameters of both types where one is the
+// other or below it, a type on the way is not known, or both are primitive
+// but one boolean, or one is primitive and the other a reference; arrays
+// where their reference elements are, and to Object, Cloneable and
+// Serializable. An overload of as many parameters may take a call, and a
+// varargs one of as many or fewer before its array, whatever it has none.
+func TestDecompileRelatesParameterTypes(t *testing.T) {
+	d := &bodyDecompiler{classFile: &ClassFile{Major: 69}}
+	for _, c := range []struct {
+		one, other string
+		want       bool
+	}{
+		{"I", "J", true}, {"Z", "I", false}, {"Z", "Z", true}, {"I", "Ljava/lang/Integer;", true},
+		{"I", "Ljava/lang/String;", true}, {"[Ljava/lang/String;", "[Ljava/lang/Object;", true},
+		{"[Ljava/lang/String;", "[Ljava/lang/Integer;", false}, {"[I", "[J", false}, {"[I", "Ljava/lang/Object;", true},
+		{"[I", "Ljava/lang/Cloneable;", true}, {"Ljava/io/Serializable;", "[I", true}, {"Ljava/lang/Number;", "[I", false},
+		{"Ljava/lang/String;", "Ljava/lang/Integer;", false}, {"Ljava/lang/String;", "Ljava/lang/CharSequence;", true},
+		{"Ljava/lang/CharSequence;", "Ljava/lang/String;", true}, {"Lq/Unknown;", "Ljava/lang/String;", true},
+	} {
+		if got := d.related(c.one, c.other); got != c.want {
+			t.Errorf("related(%s, %s) = %v", c.one, c.other, got)
+		}
+	}
+	varargs := Member{Descriptor: "(Ljava/lang/Object;[Ljava/lang/Object;)V", Flags: accVarargs}
+	for _, c := range []struct {
+		overload   Member
+		descriptor string
+		want       bool
+	}{
+		{varargs, "(Ljava/lang/Object;)V", true}, {varargs, "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V", true},
+		{varargs, "()V", false}, {Member{Descriptor: "(Ljava/lang/Object;)V"}, "(Ljava/lang/Object;Ljava/lang/Object;)V", false},
+		{Member{Descriptor: "()V", Flags: accVarargs}, "(Ljava/lang/Object;)V", true}, {Member{Descriptor: "(Z)V"}, "(I)V", false},
+	} {
+		if got := d.overloadTakes(c.overload, c.descriptor); got != c.want {
+			t.Errorf("overloadTakes(%s, %s) = %v", c.overload.Descriptor, c.descriptor, got)
+		}
+	}
 }

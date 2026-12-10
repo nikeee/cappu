@@ -4829,7 +4829,8 @@ func (d *bodyDecompiler) internalOf(dotted string) string {
 // inThisFile reports whether owner, a class this file writes, declares a
 // member that matches, or inherits one from such a class; a constructor is
 // never inherited, nor counted for an anonymous or local class: javac writes
-// it, the captures after what source passed.
+// an anonymous one's, which passes source's arguments on to the superclass's
+// (superConstructor), and adds the captures after a local one's parameters.
 func (d *bodyDecompiler) inThisFile(owner string, constructor bool, matches func(Member) bool) bool {
 	top := func(binary string) string {
 		if cut := strings.IndexByte(binary, '$'); cut >= 0 {
@@ -5961,8 +5962,10 @@ func (d *bodyDecompiler) qualified(instance expr, owner, name, descriptor string
 // and the override is none. A supertype the siblings do not read, the JDK's,
 // is taken to have the method a public or protected one overrides, but
 // Object, whose methods are known, and not where a type above that they read
-// declares an overload the call may take instead (overloadTakes). A class not
-// read binds apart.
+// declares an overload the call may take instead (overloadTakes): one the
+// call sees, not a private one but of the type the text names, the class's
+// superclass or its one interface, in a class of this file, nor a
+// package-private one of another package. A class not read binds apart.
 func (d *bodyDecompiler) bindsApart(owner, name, descriptor string) bool {
 	read, ok := d.classFile, true
 	if owner != d.classFile.ThisClass {
@@ -5979,6 +5982,10 @@ func (d *bodyDecompiler) bindsApart(owner, name, descriptor string) bool {
 		return false
 	}
 	own := read.Methods[at]
+	named, top := read.SuperClass, func(binary string) string { return strings.SplitN(binary, "$", 2)[0] }
+	if named == "java/lang/Object" && len(read.Interfaces) == 1 {
+		named = read.Interfaces[0]
+	}
 	overloaded, unread := false, false
 	seen, next := map[string]bool{}, append([]string{read.SuperClass}, read.Interfaces...)
 	for len(next) > 0 {
@@ -6006,7 +6013,8 @@ func (d *bodyDecompiler) bindsApart(owner, name, descriptor string) bool {
 			return false
 		}
 		overloaded = overloaded || slices.ContainsFunc(super.Methods, func(m Member) bool {
-			return m.Name == name && m.Descriptor != descriptor && m.Flags&(accPrivate|accBridge|accSynthetic) == 0 &&
+			return m.Name == name && m.Descriptor != descriptor && m.Flags&(accBridge|accSynthetic) == 0 &&
+				(m.Flags&accPrivate == 0 || one == named && top(one) == top(d.classFile.ThisClass)) &&
 				(m.Flags&(accPublic|accProtected) != 0 || packageOf(one) == packageOf(d.classFile.ThisClass)) &&
 				d.overloadTakes(m, descriptor)
 		})
@@ -6018,13 +6026,13 @@ func (d *bodyDecompiler) bindsApart(owner, name, descriptor string) bool {
 // overloadTakes reports whether a call of the method of that descriptor may
 // take the overload instead, where it does not see that method: it has as
 // many parameters, or is a varargs method of as many or fewer before its
-// array, and each parameter it has for one of the call's arguments may take
-// a value of the method's (related). Its own type parameters are erased, a
-// static method counts as well.
+// array, and each of those before it may take a value of the method's
+// (related); what the array takes is not looked at. Its own type parameters
+// are erased, a static method counts as well.
 func (d *bodyDecompiler) overloadTakes(overload Member, descriptor string) bool {
 	params, other := descriptorParameters(descriptor), descriptorParameters(overload.Descriptor)
 	fixed := len(other)
-	if overload.Flags&accVarargs != 0 {
+	if overload.Flags&accVarargs != 0 && fixed > 0 {
 		fixed--
 	}
 	if len(params) < fixed || len(params) > fixed && overload.Flags&accVarargs == 0 {
@@ -6040,10 +6048,13 @@ func (d *bodyDecompiler) overloadTakes(overload Member, descriptor string) bool 
 
 // related reports whether one value may be passed to parameters of both
 // descriptor types, as far as the siblings and the JDK's names tell: one is
-// the other or below it, or a type on the way is not known. A primitive type
-// is related to any but boolean beside another primitive, and to any
-// reference type it may be boxed or unboxed to or from; an array to an array
-// of a related element type, and to Object, Cloneable and Serializable.
+// the other or below it, a type on the way is not known, or one is an
+// interface the siblings read and the other no final class they read, as a
+// class may implement it beside its superclass and a lambda fits two
+// functional interfaces. A primitive type is related to any but boolean
+// beside another primitive, and to any reference type, which it may be boxed
+// to or unboxed from; an array to an array of a related reference element
+// type, and to Object, Cloneable and Serializable.
 func (d *bodyDecompiler) related(one, other string) bool {
 	if one == other {
 		return true
@@ -6065,7 +6076,21 @@ func (d *bodyDecompiler) related(one, other string) bool {
 	}
 	up, upKnown := d.reaches(one[1:len(one)-1], other[1:len(other)-1])
 	down, downKnown := d.reaches(other[1:len(other)-1], one[1:len(one)-1])
-	return up || down || !upKnown || !downKnown
+	read := func(typ string) (*ClassFile, bool) {
+		if class := typ[1 : len(typ)-1]; class != d.classFile.ThisClass {
+			return SiblingClass(d.classFile.Siblings, class)
+		}
+		return d.classFile, true
+	}
+	implementable := func(iface, class string) bool {
+		one, ok := read(iface)
+		if !ok || one.Flags&accInterface == 0 {
+			return false
+		}
+		other, ok := read(class)
+		return !ok || other.Flags&accFinal == 0
+	}
+	return up || down || !upKnown || !downKnown || implementable(one, other) || implementable(other, one)
 }
 
 // strippedAnonymous reports whether owner, which this file's InnerClasses do
