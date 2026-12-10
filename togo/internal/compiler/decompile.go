@@ -4611,7 +4611,11 @@ func skipSignatureType(signature string, at int) int {
 // writes, erased, nor of one above it but an anonymous class, which names its
 // superclass's type arguments, nor of owner where raw says the text names it
 // raw (a `new` of it, a variable, a raw value source, a constructor:
-// callArguments). The cast names the parameter's type arguments where it has
+// callArguments). An anonymous class's constructor (anonymous) is given the
+// type arguments of its `new` in its descriptor, which so tells the one
+// called as the erased one, while an overload's type variable takes what
+// they say, which the text names (`new GenC<StringBuilder>((CharSequence)
+// sb) {}` beside GenC(T)). The cast names the parameter's type arguments where it has
 // some (generic): cast to a raw `List`, the argument would take the method by
 // unchecked conversion only, whose result javac then erases, and overloads of
 // the result bind another way (`m((List) l).put(sb)`). Not where it names a
@@ -4620,12 +4624,16 @@ func skipSignatureType(signature string, at int) int {
 // classes it names (ClassFile.castSignatures), and learns which of them are
 // member classes from the class declaring the method, whose InnerClasses
 // javac lists them in (learnNesting).
-func (d *bodyDecompiler) overloadedBeside(owner string, raw bool, name, descriptor string, at int, takes func(string, bool) bool) (overloaded bool, generic string) {
+func (d *bodyDecompiler) overloadedBeside(owner string, raw, anonymous bool, name, descriptor string, at int, takes func(string, bool) bool) (overloaded bool, generic string) {
 	var named string
 	top := func(binary string) string { return strings.SplitN(binary, "$", 2)[0] }
 	params := descriptorParameters(descriptor)
 	called, found := false, false
 	chain, interfaces, erased := []string{owner}, []string(nil), map[string]bool{}
+	// The packages of the classes walked, the superclass chain's first: a
+	// package-private method is the owner's only where each class below it is
+	// of its package.
+	packages := map[string]bool{}
 	for seen := map[string]bool{}; len(chain)+len(interfaces) > 0; {
 		next := &chain
 		if len(chain) == 0 {
@@ -4645,17 +4653,24 @@ func (d *bodyDecompiler) overloadedBeside(owner string, raw bool, name, descript
 			continue
 		}
 		written := top(class) == top(d.classFile.ThisClass)
+		inherited := len(packages) == 0 || len(packages) == 1 && packages[packageOf(class)]
+		packages[packageOf(class)] = true
 		if class == owner && raw && strings.HasPrefix(SignatureOf(declaring.Attributes, declaring.Pool), "<") {
 			erased[class] = true
 		}
 		for _, one := range declaring.Methods {
 			if one.Name != name || one.Flags&(accBridge|accSynthetic) != 0 ||
-				one.Flags&accPrivate != 0 && (class != owner || !written) {
+				one.Flags&accPrivate != 0 && (class != owner || !written) ||
+				one.Flags&(accPublic|accProtected|accPrivate) == 0 && !inherited {
 				continue
 			}
 			signature := SignatureOf(one.Attributes, declaring.Pool)
+			variables := signature
 			if written || erased[class] {
 				signature = ""
+				if !anonymous {
+					variables = ""
+				}
 			}
 			if one.Descriptor == descriptor {
 				if found {
@@ -4673,7 +4688,7 @@ func (d *bodyDecompiler) overloadedBeside(owner string, raw bool, name, descript
 			other := descriptorParameters(one.Descriptor)
 			overloaded = overloaded || len(other) == len(params) && other[at] != params[at] &&
 				strings.IndexByte("L[", other[at][0]) >= 0 &&
-				takes(other[at], parameterTakesTypeVariable(signature, at, len(other)))
+				takes(other[at], parameterTakesTypeVariable(variables, at, len(other)))
 		}
 		if name != "<init>" {
 			chain, interfaces = append(chain, declaring.SuperClass), append(interfaces, declaring.Interfaces...)
@@ -5117,6 +5132,9 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 			binds, bindsDescriptor, bindsAt = super, superDescriptor, at
 		}
 	}
+	// The constructor a call binds is told as erased: a `new` names no type
+	// arguments, and the descriptor of an anonymous class's constructor has
+	// the ones of its `new` in.
 	receiverIsCall, rawOwner := false, name == "<init>"
 	receiverAt := len(d.stack) - len(params) - 1
 	if hasReceiver && receiverAt >= 0 {
@@ -5124,11 +5142,9 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 		receiverIsCall = receiver.Effects && receiver.Pending == 0 && (!receiver.Allocated ||
 			strings.Contains(receiver.Type, "<") || !strings.HasPrefix(receiver.Text, "new ") && d.innerOfGeneric(receiver.Type))
 		// The text names the owner raw where the receiver is a `new` of it, a
-		// variable of it or a raw value source of it, and so does every
-		// constructor call: a `new` names no type arguments, and an anonymous
-		// class's constructor has its superclass's in.
+		// variable of it or a raw value source of it.
 		_, variable := d.byName[receiver.Text]
-		rawOwner = rawOwner || (receiver.Raw || variable || receiver.Allocated) && d.internalOf(receiver.Type) == owner
+		rawOwner = (receiver.Raw || variable || receiver.Allocated) && d.internalOf(receiver.Type) == owner
 	}
 	rawReceiver := false
 	args := make([]string, len(params))
@@ -5246,7 +5262,7 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 				overloaded, cast := d.declaredInThisFile(binds, name, bindsDescriptor) &&
 					d.overloadedInThisFile(binds, name, bindsDescriptor, bound, takes), ""
 				if !overloaded {
-					overloaded, cast = d.overloadedBeside(binds, rawOwner, name, bindsDescriptor, bound, takes)
+					overloaded, cast = d.overloadedBeside(binds, rawOwner, bindsAt != nil, name, bindsDescriptor, bound, takes)
 				}
 				if cast == "" || value.Raw {
 					cast = typ

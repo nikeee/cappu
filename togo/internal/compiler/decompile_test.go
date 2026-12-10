@@ -2154,15 +2154,16 @@ public class Lib<T> {
 	}
 }
 
-// Which overloads a call of an inherited method sees, as Java looks them up:
-// the superclass chain's method before an interface's of the same erasure
-// (Own17's m(Object), not I17's m(T)); a private overload of the owner where
-// this file declares it (P17's m(String)), not one above the owner (of P217)
-// or of a class beside (Q17's); and above a class this file writes, which it
-// names raw (`extends Gen17`), no type variable narrows an overload, also
-// further up (N2's): Gen17's put(T) is put(Object) there, beside which
-// put(CharSequence) binds a StringBuilder. An anonymous class keeps the type
-// arguments of its `new`.
+// Which overloads a call of an inherited method sees: the superclass chain's
+// method before an interface's of the same erasure (Own17's m(Object), not
+// I17's m(T)); a private overload of the owner where this file declares it
+// (P17's m(String)), not one above the owner (of P217) or of a class beside
+// (Q17's); and above a class this file writes, which it names raw (`extends
+// Gen17`), no type variable narrows an overload, also further up (N2's) and
+// of its interfaces (Im's IG17): Gen17's put(T) is put(Object) there, beside
+// which put(CharSequence) binds a StringBuilder. An anonymous class keeps the
+// type arguments of its `new`, which tell the constructor it calls, and which
+// an overload's type variable takes (GenC17(T) beside GenC17(CharSequence)).
 func TestDecompileSeesTheOverloadsJavaSeesAbove(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
@@ -2180,9 +2181,14 @@ func TestDecompileSeesTheOverloadsJavaSeesAbove(t *testing.T) {
 `,
 		"BaseP17.java": "public class BaseP17 { public String m(Object o) { return \"P.obj \"; } }\n",
 		"I17.java":     "public interface I17<T> { default String m(T t) { return \"I.t \"; } }\n",
-		"Mid17.java":   "public class Mid17 extends Base17 {}\n",
-		"Own17.java":   "public class Own17 extends Mid17 implements I17<Object> {}\n",
-		"Mid17G.java":  "public class Mid17G<T> extends Gen17<T> {}\n",
+		"IG17.java": `public interface IG17<T> {
+  default String m(T t) { return "IG.t "; }
+  default String m(CharSequence c) { return "IG.c "; }
+}
+`,
+		"Mid17.java":  "public class Mid17 extends Base17 {}\n",
+		"Own17.java":  "public class Own17 extends Mid17 implements I17<Object> {}\n",
+		"Mid17G.java": "public class Mid17G<T> extends Gen17<T> {}\n",
 		"GSub17.java": `public class GSub17<U> extends Gen17<U> {
   public static GSub17<StringBuilder> make() { return new GSub17<>(); }
   @SuppressWarnings("rawtypes") public static GSub17 raw() { return new GSub17<>(); }
@@ -2206,12 +2212,15 @@ func TestDecompileSeesTheOverloadsJavaSeesAbove(t *testing.T) {
   static class N2 extends Mid17G<StringBuilder> {}
   static class P17 extends BaseP17 { private String m(String s) { return "P.str "; } }
   static class P217 extends P17 {}
+  static class Im implements IG17<StringBuilder> {}
   String go(StringBuilder sb) {
-    return put(sb) + this.put(sb) + new N<StringBuilder>().put(sb) + new S().put(sb) + new N2().put(sb);
+    return put(sb) + this.put(sb) + new N<StringBuilder>().put(sb) + new S().put(sb) + new N2().put(sb)
+        + new Im().m(sb);
   }
   static String anon(StringBuilder sb) {
     return new Gen17<StringBuilder>() { String go(StringBuilder b) { return put(b); } }.go(sb)
-        + new GenC17<StringBuilder>(sb) {}.s + new GenC17<Object>((Object) sb) {}.s;
+        + new GenC17<StringBuilder>(sb) {}.s + new GenC17<Object>((Object) sb) {}.s
+        + new GenC17<StringBuilder>((CharSequence) sb) {}.s;
   }
   public static void main(String[] a) {
     System.out.println(new Use17().go(new StringBuilder()) + anon(new StringBuilder()) + new Own17().m((Object) "x")
@@ -2235,7 +2244,8 @@ func TestDecompileSeesTheOverloadsJavaSeesAbove(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantText(t, text, "return this.put((Object) arg0) + this.put((Object) arg0) + new Use17.N().put((Object) arg0)",
-		"new Use17.S().put((Object) arg0) + new Use17.N2().put((Object) arg0)", "return this.put(arg0);", "new GenC17<StringBuilder>(arg0) {", "new GenC17<Object>((Object) arg0) {",
+		"new Use17.S().put((Object) arg0) + new Use17.N2().put((Object) arg0)", "new Use17.Im().m((Object) arg0)", "return this.put(arg0);", "new GenC17<StringBuilder>(arg0) {", "new GenC17<Object>((Object) arg0) {",
+		"new GenC17<StringBuilder>((CharSequence) arg0) {",
 		`new Own17().m((Object) "x")`, `P17().m((Object) "y")`, `P217().m("z")`, `new Q17().m("q")`,
 		"return var3.put(arg0) + var1.put((Object) arg0) + new GSub17().put((Object) arg0) + GSub17.raw().put((Object) arg0)",
 		"+ var2.put(arg0) + GSub17.make().put(arg0)",
@@ -2247,21 +2257,58 @@ func TestDecompileSeesTheOverloadsJavaSeesAbove(t *testing.T) {
 	}
 }
 
+// A package-private method of a class above the owner in another package is
+// not the owner's (JLS 8.4.8), also where the caller may reach it: javac takes
+// I's m(T) as the called method, which the JVM then resolves to Base's
+// m(Object) as source did, and no overload beside it asks for a cast.
+func TestDecompileCountsNoOverloadTheOwnerDoesNotInherit(t *testing.T) {
+	if !hasTool("javac") || !hasTool("java") {
+		t.Skip("no JDK (javac/java)")
+	}
+	sources := map[string]string{
+		"Base.java": "package p;\npublic class Base { String m(Object o) { return \"B.obj \"; } }\n",
+		"Mid.java":  "package p;\npublic class Mid extends Base {}\n",
+		"I.java":    "package q;\npublic interface I<T> { default String m(T t) { return \"I.t \"; } }\n",
+		"Own.java": `package q;
+public class Own extends p.Mid implements I<StringBuilder> {
+  public String m(CharSequence c) { return "O.cs "; }
+}
+`,
+		"Use.java": `package p;
+public class Use {
+  public static void main(String[] a) { System.out.println(new q.Own().m(new StringBuilder())); }
+}
+`,
+	}
+	classes, _ := decompileProgram(t, sources)
+	at := filepath.Join(classes, "p", "Use.class")
+	text, err := DecompileWith(readFile(t, at), SiblingsBeside(at, "p/Use"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantNoText(t, text, "(Object) ")
+	again := filepath.Join(t.TempDir(), "again")
+	compileWithJavacOn(t, again, "Use", text, classes)
+	if actual, expected := runJava(t, again+string(os.PathListSeparator)+classes, "p.Use"), runJava(t, classes, "p.Use"); actual != expected {
+		t.Errorf("the decompiled program runs differently: %q vs %q", actual, expected)
+	}
+}
+
 // An overload counts where the receiver inherits it as much as where its
 // class declares it: javac names the receiver's type as the owner, a class
 // this file writes or one beside, and the overloads may be split between it
 // and the classes above it, also an interface's default methods. Decompiled
 // on its own against the classes beside it, the argument is cast and binds
-// as source did; a call of a type variable's method is not, but the class
-// nearest the owner tells which method is called (Ov14's put(Object) over
-// Gen15's put(T)), and a class this file writes takes no type variable, as
-// it is written erased. A constructor's overloads are its class's only; an
-// anonymous class's `new` passes what source wrote on to its superclass's
-// constructor, whose overloads count (Ctor15's beside, L's of this file),
-// while what it captures is read back by name, and so is the enclosing
-// instance, which javac hands it also where nothing reads it (inst()),
-// also in another anonymous class. A member class named `In$1` is none, and
-// its own `new In$1(..)` is no anonymous class's either.
+// as source did; a call of a type variable's method is not, but the first
+// class up the superclass chain that declares it tells which method is called
+// (Ov14's put(Object) over Gen15's put(T)), and a class this file writes
+// takes no type variable, as it is written erased. A constructor's overloads
+// are its class's only; an anonymous class's `new` passes what source wrote
+// on to its superclass's constructor, whose overloads count (Ctor15's beside,
+// L's of this file), while what it captures is read back by name, and so is
+// the enclosing instance, which javac hands it also where nothing reads it
+// (inst()), also in another anonymous class. A member class named `In$1` is
+// none, and its own `new In$1(..)` is no anonymous class's either.
 func TestDecompileCastsAnArgumentWhereAnInheritedOverloadWouldTakeIt(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")

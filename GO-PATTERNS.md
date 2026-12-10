@@ -1492,56 +1492,59 @@ PrivilegedAction and PrivilegedExceptionAction, both `T run()`) get it with
 its interface, raw, wherever it is passed (`lambdaOverloaded`, a list of
 those met, not of all): source named it in a cast javac compiles to nothing.
 
-So did source to pick an overload: `pub((Object) "s")` beside `pub(String)`
-is an `ldc` and a call of `pub(Object)`, and written `pub("s")` binds the
-other. Where a method or constructor the file declares has an overload of as
-many parameters there too, of another reference type at the argument's
-position that may take it, as far as the siblings and the JDK's names tell
-(`overloadedInThisFile`, `mayTake`; an array is a Cloneable and a
-Serializable too), the argument is cast to the parameter its descriptor
-names unless it is of that type. A variable is of the type it is declared,
-not of what was last stored in it; one only tentatively of it may be
-declared narrower yet, after the call is written, so which overloads take it
-is not known. A literal and a value of a subclass are not of the type, nor a
-call that returns Object or Object[], which may be a generic method's whose
-type javac infers (`pub((Object) id("z"))`, `many((Object[])
-Arrays.copyOf(a, 1))`); a `new` is of the class it names (`expr.Allocated`),
-not a call on it. Where the argument is known to be below the parameter,
-also a tentative variable, an overload of a parameter above it, erased, does
-not count (`wider`): `m(Object)` never binds instead of `m(Hidden)`. Nor is
-the argument cast to a type this class may not name, a package-private one
-of another package, a protected nested one of another package outside a
-subclass of the class around it and the classes written in its text, or a
-private one of another top-level class (`accessible`), which source could
-not have written either. An argument to a method of a class read beside this
-one is cast the same where the called method's signature gives no parameter
-a type variable (`overloadedBeside`; not a private overload, which the call
-does not see, but one of the owner where this file declares it): against one,
-the cast to its erased parameter may not compile (`Box<Integer>.put((Object)
-x)`). The overloads are those of the owner javac names, the receiver's type,
-and of every class above it, this file's or one beside, as an inherited method
-is a candidate as much as one declared (`new N().m((Object) x)` of an `N
-extends Base` beside `Base.m(String)`); the called method is the first the
-superclass chain declares, then the interfaces', as a class's method wins over
-an interface's. No type variable narrows an overload where the text names a
-class raw: a class this file writes, and every class above one but an
-anonymous class, which names its superclass's type arguments (`extends Gen` of
-a `Use extends Gen<StringBuilder>`); the owner's own generic class as a `new`,
-a variable or a raw value source names it; and a constructor, as a `new` names
-its class raw and an anonymous class's constructor takes its superclass's with
-the type arguments in (`new GenC<Object>((Object) sb) {}`). The
-cast names the parameter's type arguments (`(List<String>) l`): cast raw, the
-method takes the argument by unchecked conversion only, javac erases its
-result, and a call on that binds another way, or two overloads become
-ambiguous. A value goes through the raw type first (`(Collection<String>)
-(Collection) List.of()`), as a cast types it on its own, not by the parameter.
-The cast is raw where the parameter names a class this class may not name,
-also one nested in a parameterized one (`Api<String>.Priv`, which
-`signatureClasses` names `Api$Priv`), and where the value is a call or a field
-the siblings read declared of a generic class without type arguments
-(`ArrayList raw()`, `expr.Raw`, also one the owner javac names inherits,
-`Sub.raw()`): source passed it by unchecked conversion, and javac erased the
-call's result, which a cast with type arguments would not
+So did source to pick an overload: `pub((Object) "s")` beside `pub(String)` is
+an `ldc` and a call of `pub(Object)`, and written `pub("s")` binds the other.
+Where a method or constructor the file declares has an overload of as many
+parameters there too, of another reference type at the argument's position
+that may take it, as far as the siblings and the JDK's names tell
+(`overloadedInThisFile`, `mayTake`; an array is a Cloneable and a Serializable
+too), the argument is cast to the parameter its descriptor names unless it is
+of that type. A variable is of the type it is declared, not of what was last
+stored in it; one only tentatively of it may be declared narrower yet, after
+the call is written, so which overloads take it is not known. A literal and a
+value of a subclass are not of the type, nor a call that returns Object or
+Object[], which may be a generic method's whose type javac infers
+(`pub((Object) id("z"))`, `many((Object[]) Arrays.copyOf(a, 1))`); a `new` is
+of the class it names (`expr.Allocated`), not a call on it. Where the argument
+is known to be below the parameter, also a tentative variable, an overload of
+a parameter above it, erased, does not count (`wider`): `m(Object)` never
+binds instead of `m(Hidden)`. Nor is the argument cast to a type this class
+may not name, a package-private one of another package, a protected nested one
+of another package outside a subclass of the class around it and the classes
+written in its text, or a private one of another top-level class
+(`accessible`), which source could not have written either. An argument to a
+method of a class read beside this one is cast the same where the called
+method's signature gives no parameter a type variable (`overloadedBeside`; not
+a private overload, which the call does not see, but one of the owner where
+this file declares it, nor a package-private one of a class above in another
+package, which the owner does not inherit): against one, the cast to its
+erased parameter may not compile (`Box<Integer>.put((Object) x)`). The
+overloads are those of the owner javac names, the receiver's type, and of
+every class above it, this file's or one beside, as an inherited method is a
+candidate as much as one declared (`new N().m((Object) x)` of an `N extends
+Base` beside `Base.m(String)`); the called method is the first the superclass
+chain declares, then the interfaces', as a class's method wins over an
+interface's. No type variable narrows an overload where the text names a class
+raw: a class this file writes, and every class above one but an anonymous
+class, which names its superclass's type arguments (`extends Gen` of a `Use
+extends Gen<StringBuilder>`); the owner's own generic class as a `new`, a
+variable or a raw value source names it; and a constructor, as a `new` names
+its class raw. An anonymous class's `new` names its type arguments, which its
+constructor's descriptor has in, and so tells the constructor called as the
+erased one (`new GenC<Object>((Object) sb) {}`), while an overload's type
+variable takes what they say (`new GenC<StringBuilder>((CharSequence) sb) {}`
+beside `GenC(T)`). The cast names the parameter's type arguments
+(`(List<String>) l`): cast raw, the method takes the argument by unchecked
+conversion only, javac erases its result, and a call on that binds another
+way, or two overloads become ambiguous. A value goes through the raw type
+first (`(Collection<String>) (Collection) List.of()`), as a cast types it on
+its own, not by the parameter. The cast is raw where the parameter names a
+class this class may not name, also one nested in a parameterized one
+(`Api<String>.Priv`, which `signatureClasses` names `Api$Priv`), and where the
+value is a call or a field the siblings read declared of a generic class
+without type arguments (`ArrayList raw()`, `expr.Raw`, also one the owner
+javac names inherits, `Sub.raw()`): source passed it by unchecked conversion,
+and javac erased the call's result, which a cast with type arguments would not
 (`String.valueOf(g(raw()).get(0))` takes `valueOf(Object)`, not
 `valueOf(char[])`). The member is looked up as Java does: the first of the
 superclass chain, where it is a field or a method not abstract; else that
@@ -1587,7 +1590,17 @@ beside are written erased, and a call of their `put(T)` then binds
 receiver the text names raw as a generic class below the owner, a field of
 this file's or a cast, where a type variable of a class above is taken to
 narrow an overload, and above a class the siblings do not read, where the
-overloads are not known.
+overloads are not known; through `super.put(sb)` of a class this file writes
+raw, as javac names the class above as the owner, and through the result of a
+method this file writes raw (`make().put(sb)`), the type variable of the class
+above is taken to narrow an overload too; an anonymous class's type arguments
+are not put in for an overload's type variable on a call of its members (`new
+Gen<Object>() {}.put((Object) sb)` loses its cast), nor is a type variable of
+the called method its own told from one of its class (`<U> m(U)` beside
+`m(CharSequence)` loses it); and the interfaces are walked breadth first, not
+as one overrides another (`K`'s `m(Object)` of a `K extends J<Object>` is
+taken after `J`'s `m(T)`), and an interface's static method, which is not
+inherited, may be taken for the called one.
 
 javac names the type of the instance source wrote as a member's owner, and a
 package-private member is none of a subclass in another package, which may
