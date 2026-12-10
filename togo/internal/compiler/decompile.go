@@ -5082,8 +5082,11 @@ func (d *bodyDecompiler) rawSource(owner, name, descriptor string) bool {
 // parameters for them, and which of them each argument is, -1 for one it
 // does not pass on. That is what the constructor's own `super(..)` loads
 // (superArguments): what javac captured, it stores into a field instead,
-// and javac 18 and later hands an anonymous class the enclosing instance
-// also where nothing reads it, and keeps it nowhere.
+// and for a release of 18 or later it hands an anonymous class the
+// enclosing instance also where nothing reads it, and keeps it nowhere.
+// Before nestmates (11) it calls a private constructor through one of its
+// own that takes a null last: there every parameter javac did not store
+// into a field is passed on, as the enclosing instance always was then.
 func (d *bodyDecompiler) superConstructor(owner, descriptor string) (string, string, []int, bool) {
 	if !d.anonymousClass(owner) {
 		return "", "", nil, false
@@ -5094,7 +5097,15 @@ func (d *bodyDecompiler) superConstructor(owner, descriptor string) (string, str
 	}
 	loads, ok := superArguments(anonymous, descriptor)
 	if !ok {
-		return "", "", nil, false
+		captured, err := capturedFields(anonymous, descriptor)
+		if err != nil {
+			return "", "", nil, false
+		}
+		for _, one := range parameterSlots(descriptor, false) {
+			if _, capture := captured[one.Slot]; !capture {
+				loads = append(loads, one.Slot)
+			}
+		}
 	}
 	params := descriptorParameters(descriptor)
 	at, passed := make([]int, len(params)), make([]string, len(loads))
@@ -5111,7 +5122,8 @@ func (d *bodyDecompiler) superConstructor(owner, descriptor string) (string, str
 
 // superArguments reads the constructor of the descriptor given that javac
 // wrote for an anonymous class, for its `super(..)`: the slot each argument
-// is loaded from. False where an argument is not a load.
+// is loaded from. False where the constructor or that call is not there, or
+// an argument is not a load.
 func superArguments(anonymous *ClassFile, descriptor string) ([]int, bool) {
 	for _, method := range anonymous.Methods {
 		if method.Name != "<init>" || method.Descriptor != descriptor {
@@ -5131,8 +5143,11 @@ func superArguments(anonymous *ClassFile, descriptor string) ([]int, bool) {
 				continue
 			}
 			call, ok := PoolMemberRef(anonymous.Pool, uint16(one.Arg))
+			if !ok || call.Owner != anonymous.SuperClass {
+				return nil, false
+			}
 			n := len(descriptorParameters(call.Descriptor))
-			if !ok || call.Owner != anonymous.SuperClass || i < n {
+			if i < n {
 				return nil, false
 			}
 			var loads []int
@@ -6867,6 +6882,10 @@ func initializerBlock(anonymous *ClassFile, descriptor string, synthetic map[str
 		case isOneOf(opBase(one.Mnemonic), "ilfda", "load"):
 		case one.Mnemonic == "return" && i == len(instructions)-1:
 		case one.Mnemonic == "pop", one.Mnemonic == "pop2":
+		// Before nestmates (11) javac reaches a private constructor through one
+		// of its own, which takes a null last: that is its own too, and a null
+		// source wrote goes to an instruction that is not.
+		case one.Mnemonic == "aconst_null":
 		case one.Mnemonic == "invokespecial":
 			target, ok := PoolMemberRef(anonymous.Pool, uint16(one.Arg))
 			if !ok || target.Name != "<init>" {
@@ -7041,8 +7060,10 @@ func (d *bodyDecompiler) construct(target MemberRef) error {
 		enclosing = target.Owner[:cut]
 	}
 	// A member class is named for the class it is a member of, which
-	// InnerClasses tells where its own name has a `$` too (`Outer$In$1`).
-	if entry, ok := innerClasses(d.classFile)[target.Owner]; ok && entry.outer != "" {
+	// InnerClasses tells where its own name has a `$` too (`Outer$In$1`): the
+	// binary name begins with that class's and a `$`.
+	entry, listed := innerClasses(d.classFile)[target.Owner]
+	if listed && entry.outer != "" && strings.HasPrefix(target.Owner, entry.outer+"$") {
 		enclosing = entry.outer
 	}
 	params := parameterSlots(target.Descriptor, true)
@@ -7056,13 +7077,16 @@ func (d *bodyDecompiler) construct(target MemberRef) error {
 		takesOuter := len(params) > 0 && params[0].Type == strings.ReplaceAll(enclosing, "/", ".")
 		// An anonymous or local class - static or not - is named for the
 		// method it lives in, a declaration this phase does not restore.
+		// Which it is InnerClasses say, as a local class may be named `In$1`
+		// too; without them, its name.
 		tail := target.Owner[len(enclosing)+1:]
-		if tail != "" && tail[0] >= '0' && tail[0] <= '9' {
-			if strings.Trim(tail, "0123456789") != "" {
-				return bail("a local class")
-			}
+		digits := tail != "" && tail[0] >= '0' && tail[0] <= '9'
+		switch {
+		case listed && entry.outer == "" && entry.named, !listed && digits && strings.Trim(tail, "0123456789") != "":
+			return bail("a local class")
+		case listed && entry.outer == "", !listed && digits:
 			anonymous = true
-		} else if d.inLocalClass(target.Owner) {
+		case d.inLocalClass(target.Owner):
 			return bail("a class declared in a local or an anonymous class")
 		}
 		access, ok := d.innerFlags[target.Owner]

@@ -2305,10 +2305,11 @@ public class Use {
 // takes no type variable, as it is written erased. A constructor's overloads
 // are its class's only; an anonymous class's `new` passes what source wrote
 // on to its superclass's constructor, whose overloads count (Ctor15's beside,
-// L's of this file), while what it captures is read back by name, and so is
-// the enclosing instance, which javac hands it also where nothing reads it
-// (inst()), also in another anonymous class. A member class named `In$1` is
-// none, and its own `new In$1(..)` is no anonymous class's either.
+// L's of this file), while what it captures is read back by name, and the
+// enclosing instance is not passed on, which javac, for a release of 18 or
+// later, hands it also where nothing reads it (inst()), also in another
+// anonymous class. A member class named `In$1` is none, and its own
+// `new In$1(..)` is no anonymous class's either.
 func TestDecompileCastsAnArgumentWhereAnInheritedOverloadWouldTakeIt(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
@@ -2319,6 +2320,7 @@ func TestDecompileCastsAnArgumentWhereAnInheritedOverloadWouldTakeIt(t *testing.
   public String m(String s) { return "B.str "; }
   public String k(Object o) { return "B.k "; }
 }
+
 `,
 		"Sub14.java": "public class Sub14 extends Base14 {}\n",
 		"Gen14.java": `public class Gen14<T> {
@@ -2421,6 +2423,85 @@ func TestDecompileCastsAnArgumentWhereAnInheritedOverloadWouldTakeIt(t *testing.
 	if actual, expected := runJava(t, again+string(os.PathListSeparator)+classes, "Use14"), runJava(t, classes, "Use14"); actual != expected {
 		t.Errorf("the decompiled program runs differently: %q vs %q", actual, expected)
 	}
+}
+
+// An anonymous class's `new` is cast for its superclass constructor's
+// overloads also where its own `super(..)` does not pass on its parameters
+// alone: before nestmates (release 11) javac calls a private constructor
+// through one of its own that takes a null last, an enum constant's body
+// among them, and the parameters javac did not store into a field are passed
+// on, not what it captures. A long before the argument takes two slots, and a file that lost its
+// InnerClasses tells the class anonymous by its name. A local class named
+// `In$1` is no anonymous one, and a member class whose name does not begin
+// with its outer class's is named as it is, without crashing.
+func TestDecompileCastsAnAnonymousNewAsItsSuperCallPassesOn(t *testing.T) {
+	if !hasTool("javac") || !hasTool("java") {
+		t.Skip("no JDK (javac/java)")
+	}
+	text := roundTripAll(t, "Outer", map[string]string{"Outer.java": `public class Outer {
+  final String made;
+  private Outer(Object o) { made = "O.obj "; }
+  private Outer(String s) { made = "O.str "; }
+  public static void main(String[] a) {
+    String s = "c" + a.length;
+    Outer o = new Outer((Object) "w") { public String toString() { return s; } };
+    System.out.println(new Outer((Object) "x") { }.made + o.made + o + new B3(2L, (Object) 3) { }.made);
+    for (E1 e : E1.values()) System.out.print(e + e.made + e.m() + " ");
+  }
+}
+`, "E1.java": `public enum E1 {
+  A((Object) "x") { String m() { return "A"; } },
+  C("y") { String m() { return "C"; } },
+  D((Object) "z");
+  final String made;
+  E1(Object o) { made = "e.obj"; }
+  E1(String s) { made = "e.str"; }
+  String m() { return "-"; }
+}
+`, "B3.java": `public class B3 {
+  public final String made;
+  public B3(Object o) { made = "B3.obj"; }
+  public B3(long l, Object o) { made = "B3.lobj"; }
+  public B3(long l, Integer o) { made = "B3.lint"; }
+}
+`}, "--release", "8")
+	wantText(t, text["Outer"], `new Outer((Object) "x") {`, `new Outer((Object) "w") {`, `new B3(2L, (Object) `)
+	wantText(t, text["E1"], `A((Object) "x") {`)
+	classes, _ := decompileProgram(t, map[string]string{"B.java": `public class B {
+  public final String made;
+  public B(Object o) { made = "B.obj"; }
+  public B(String s) { made = "B.str"; }
+}
+`, "Main.java": `public class Main {
+  static class In { final String made; In(Object o) { made = "in.obj "; } In(String s) { made = "in.str "; } }
+  static String local() {
+    class In$1 { int k = 1; public String toString() { return "L" + k; } }
+    return "" + new In$1();
+  }
+  public static void main(String[] a) { System.out.println(new B((Object) "x") { }.made + new In((Object) "y").made + local()); }
+}
+`})
+	at := filepath.Join(classes, "Main.class")
+	stripped := bytes.ReplaceAll(readFile(t, at), []byte("InnerClasses"), []byte("InnerClassez"))
+	got, err := DecompileWith(stripped, SiblingsBeside(at, "Main"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, got, `new B((Object) "x") {`)
+	if got, err = DecompileWith(readFile(t, at), SiblingsBeside(at, "Main")); err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, got, "cappu:")
+	wantNoText(t, got, "new Object(")
+	// The constant pool's entry of the name, its length in front.
+	renamed := bytes.Replace(readFile(t, at), []byte("\x00\x07Main$In"), []byte("\x00\x01Q"), 1)
+	if bytes.Contains(renamed, []byte("Main$In")) {
+		t.Fatal("Main$In not renamed")
+	}
+	if got, err = DecompileWith(renamed, SiblingsBeside(at, "Main")); err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, got, `new Q(`)
 }
 
 // What tells a raw value from one with type arguments, decompiled on its own
