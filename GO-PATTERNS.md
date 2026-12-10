@@ -1481,7 +1481,7 @@ lists the classes around each it names (`inLocalClass`). A file without it
 names no nested class, unless an obfuscator stripped it: then only the name
 tells, of a class of the file's nest (NestHost, or without one the file's
 name up to a `$` and a digit, where it is local or anonymous itself; a
-top-level `Top$X` is its own) the scope cannot name and not all digits
+`Top$X`, top-level or a member class, is its own) the scope cannot name and not all digits
 after the last `$`, which is javac's switch map. A class
 literal of one, a cast to one, an `instanceof` of one and a parameter,
 return or variable of its type are still written by the binary name.)
@@ -1555,39 +1555,47 @@ decompiled alone, it binds as source did.
 
 javac names the type of the instance source wrote as a member's owner, and a
 package-private member is none of a subclass in another package, which may
-declare one of its own of the name: `((AWTEvent) e).isPosted` on a
-FocusEvent reads AWTEvent's, `e.isPosted` does not compile or reads the
-subclass's. A private member is no subclass's at all, and a field of any
-access is hidden by one of the name a class below the owner declares:
-`((A) b).x` reads A's, `b.x` B's, also where only the decompiled variable is
-of B. A field or virtual call whose owner (or the superclass it inherits the
-member from, as far as the siblings say) declares it private or without an
-access modifier, and a field a class from the instance's up to the owner
-hides (`hidden`, also an interface constant of the name, which would make
-the read ambiguous), is reached through an instance cast to the owner where
-the instance is of another type (`qualified`). Through `this`, a field of
-this class's superclass is `super.f`, which reaches a protected one of
-another package too; a method keeps its cast, which still dispatches. A
-`new Iface() { .. }` is of the class javac wrote for it (`Anonymous`), which
-no cast can name: its own members are read off it as they are, and a member
-of the type it extends is cast to that type where the body hides the field
-or the member is private or package-private (`((Base) new Base() { int p =
-3; }).p` reads Base's). Of an anonymous owner the expression source wrote
-was of it, which the text has as the type the class extends but for the
-`new` itself, also as the arm of a conditional or a switch beside `null`
-(`anonymousOf`), and `this` in the class: a `var`, also one an inner class
-captured, or a conditional or an assignment of one. A member the class
-inherits or overrides binds the same through that type and is read as it
-is (`r.run()`); one it declares apart, a field or a method that overrides
-none above it (`bindsApart`), is read through a cast to the binary name
-that does not compile, rather than silently through that type. An override
-of a generic method counts as apart too: a whole program decompiled at
-once writes that method erased, and the override is none there. Still
-open: a `var` declared by `-g` as the anonymous type, which does not
-compile; a public method of the class beside a JDK supertype's overload of
-the name, taken to override it; and an interface constant `hidden` cannot
-read, a JDK interface's (`SwingConstants.TOP`) when a class below the
-owner implements it.
+declare one of its own of the name: `((AWTEvent) e).isPosted` on a FocusEvent
+reads AWTEvent's, `e.isPosted` does not compile or reads the subclass's. A
+private member is no subclass's at all, and a field of any access is hidden by
+one of the name a class below the owner declares: `((A) b).x` reads A's, `b.x`
+B's, also where only the decompiled variable is of B. A field or virtual call
+whose owner (or the superclass it inherits the member from, as far as the
+siblings say) declares it private or without an access modifier, and a field a
+class from the instance's up to the owner hides (`hidden`, also an interface
+constant of the name, which would make the read ambiguous), is reached through
+an instance cast to the owner where the instance is of another type
+(`qualified`). Through `this`, a field of this class's superclass is
+`super.f`, which reaches a protected one of another package too; a method
+keeps its cast, which still dispatches. A `new Iface() { .. }` is of the class
+javac wrote for it (`Anonymous`), which no cast can name: its own members are
+read off it as they are, and a member of the type it extends is cast to that
+type where the body hides the field or the member is private or
+package-private (`((Base) new Base() { int p = 3; }).p` reads Base's). Of an
+anonymous owner the expression source wrote was of it, which the text has as
+the type the class extends but for the `new` itself, also as the arm of a
+conditional or a switch beside `null` (`anonymousOf`), and `this` in the
+class: a `var`, also one an inner class captured, or a conditional or an
+assignment of one. An anonymous owner is one InnerClasses lists so, or, where
+a file has lost them, one whose name ends in a `$` and digits and whose own
+file keeps an EnclosingMethod (a top-level `Made$1` is none). A member the
+class inherits or overrides binds the same through that type and is read as it
+is (`r.run()`), with its arguments cast where an overload of the name above it
+could take them (`o.m((Object) "x")` beside `m(String)`): the overloads a
+class this file writes declares count for an anonymous or a local class's
+methods too, though not for its constructor, whose arguments are its captures.
+One it declares apart (`bindsApart`) is read through a cast to the binary name
+that does not compile, rather than silently through that type: a field, a
+method that overrides none above it, and one beside an overload of the name of
+as many parameters above it, also where a supertype is the JDK's, which is
+otherwise taken to have the method a public or protected one overrides. An
+override of a generic method counts as apart too: a whole program decompiled
+at once writes that method erased, and the override is none there. Still open:
+a `var` declared by `-g` as the anonymous type, which does not compile; a
+public method of the class beside an overload of the name only a JDK supertype
+has, taken to override it; and an interface constant `hidden` cannot read, a
+JDK interface's (`SwingConstants.TOP`) when a class below the owner implements
+it.
 
 The same bar holds for any rule that writes what used to be refused, since
 the bodies it lets through bring every gap they hold into the sweep. A null

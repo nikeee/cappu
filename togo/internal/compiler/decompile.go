@@ -4481,7 +4481,7 @@ func descriptorParameters(descriptor string) []string {
 
 // declaredInThisFile reports a method or constructor that a class this file
 // writes declares - this class, or one nested with it in the class at the
-// top - other than an anonymous or local class's. A method the owner
+// top - other than an anonymous or local class's constructor. A method the owner
 // inherits counts when the class or interface it is inherited from is one of
 // those too; a constructor is never inherited.
 func (d *bodyDecompiler) declaredInThisFile(owner, name, descriptor string) bool {
@@ -4774,9 +4774,10 @@ func (d *bodyDecompiler) internalOf(dotted string) string {
 	}
 }
 
-// inThisFile reports whether owner, a class this file writes but an
-// anonymous or local one, declares a member that matches, or inherits one
-// from such a class; a constructor is never inherited.
+// inThisFile reports whether owner, a class this file writes, declares a
+// member that matches, or inherits one from such a class; a constructor is
+// never inherited, nor counted for an anonymous or local class, whose
+// arguments are its captures.
 func (d *bodyDecompiler) inThisFile(owner string, constructor bool, matches func(Member) bool) bool {
 	top := func(binary string) string {
 		if cut := strings.IndexByte(binary, '$'); cut >= 0 {
@@ -4791,7 +4792,7 @@ func (d *bodyDecompiler) inThisFile(owner string, constructor bool, matches func
 			return false
 		}
 		seen[owner] = true
-		if cut := strings.LastIndexByte(owner, '$'); cut >= 0 && cut+1 < len(owner) && owner[cut+1] >= '0' && owner[cut+1] <= '9' {
+		if cut := strings.LastIndexByte(owner, '$'); constructor && cut >= 0 && cut+1 < len(owner) && owner[cut+1] >= '0' && owner[cut+1] <= '9' {
 			return false
 		}
 		declaring := d.classFile
@@ -5740,7 +5741,8 @@ func (d *bodyDecompiler) receiverCallee(mnemonic string, target MemberRef, iface
 // `new Iface() { .. }` is of the class javac wrote for it (expr.Anonymous):
 // a member of the type it extends is reached through it as through an
 // instance of a subclass. An anonymous owner, as this file's InnerClasses
-// says, is the type of the expression source wrote, which the text has as
+// says (or its name and its own file, where they do not list it:
+// strippedAnonymous), is the type of the expression source wrote, which the text has as
 // the type the class extends, but for the `new` itself, also as an arm of a
 // conditional or a switch (anonymousOf), and `this` in the class: a
 // variable, also one captured, a conditional or an assignment of one. A
@@ -5759,7 +5761,8 @@ func (d *bodyDecompiler) qualified(instance expr, owner, name, descriptor string
 		return instance
 	}
 	cast := expr{Text: "(" + typ + ") " + at(instance, precUnary), Prec: precUnary, Type: typ}
-	if entry, listed := innerClasses(d.classFile)[owner]; listed && entry.outer == "" && !entry.named {
+	entry, listed := innerClasses(d.classFile)[owner]
+	if listed && entry.outer == "" && !entry.named || !listed && d.strippedAnonymous(owner) {
 		if instance.Text == "this" && owner == d.classFile.ThisClass || !d.bindsApart(owner, name, descriptor) {
 			return instance
 		}
@@ -5786,7 +5789,9 @@ func (d *bodyDecompiler) qualified(instance expr, owner, name, descriptor string
 // apart too: a whole program decompiled at once writes that method erased,
 // and the override is none. A supertype the siblings do not read, the JDK's,
 // is taken to have the method a public or protected one overrides, but
-// Object, whose methods are known. A class not read binds apart.
+// Object, whose methods are known, and not where a type above that they read
+// declares the name with as many other parameters: the call would take that
+// overload. A class not read binds apart.
 func (d *bodyDecompiler) bindsApart(owner, name, descriptor string) bool {
 	read, ok := d.classFile, true
 	if owner != d.classFile.ThisClass {
@@ -5802,7 +5807,8 @@ func (d *bodyDecompiler) bindsApart(owner, name, descriptor string) bool {
 	if at < 0 {
 		return false
 	}
-	own := read.Methods[at]
+	own, params := read.Methods[at], len(descriptorParameters(descriptor))
+	overloaded, unread := false, false
 	seen, next := map[string]bool{}, append([]string{read.SuperClass}, read.Interfaces...)
 	for len(next) > 0 {
 		one := next[0]
@@ -5818,9 +5824,8 @@ func (d *bodyDecompiler) bindsApart(owner, name, descriptor string) bool {
 				return false
 			}
 			continue
-		case !ok && own.Flags&(accPublic|accProtected) != 0:
-			return false
 		case !ok:
+			unread = true
 			continue
 		}
 		if slices.ContainsFunc(super.Methods, func(m Member) bool {
@@ -5829,9 +5834,34 @@ func (d *bodyDecompiler) bindsApart(owner, name, descriptor string) bool {
 		}) {
 			return false
 		}
+		overloaded = overloaded || slices.ContainsFunc(super.Methods, func(m Member) bool {
+			return m.Name == name && m.Descriptor != descriptor && m.Flags&(accPrivate|accBridge|accSynthetic) == 0 &&
+				len(descriptorParameters(m.Descriptor)) == params
+		})
 		next = append(append(next, super.SuperClass), super.Interfaces...)
 	}
-	return true
+	return overloaded || !unread || own.Flags&(accPublic|accProtected) == 0
+}
+
+// strippedAnonymous reports whether owner, which this file's InnerClasses do
+// not list, is an anonymous class all the same: named as javac names one, a
+// `$` and digits at the end, and local or anonymous as its own file says,
+// which keeps an EnclosingMethod (JVMS 4.7.7) where an obfuscator stripped
+// the InnerClasses. A top-level `Made$1` is neither.
+func (d *bodyDecompiler) strippedAnonymous(owner string) bool {
+	cut := strings.LastIndexByte(owner, '$')
+	if cut < 0 || cut+1 == len(owner) || strings.Trim(owner[cut+1:], "0123456789") != "" {
+		return false
+	}
+	read, ok := d.classFile, owner == d.classFile.ThisClass
+	if !ok {
+		read, ok = SiblingClass(d.classFile.Siblings, owner)
+	}
+	if !ok {
+		return false
+	}
+	_, nested := FindAttribute(read.Attributes, "EnclosingMethod")
+	return nested
 }
 
 // objectMethods are the methods of Object a class may override, by name and

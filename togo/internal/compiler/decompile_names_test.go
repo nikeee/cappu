@@ -1113,4 +1113,53 @@ public class Run {
 }
 `})["Run"]
 	wantNoText(t, text, "(Run$")
+	// Read through the type it extends, an anonymous class's member keeps the
+	// cast that picks it among the overloads there, also one it inherits or
+	// a default method's; an override of a grandparent's, or of Object's,
+	// binds the same.
+	text = roundTripAll(t, "OA", map[string]string{"OA.java": `public class OA {
+  static class B { String m(Object o) { return "B.obj"; } String m(String s) { return "B.str"; } }
+  static class D { String m(Object o) { return "D.obj"; } String m(Integer i) { return "D.int"; } }
+  interface I { String m(Object o); default String m(String s) { return "I.str"; } }
+  static class G { String g() { return "G"; } }
+  static class H extends G {}
+  public static void main(String[] args) {
+    var o = new B() { String m(Object x) { return "A.obj"; } };
+    var d = new D() { int extra = 0; };
+    var i = new I() { public String m(Object x) { return "I.obj"; } };
+    var h = new H() { String g() { return "anonG"; } };
+    var r = new Runnable() { public void run() {} public String toString() { return "R"; } };
+    var t = new G() { public String toString() { return "T"; } };
+    System.out.println(o.m((Object) "x") + d.m((Object) 5) + i.m((Object) "x") + h.g() + r.toString() + t.toString());
+  }
+}
+`})["OA"]
+	wantText(t, text, "m((Object) ")
+	wantNoText(t, text, "(OA$")
+	// A method that overloads one of a type above, beside a supertype of the
+	// JDK's, or that only shares the name of a private one there, binds
+	// apart; so does one of a class whose file lost its InnerClasses, which
+	// its name tells anonymous.
+	classes, _ = decompileProgram(t, map[string]string{"JM.java": `public class JM {
+  static class C implements Comparable<C> { public int compareTo(C o) { return 0; } public String m(Object o) { return "C"; } }
+  static class P { private int n() { return 1; } int call() { return n(); } }
+  public static class Ev { public String m(Object o) { return "Ev"; } }
+  static String go() {
+    var c = new C() { public String m(String s) { return "anon"; } };
+    var p = new P() { int n() { return 2; } };
+    return c.m("y") + p.n() + p.call();
+  }
+  static String stripped() { var e = new Ev() { public String m(String s) { return "anon"; } }; return e.m("x"); }
+}
+`})
+	at = filepath.Join(classes, "JM.class")
+	if text, err = DecompileWith(readFile(t, at), SiblingsBeside(at, "JM")); err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, text, "((JM$1) ", "((JM$2) ", "((JM$3) ")
+	stripped := bytes.ReplaceAll(readFile(t, at), []byte("InnerClasses"), []byte("InnerClassez"))
+	if text, err = DecompileWith(stripped, SiblingsBeside(at, "JM")); err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, text, "((JM$3) ")
 }
