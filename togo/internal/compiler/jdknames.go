@@ -17,14 +17,14 @@ import (
 // JDK's.
 //
 // jdknames.txt is generated from lib/ct.sym of a JDK, which holds the API of
-// every release javac's --release takes (TestJdkNamesAreTheJdks writes it
-// under UPDATE_BASELINES=1, from a JDK at least as new as the table's newest
-// release), and checked in, so that what is decompiled does not depend on the
-// JDK of the machine. Its first line names the releases. It lists every
+// the releases javac's --release takes, its own perhaps not (JDK 21's holds
+// 8 to 20). TestJdkNamesAreTheJdks writes it under UPDATE_BASELINES=1, from a
+// JDK whose ct.sym holds the table's newest release, and it is checked in, so
+// that what is decompiled does not depend on the JDK of the machine. Its first line names the releases. It lists every
 // public or protected class of the `java.`, `javax.` and `org.` packages: a
 // line that names a package, then one line per class of it,
 //
-//	 SequencedMap<@21-25:Map firstEntry() putFirst(Ljava/lang/Object;Ljava/lang/Object;)
+//	 SequencedMap<@21-25:Map putFirst(Ljava/lang/Object;Ljava/lang/Object;) putLast(Ljava/lang/Object;Ljava/lang/Object;)
 //
 // which is the class, a `<` where it has type parameters in any release
 // (`javax.xml.crypto.NodeSetData` from 9), with the releases that have it
@@ -47,7 +47,7 @@ import (
 var jdkNamesText string
 
 // jdkNamesReleases are the JDK releases the table was written for.
-func jdkNamesReleases() []int {
+var jdkNamesReleases = sync.OnceValue(func() []int {
 	header, _, _ := strings.Cut(jdkNamesText, "\n")
 	var releases []int
 	for _, one := range strings.Fields(strings.TrimPrefix(header, "# JDK")) {
@@ -56,7 +56,7 @@ func jdkNamesReleases() []int {
 		}
 	}
 	return releases
-}
+})
 
 // jdkNamesNewest is the newest of them.
 var jdkNamesNewest = sync.OnceValue(func() int {
@@ -124,9 +124,14 @@ func parseReleases(text string) []int {
 }
 
 var jdkNames = sync.OnceValue(func() map[string]jdkClassNames {
+	return parseJdkNames(jdkNamesText)
+})
+
+// parseJdkNames reads a table as jdknames.txt holds it.
+func parseJdkNames(text string) map[string]jdkClassNames {
 	table := map[string]jdkClassNames{}
 	pkg := ""
-	for _, line := range strings.Split(jdkNamesText, "\n") {
+	for _, line := range strings.Split(text, "\n") {
 		if line == "" || line[0] == '#' {
 			continue
 		}
@@ -153,8 +158,19 @@ var jdkNames = sync.OnceValue(func() map[string]jdkClassNames {
 				entry.methods[method] = parseReleases(in)
 			}
 		}
+		// A release list holds commas too (`@9,17-25`): what follows one
+		// that begins with a digit is still the supertype's mark, as a
+		// class's name never does.
+		var marks []string
+		for _, one := range strings.Split(supers, ",") {
+			if len(marks) > 0 && one != "" && one[0] >= '0' && one[0] <= '9' {
+				marks[len(marks)-1] += "," + one
+				continue
+			}
+			marks = append(marks, one)
+		}
 		if supers != "" {
-			for _, one := range strings.Split(supers, ",") {
+			for _, one := range marks {
 				super, in, marked := strings.Cut(one, "@")
 				if !strings.Contains(super, "/") {
 					super = pkg + super
@@ -168,4 +184,4 @@ var jdkNames = sync.OnceValue(func() map[string]jdkClassNames {
 		table[pkg+name] = entry
 	}
 	return table
-})
+}

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -114,7 +115,7 @@ func jdkNamesOf(t *testing.T, classes map[string]*ClassFile) map[string]jdkClass
 			case listed(super):
 				supers[super] = true
 			case classes[super] == nil:
-				t.Fatalf("%s extends %s, which no jmod holds", read.ThisClass, super)
+				t.Fatalf("%s extends %s, which ct.sym does not hold", read.ThisClass, super)
 			default:
 				own(classes[super], names, methods)
 				above(classes[super], supers, names, methods)
@@ -272,10 +273,10 @@ func javaHome() string {
 	return filepath.Dir(filepath.Dir(resolved))
 }
 
-// jdknames.txt holds what lib/ct.sym of the JDK on PATH says of each release
-// both know, exactly but for the names and the type parameters, which are
-// those of any release. `UPDATE_BASELINES=1` writes it anew from that JDK,
-// which has to know every release the table does.
+// jdknames.txt holds what lib/ct.sym of the JDK (javaHome) says of each
+// release from 8 on, exactly but for the names and the type parameters, which
+// are those of any release. `UPDATE_BASELINES=1` writes it anew from that
+// JDK, whose ct.sym has to hold every release the table does.
 func TestJdkNamesAreTheJdks(t *testing.T) {
 	sym := filepath.Join(javaHome(), "lib", "ct.sym")
 	if _, err := os.Stat(sym); javaHome() == "" || err != nil {
@@ -289,7 +290,7 @@ func TestJdkNamesAreTheJdks(t *testing.T) {
 	}
 	if baselines.Update {
 		if releases[len(releases)-1] < jdkNamesNewest() {
-			t.Fatalf("the JDK on PATH knows releases up to %d, jdknames.txt up to %d: update it under a newer one",
+			t.Fatalf("ct.sym holds releases up to %d, jdknames.txt up to %d: update it under a newer JDK",
 				releases[len(releases)-1], jdkNamesNewest())
 		}
 		if err := os.WriteFile("jdknames.txt", []byte(jdkNamesFile(releases, jdkNamesMerged(releases, byRelease))), 0o644); err != nil {
@@ -299,8 +300,11 @@ func TestJdkNamesAreTheJdks(t *testing.T) {
 	}
 	update := "; run with UPDATE_BASELINES=1"
 	for _, release := range releases {
+		// JDK 25's ct.sym, which wrote the table, holds none before 8.
 		if !slices.Contains(jdkNamesReleases(), release) {
-			t.Logf("jdknames.txt does not know release %d", release)
+			if release >= 8 {
+				t.Fatalf("jdknames.txt does not know release %d%s", release, update)
+			}
 			continue
 		}
 		got := byRelease[release]
@@ -336,6 +340,47 @@ func TestJdkNamesAreTheJdks(t *testing.T) {
 				t.Fatalf("jdknames.txt lists %s, which release %d does not have%s", name, release, update)
 			}
 		}
+	}
+}
+
+// The table reads back as it is written, its release lists and marks with
+// it: a run of releases as a range, others with commas (`@9,17-25`), also on
+// a supertype, whose list is of commas too. Merged from what each release
+// has, it is itself again.
+func TestJdkNamesWriteAndReadBack(t *testing.T) {
+	if got := jdkNamesFile(jdkNamesReleases(), jdkNames()); got != jdkNamesText {
+		t.Error("jdknames.txt written back from what it reads is another text")
+	}
+	releases := jdkNamesReleases()
+	byRelease := map[int]map[string]jdkClassNames{}
+	for _, release := range releases {
+		byRelease[release] = map[string]jdkClassNames{}
+		for name, entry := range jdkNames() {
+			if !inReleases(entry.in, release) {
+				continue
+			}
+			one := jdkClassNames{supers: slices.Sorted(slices.Values(entry.supersIn(release))), names: entry.names,
+				methods: map[string][]int{}, generic: entry.generic}
+			for method := range entry.methods {
+				if entry.hasMethod(method, release) {
+					one.methods[method] = nil
+				}
+			}
+			byRelease[release][name] = one
+		}
+	}
+	if got := jdkNamesFile(releases, jdkNamesMerged(releases, byRelease)); got != jdkNamesText {
+		t.Error("jdknames.txt merged from what each release has is another text")
+	}
+	table := map[string]jdkClassNames{"p/A": {in: []int{9, 17, 18}, supers: []string{"p/B", "q/C"},
+		superIn: map[string][]int{"p/B": {9, 17}}, names: []string{"N"},
+		methods: map[string][]int{"m(Ljava/lang/Object;)": {9, 18}, "n()": nil}, generic: true}}
+	text := jdkNamesFile([]int{8, 9, 17, 18}, table)
+	if !strings.Contains(text, " A<@9,17-18:B@9,17,q/C N m(Ljava/lang/Object;)@9,18 n()") {
+		t.Errorf("a table is written:\n%s", text)
+	}
+	if got := parseJdkNames(text); !reflect.DeepEqual(got, table) {
+		t.Errorf("%s reads back as %+v", text, got)
 	}
 }
 

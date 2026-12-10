@@ -1430,12 +1430,13 @@ of a concrete method is not followed. A call into a class the siblings do not
 read is taken to return, and so is one into the JDK's (`jdkClass`: java/,
 jdk/, sun/ and the packages of the JDK's table in its newest release; a
 library may live under javax/ or com/sun/ as well, also in a package the JDK
-has dropped, such as `javax.annotation`), unless it is the class's own: the JDK seldom ends
-the program but through the three above, and where the siblings read it (the
-sweep, a debugger's JDK sources) its call chains would only run into the bound
-and refuse more. That holds for an abstract method of the JDK's as well,
-though a class implementing it may exit. Which classes count depends on the
-caller, so it is decided before the read ones are looked up, and what is
+has dropped, such as `javax.annotation`), unless it is the class's own: the
+JDK seldom ends the program but through the three above, and where the
+siblings read it (the sweep, a debugger's JDK sources) its call chains would
+only run into the bound and refuse more. That holds for an abstract method of
+the JDK's as well, though a class implementing it may exit. Which classes
+count depends on the caller, so it is decided before the read ones are looked
+up, and what is
 followed once is the method a call reaches, not the call: the order of the
 calls changes at most whether a chain runs into the bound, which refuses,
 never whether an exit is seen. `caughtAround` sees only the method itself: a
@@ -1940,26 +1941,35 @@ simple name is not written where an inherited one takes it, and which generic
 methods it has, whose bridges javac writes itself - is therefore a table,
 generated from `lib/ct.sym` of a JDK, checked in and embedded (`//go:embed`,
 `togo/internal/compiler/jdknames.txt`, read once through `sync.OnceValue`).
-ct.sym is javac's own record of the API of every release `--release` takes,
-so one JDK writes the table for all of them (8 to 25), which the jmods of a
-few JDKs never did: what came between them, or before the oldest, was
-guessed. Four rules keep such a table honest. A fact one too many only costs
-a little, it holds for any release: a name too many keeps a name qualified. A
-class is marked generic (`ArrayList<`) where any release gives it type
-parameters (`javax.xml.crypto.NodeSetData` has them from 9). A fact one too
-many is wrong about, it marks with the releases that hold it: a class, and of
-a class a supertype or a generic method, is listed with the releases that
-have it where not all do (`SequencedMap@21-25`, `ScheduledExecutorService@25`
-above ForkJoinPool), and read for the release of the class file asking
+ct.sym is javac's own record of the API of the releases `--release` takes,
+its own perhaps not (JDK 21's holds 8 to 20), so one JDK writes the table for
+all of them (JDK 25, 8 to 25), which the jmods of a few JDKs never did: what
+came between them, or before the oldest, was guessed. Four rules keep such a
+table honest. A fact one too many only costs a little, it holds for any
+release: a name too many keeps a name qualified. A class is marked generic
+(`ArrayList<`) where any release gives it type parameters
+(`javax.xml.crypto.NodeSetData` has them from 9). A fact one too many is
+wrong about, it marks with the releases that hold it: a class, and of a class
+a supertype or a generic method, is listed with the releases that have it
+where not all do (`SequencedMap@21-25`, `ScheduledExecutorService@25` above
+ForkJoinPool), and read for the release of the class file asking
 (`jdkRelease`; an older one than the table's as its oldest, a newer one as
-its newest). Its test compares it with ct.sym of the JDK on PATH for every
-release both know (a subset check for the names, an exact one both ways for
-the rest, so every leg of the CI matrix with a JDK runs it), and
-`UPDATE_BASELINES=1` writes it anew from a JDK at least as new as its newest
-release. And the code refuses to answer names from it for a class file newer
-than its newest release, as it does for a class the table does not list; of
-its methods it reads the newest, where a method that release lacks writes a
-bridge that clashes rather than silently leaving one out.
+its newest). A class a release does not have is no class of the JDK's for a
+class file of that release: a library's `javax.xml.bind` after 10 is read as
+any library's type. Its test compares it with ct.sym of the JDK of the
+machine (`javaHome`: JAVA_HOME, or the javac on PATH) for every release from
+8 on that ct.sym holds, which the table has to know too (a subset check for
+the names, an exact one both ways for the rest, so every leg of the CI matrix
+with a JDK runs it, the legs with JDK 21 up to 20), and `UPDATE_BASELINES=1`
+writes it anew from a JDK whose ct.sym holds its newest release; without a
+JDK, it is checked to read back as it is written
+(`TestJdkNamesWriteAndReadBack`). And the code refuses to answer names from
+it for a class file newer than its newest release, as it does for a class the
+table does not list; of its methods it reads the newest, where a method that
+release lacks writes a bridge that clashes rather than silently leaving one
+out. Still open: a class file of release 7 or older reads 8, whose generic
+methods (`Map.getOrDefault`) keep a bridge out that javac of 7 did not write;
+JDK 25's ct.sym holds no release before 8.
 
 ## Nested class names: from InnerClasses, never from the `$`
 

@@ -624,7 +624,9 @@ public class PVY extends Mid implements G<String> { public String m(String s) { 
 // St, compiled for 17, needs the bridge Stack's addFirst asks for, which
 // javac of 17 does not write, and K21, compiled for 21, has javac write it.
 // ForkJoinPool is a ScheduledExecutorService only from 25, CompletableFuture
-// has a completeOnTimeout from 9.
+// has a completeOnTimeout from 9. javax.xml.bind left the JDK with 11: Ad,
+// compiled for 17 against a library's XmlAdapter, is read as against any
+// library's type.
 func TestDecompileWritesTheBridgeTheJDKOfItsReleaseNeeds(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
@@ -632,6 +634,7 @@ func TestDecompileWritesTheBridgeTheJDKOfItsReleaseNeeds(t *testing.T) {
 	for _, c := range []struct {
 		release, name, source, bridge string
 		written                       bool
+		lib                           string
 	}{
 		{"17", "St", `interface Stack<T> { void addFirst(T t); }
 class Base17 extends java.util.ArrayList<String> {}
@@ -639,14 +642,14 @@ public class St extends Base17 implements Stack<String> {
   public void addFirst(String s) { System.out.print("st" + s); }
   public static void main(String[] args) { Stack<String> s = new St(); s.addFirst("x"); }
 }
-`, "addFirst(Object", true},
+`, "addFirst(Object", true, ""},
 		{"21", "K21", `class BaseK21 extends java.util.ArrayList<String> {}
 public class K21 extends BaseK21 implements Comparable<K21> {
   public void addFirst(String s) { System.out.print("k" + s); }
   public int compareTo(K21 o) { return 0; }
   public static void main(String[] a) { java.util.List<String> l = new K21(); l.addFirst("x"); }
 }
-`, "addFirst(Object", false},
+`, "addFirst(Object", false, ""},
 		{"17", "F17", `import java.util.concurrent.*;
 class MyCall implements Callable<String> { public String call() { return "x"; } }
 interface Sched<T extends Callable<?>> { void schedule(T c, long d, TimeUnit u); }
@@ -654,7 +657,7 @@ public class F17 extends ForkJoinPool implements Sched<MyCall> {
   public void schedule(MyCall c, long d, TimeUnit u) { System.out.print("f" + c.call()); }
   public static void main(String[] a) { Sched<MyCall> s = new F17(); s.schedule(new MyCall(), 1, TimeUnit.SECONDS); }
 }
-`, "schedule(Callable", true},
+`, "schedule(Callable", true, ""},
 		{"8", "C8", `import java.util.concurrent.*;
 interface Timed<T> { CompletableFuture<T> completeOnTimeout(T v, long t, TimeUnit u); }
 class Base8 extends CompletableFuture<String> {}
@@ -662,15 +665,40 @@ public class C8 extends Base8 implements Timed<String> {
   public CompletableFuture<String> completeOnTimeout(String v, long t, TimeUnit u) { System.out.print("c" + v); return this; }
   public static void main(String[] a) { Timed<String> x = new C8(); x.completeOnTimeout("x", 1, TimeUnit.SECONDS); }
 }
-`, "completeOnTimeout(Object", true},
+`, "completeOnTimeout(Object", true, ""},
+		{"17", "Ad", `abstract class BaseAd extends javax.xml.bind.annotation.adapters.XmlAdapter<String, Integer> {
+  public String marshal(Integer v) { return "" + v; }
+}
+public class Ad extends BaseAd implements Comparable<Ad> {
+  public Integer unmarshal(String v) { System.out.print("a" + v); return 1; }
+  public int compareTo(Ad o) { return 0; }
+  public static void main(String[] a) throws Exception {
+    javax.xml.bind.annotation.adapters.XmlAdapter<String, Integer> x = new Ad(); x.unmarshal("x");
+  }
+}
+`, "unmarshal(Object", false, `package javax.xml.bind.annotation.adapters;
+public abstract class XmlAdapter<V, B> {
+  public abstract B unmarshal(V v) throws Exception;
+  public abstract V marshal(B v) throws Exception;
+}
+`},
 	} {
 		dir := t.TempDir()
-		classes, again := filepath.Join(dir, "classes"), filepath.Join(dir, "again")
+		classes, again, lib := filepath.Join(dir, "classes"), filepath.Join(dir, "again"), filepath.Join(dir, "lib")
+		if c.lib != "" {
+			at := filepath.Join(dir, "XmlAdapter.java")
+			if err := os.WriteFile(at, []byte(c.lib), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := exec.Command("javac", "--release", c.release, "-d", lib, at).CombinedOutput(); err != nil {
+				t.Fatalf("javac: %v\n%s", err, out)
+			}
+		}
 		at := filepath.Join(dir, c.name+".java")
 		if err := os.WriteFile(at, []byte(c.source), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if out, err := exec.Command("javac", "--release", c.release, "-d", classes, at).CombinedOutput(); err != nil {
+		if out, err := exec.Command("javac", "--release", c.release, "-d", classes, "-cp", lib, at).CombinedOutput(); err != nil {
 			t.Fatalf("javac: %v\n%s", err, out)
 		}
 		at = filepath.Join(classes, c.name+".class")
@@ -688,10 +716,11 @@ public class C8 extends Base8 implements Timed<String> {
 		if err := os.WriteFile(at, []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if out, err := exec.Command("javac", "--release", c.release, "-d", again, "-cp", classes, at).CombinedOutput(); err != nil {
+		path := classes + string(os.PathListSeparator) + lib
+		if out, err := exec.Command("javac", "--release", c.release, "-d", again, "-cp", path, at).CombinedOutput(); err != nil {
 			t.Fatalf("%s: javac: %v\n%s\n%s", c.name, err, out, text)
 		}
-		if out, want := runJava(t, again+string(os.PathListSeparator)+classes, c.name), runJava(t, classes, c.name); out != want {
+		if out, want := runJava(t, again+string(os.PathListSeparator)+path, c.name), runJava(t, path, c.name); out != want {
 			t.Errorf("%s: want %q, not %q", c.name, want, out)
 		}
 	}
