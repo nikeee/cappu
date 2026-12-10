@@ -6024,20 +6024,21 @@ func (d *bodyDecompiler) qualified(instance expr, owner, name, descriptor string
 	return cast
 }
 
-// bindsApart reports whether owner, an anonymous class, declares the field
-// of the name (no descriptor), not one javac added (`val$x`, `this$0`, which
-// later passes read back), or a method of the name and
-// descriptor that overrides none of a supertype's: through the type the
-// class extends, the member is another one or none. One that overrides a
-// generic method with its type arguments (javac's bridge beside it) binds
-// apart too: a whole program decompiled at once writes that method erased,
-// and the override is none. A supertype the siblings do not read, the JDK's,
-// is taken to have the method a public or protected one overrides, but
-// Object, whose methods are known, and not where a type above that they read
-// declares an overload the call may take instead (overloadTakes): one the
-// call sees, not a private one but of the type the text names, the class's
-// superclass or its one interface, in a class of this file, nor a
-// package-private one of another package. A class not read binds apart.
+// bindsApart reports whether owner, an anonymous class, declares the field of
+// the name (no descriptor), not one javac added (`val$x`, `this$0`, which
+// later passes read back), or a method of the name and descriptor that
+// overrides none of a supertype's: through the type the class extends, the
+// member is another one or none. One that overrides a generic method with its
+// type arguments (javac's bridge beside it) binds apart too: a whole program
+// decompiled at once writes that method erased, and the override is none. A
+// supertype the siblings do not read, the JDK's, is taken to have the method
+// a public or protected one overrides, but Object, whose methods are known,
+// and not where a type above that they read declares a method the call may
+// take instead (overloadTakes): one the call sees, not a private one but of
+// the type the text names, the class's superclass or its one interface, in
+// this nest, which the call binds also where it has the member's descriptor,
+// nor a package-private one of another package, nor an interface's static
+// one, which is not inherited. A class not read binds apart.
 func (d *bodyDecompiler) bindsApart(owner, name, descriptor string) bool {
 	read, ok := d.classFile, true
 	if owner != d.classFile.ThisClass {
@@ -6085,7 +6086,8 @@ func (d *bodyDecompiler) bindsApart(owner, name, descriptor string) bool {
 			return false
 		}
 		overloaded = overloaded || slices.ContainsFunc(super.Methods, func(m Member) bool {
-			return m.Name == name && m.Descriptor != descriptor && m.Flags&(accBridge|accSynthetic) == 0 &&
+			return m.Name == name && (m.Descriptor != descriptor || m.Flags&accPrivate != 0) &&
+				m.Flags&(accBridge|accSynthetic) == 0 && (m.Flags&accStatic == 0 || super.Flags&accInterface == 0) &&
 				(m.Flags&accPrivate == 0 || one == named && top(one) == top(d.classFile.ThisClass)) &&
 				(m.Flags&(accPublic|accProtected) != 0 || packageOf(one) == packageOf(d.classFile.ThisClass)) &&
 				d.overloadTakes(m, descriptor)
@@ -6121,12 +6123,13 @@ func (d *bodyDecompiler) overloadTakes(overload Member, descriptor string) bool 
 // related reports whether one value may be passed to parameters of both
 // descriptor types, as far as the siblings and the JDK's names tell: one is
 // the other or below it, a type on the way is not known, or one is an
-// interface the siblings read and the other no final class they read, as a
-// class may implement it beside its superclass and a lambda fits two
-// functional interfaces. A primitive type is related to any but boolean
-// beside another primitive, and to any reference type, which it may be boxed
-// to or unboxed from; an array to an array of a related reference element
-// type, and to Object, Cloneable and Serializable.
+// interface the siblings read and the other no final class they read, which a
+// class of the JDK's, whose table does not tell, is taken for: a lambda fits
+// two functional interfaces. A primitive type is related to any but boolean
+// beside another primitive, and to a class a box is of or below (Object,
+// Number, Integer), which it may be boxed to or unboxed from; an array to an
+// array of a related reference element type, and to Object, Cloneable and
+// Serializable.
 func (d *bodyDecompiler) related(one, other string) bool {
 	if one == other {
 		return true
@@ -6136,7 +6139,16 @@ func (d *bodyDecompiler) related(one, other string) bool {
 	case !reference(one) && !reference(other):
 		return (one == "Z") == (other == "Z")
 	case !reference(one) || !reference(other):
-		return true
+		class := other
+		if !reference(other) {
+			class = one
+		}
+		for _, box := range wrapperByPrim {
+			if up, _ := d.reaches(string(box), class[1:len(class)-1]); up {
+				return true
+			}
+		}
+		return false
 	case one[0] == '[' && other[0] == '[':
 		return reference(one[1:]) && reference(other[1:]) && d.related(one[1:], other[1:])
 	case one[0] == '[' || other[0] == '[':

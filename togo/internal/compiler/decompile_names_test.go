@@ -1144,12 +1144,13 @@ public class Run {
 	// overrides nothing where every type above is read, or that is not public
 	// beside a JDK supertype; and one beside a package-private overload of the
 	// package, a static one, a private one of the type the text names in a
-	// class of this file (In2's, Pi's, not In3's above In4), or one of an
-	// interface the siblings read
-	// (Act, which a lambda fits as well as a Runnable). Not one beside
-	// overloads the call may not take: of an unrelated parameter type, of
-	// more or fewer parameters, a private one of another top-level class (Ib's
-	// of the package), a package-private one of another package.
+	// class of this nest (In2's, Pi's, not In3's above In4), also of the
+	// anonymous member's descriptor (In5's, Pj's), or one of an interface the
+	// siblings read (Act, which a lambda fits as well as a Runnable). Not one
+	// beside overloads the call may not take: of an unrelated parameter type,
+	// of more or fewer parameters, a private one of another top-level class
+	// (Ib's of the package), a package-private one of another package, an
+	// interface's static method, which is not inherited (Si's).
 	classes, _ = decompileProgram(t, map[string]string{"JM.java": `public class JM {
   static class C implements Comparable<C> {
     public int compareTo(C o) { return 0; }
@@ -1178,6 +1179,10 @@ public class Run {
   interface Pi extends Runnable { private String go(Object o) { return "P"; } }
   interface Act { void act(); }
   static final class Fin {}
+  static abstract class In5 extends java.io.InputStream { public int read() { return 0; } private int read(Thread t) { return -4; } }
+  interface Pj extends Runnable { private String go(Thread t) { return "P"; } }
+  interface Si { static int read(Object o) { return -1; } }
+  static abstract class In6 extends java.io.InputStream implements Si { public int read() { return 0; } }
   static abstract class Bf implements Runnable { public void run() {} public String go(Act a) { a.act(); return "B"; } }
   static class Va implements Comparable<Va> { public int compareTo(Va o) { return 0; } public String m(Object a, Object... rest) { return "Va"; } }
   static class Q {}
@@ -1196,9 +1201,13 @@ public class Run {
     var in4 = new In4() { public int read(Thread t) { return 8; } };
     var pi = new Pi() { public void run() {} public String go(Thread t) { return "own"; } };
     var ib = new Ib() { public int read(Thread t) { return 9; } };
+    var in5 = new In5() { public int read(Thread t) { return 7; } };
+    var pj = new Pj() { public void run() {} public String go(Thread t) { return "own"; } };
+    var in6 = new In6() { public int read(byte[] b) { return 42; } };
     return in.read(new byte[2]) + va.m("y") + q.q() + c.r() + c2.p(1) + c2.s("z") + pb.read(new byte[1])
         + ct.t("x") + cu.u("x") + in2.read(Thread.currentThread()) + f.go((Runnable) () -> {}) + va3.m("a", "b", "c")
-        + in4.read(Thread.currentThread()) + pi.go(Thread.currentThread()) + ib.read(Thread.currentThread());
+        + in4.read(Thread.currentThread()) + pi.go(Thread.currentThread()) + ib.read(Thread.currentThread())
+        + in5.read(Thread.currentThread()) + pj.go(Thread.currentThread()) + in6.read(new byte[2]);
   }
 }
 `, "Ib.java": `public abstract class Ib extends java.io.InputStream {
@@ -1216,8 +1225,9 @@ public abstract class PBase extends java.io.InputStream {
 		t.Fatal(err)
 	}
 	wantText(t, text, "((JM$1) ", "((JM$2) ", "((JM$3) ", "((JM$5) ", "((JM$6) ", "((JM$7) ", "((JM$10) ",
-		"((JM$11) ", "((JM$12) ", "((JM$13) ", "((JM$14) ", "((JM$16) ")
-	wantNoText(t, text, "((JM$4) ", "((JM$8) ", "((JM$9) ", "((JM$15) ", "((JM$17) ")
+		"((JM$11) ", "((JM$12) ", "((JM$13) ", "((JM$14) ", "((JM$16) ",
+		"((JM$18) ", "((JM$19) ")
+	wantNoText(t, text, "((JM$4) ", "((JM$8) ", "((JM$9) ", "((JM$15) ", "((JM$17) ", "((JM$20) ")
 	// Of the classes read, an interface is related to any class but a final
 	// one, and two classes only through their supertypes.
 	d := &bodyDecompiler{classFile: &ClassFile{Major: 69, Siblings: SiblingsBeside(at, "JM")}}
@@ -1241,10 +1251,10 @@ public abstract class PBase extends java.io.InputStream {
 
 // One value may be passed to parameters of both types where one is the
 // other or below it, a type on the way is not known, or both are primitive
-// but one boolean, or one is primitive and the other a reference; arrays
-// where their reference elements are, and to Object, Cloneable and
-// Serializable. An overload of as many parameters may take a call, and a
-// varargs one of as many or fewer before its array, whatever it has none.
+// but one boolean, or one is primitive and the other a class a box is of or
+// below; arrays where their reference elements are, and to Object, Cloneable
+// and Serializable. An overload of as many parameters may take a call, and a
+// varargs one of as many or fewer before its array, also of none.
 func TestDecompileRelatesParameterTypes(t *testing.T) {
 	d := &bodyDecompiler{classFile: &ClassFile{Major: 69}}
 	for _, c := range []struct {
@@ -1252,7 +1262,8 @@ func TestDecompileRelatesParameterTypes(t *testing.T) {
 		want       bool
 	}{
 		{"I", "J", true}, {"Z", "I", false}, {"Z", "Z", true}, {"I", "Ljava/lang/Integer;", true},
-		{"I", "Ljava/lang/String;", true}, {"[Ljava/lang/String;", "[Ljava/lang/Object;", true},
+		{"I", "Ljava/lang/String;", false}, {"I", "Ljava/lang/Number;", true}, {"Ljava/lang/Object;", "J", true},
+		{"[B", "I", false}, {"[Ljava/lang/String;", "[Ljava/lang/Object;", true},
 		{"[Ljava/lang/String;", "[Ljava/lang/Integer;", false}, {"[I", "[J", false}, {"[I", "Ljava/lang/Object;", true},
 		{"[I", "Ljava/lang/Cloneable;", true}, {"Ljava/io/Serializable;", "[I", true}, {"Ljava/lang/Number;", "[I", false},
 		{"Ljava/lang/String;", "Ljava/lang/Integer;", false}, {"Ljava/lang/String;", "Ljava/lang/CharSequence;", true},
@@ -1271,6 +1282,7 @@ func TestDecompileRelatesParameterTypes(t *testing.T) {
 		{varargs, "(Ljava/lang/Object;)V", true}, {varargs, "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V", true},
 		{varargs, "()V", false}, {Member{Descriptor: "(Ljava/lang/Object;)V"}, "(Ljava/lang/Object;Ljava/lang/Object;)V", false},
 		{Member{Descriptor: "()V", Flags: accVarargs}, "(Ljava/lang/Object;)V", true}, {Member{Descriptor: "(Z)V"}, "(I)V", false},
+		{Member{Descriptor: "([Ljava/lang/Object;)V", Flags: accVarargs}, "()V", true},
 	} {
 		if got := d.overloadTakes(c.overload, c.descriptor); got != c.want {
 			t.Errorf("overloadTakes(%s, %s) = %v", c.overload.Descriptor, c.descriptor, got)
