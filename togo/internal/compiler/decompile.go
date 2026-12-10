@@ -9953,8 +9953,7 @@ func supertypeSignatures(classFile *ClassFile) ([]string, bool) {
 // `Comparator<Order>` for `compare(Order, Order)`; `Number` and
 // `RuntimeException` reach nothing, nor does `Supplier<String>` a
 // `handle(String)`. A type of the table the JDK of the class's release does
-// not have is a library's with the API the JDK had (`javax.xml.bind` after
-// 10): it is read as of the nearest release that has it. Any other library's
+// not have is read as of another release (releaseOf). Any other library's
 // type is taken to reach it where it or its type arguments name a class the
 // bridge narrows a parameter to (an element's class for an array): what a
 // type extends with type arguments is mostly about itself. A package-private
@@ -9982,17 +9981,7 @@ func declaresAbove(classFile *ClassFile, supertype, name, parameters string, nar
 		read, ok := SiblingClass(classFile.Siblings, erased)
 		if !ok {
 			if entry, jdk := jdkNames()[erased]; jdk {
-				release := jdkRelease(classFile.Major)
-				if !inReleases(entry.in, release) {
-					nearest := entry.in[0]
-					for _, at := range entry.in {
-						if at <= release {
-							nearest = at
-						}
-					}
-					release = nearest
-				}
-				if reachesGenericJDK(erased, name+parameters, release) {
+				if reachesGenericJDK(erased, name+parameters, releaseOf(entry.in, jdkRelease(classFile.Major))) {
 					return true
 				}
 			} else if slices.ContainsFunc(signatureClasses(one.signature), func(class string) bool { return narrowed[class] }) {

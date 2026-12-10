@@ -1436,18 +1436,18 @@ siblings read it (the sweep, a debugger's JDK sources) its call chains would
 only run into the bound and refuse more. That holds for an abstract method of
 the JDK's as well, though a class implementing it may exit. Which classes
 count depends on the caller, so it is decided before the read ones are looked
-up, and what is followed once is the method a call reaches, not the call: the order of the
-calls changes at most whether a chain runs into the bound, which refuses,
-never whether an exit is seen. `caughtAround` sees only the method itself: a
-caller that catches RuntimeException around a call of a body refused whole
-or in part swallows the throw just the same, so there the refusal is silent
-too. When the answer is no, the refusal is raised again for the statement
-around it, and the next pass leaves that one out instead. A `try` around the
-part still has to throw what its clauses catch: javac refuses a clause for a
-checked exception its body cannot throw, and the part throws an unchecked
-one. Deciding whether the rest of the body still throws it takes javac's
-rules (inner tries, rethrows, what several inherited methods declare) over
-classes the file may not see; instead the part throws each class a `try`
+up, and what is followed once is the method a call reaches, not the call: the
+order of the calls changes at most whether a chain runs into the bound, which
+refuses, never whether an exit is seen. `caughtAround` sees only the method
+itself: a caller that catches RuntimeException around a call of a body refused
+whole or in part swallows the throw just the same, so there the refusal is
+silent too. When the answer is no, the refusal is raised again for the
+statement around it, and the next pass leaves that one out instead. A `try`
+around the part still has to throw what its clauses catch: javac refuses a
+clause for a checked exception its body cannot throw, and the part throws an
+unchecked one. Deciding whether the rest of the body still throws it takes
+javac's rules (inner tries, rethrows, what several inherited methods declare)
+over classes the file may not see; instead the part throws each class a `try`
 around it catches in an `if (false)`, which javac counts and compiles to
 nothing. Not where a clause throws what it caught again (`throw e;`, in the
 clause or a try inside it): javac takes that to throw only what the body can
@@ -1455,17 +1455,16 @@ clause or a try inside it): javac takes that to throw only what the body can
 unchecked, the method declares it (`throws Exception` only where the
 superclasses the siblings read, or the JDK's, make it an Exception:
 `throwableKind`) or a try around catches it, the part is refused
-(`rethrownAround`) and the refusal climbs to the statements around, the try
-if it can be cut. A lambda or a local or anonymous class that captures the
-variable counts as a rethrow (`captures`): its body may throw the variable
-as precisely. Captured is a variable loaded with nothing but the other
-captured values after it, up to the invokedynamic, or up to the class's
-constructor, among its last arguments, as many as its `val$` fields; an
-argument of the superclass's constructor before them is not. The sweep sees
-these errors only since it runs javac's flow analysis in spite of other
-errors. A
-constructor whose left-out statement holds its `super(...)` is refused whole:
-only the implicit `super()` would stand in for the call.
+(`rethrownAround`) and the refusal climbs to the statements around, the try if
+it can be cut. A lambda or a local or anonymous class that captures the
+variable counts as a rethrow (`captures`): its body may throw the variable as
+precisely. Captured is a variable loaded with nothing but the other captured
+values after it, up to the invokedynamic, or up to the class's constructor,
+among its last arguments, as many as its `val$` fields; an argument of the
+superclass's constructor before them is not. The sweep sees these errors only
+since it runs javac's flow analysis in spite of other errors. A constructor
+whose left-out statement holds its `super(...)` is refused whole: only the
+implicit `super()` would stand in for the call.
 
 A body written around a part is held to more than one written whole: the
 refusal it replaces compiled, so it may add no javac error. Gaps the whole
@@ -1983,28 +1982,33 @@ where not all do (`SequencedMap@21-25`, `ScheduledExecutorService@25` above
 ForkJoinPool), and read for the release of the class file asking
 (`jdkRelease`; an older one than the table's as its oldest, a newer one as
 its newest). A class a release does not have is no class of the JDK's for a
-class file of that release where the table tells what it hands down or
-reaches: a library's `javax.xml.bind` after 10 is read as any library's type.
-Its generic methods, which keep a bridge out (`declaresAbove`), are read as of
-the nearest release that has it, whose API the library has. Its test compares
-it with ct.sym of the JDK of the machine (`javaHome`: JAVA_HOME, or the javac
-on PATH) for every release from 8 up to its newest that ct.sym holds, which
-the table has to know too (a subset check for the names, an exact one both
-ways for the rest, so every leg of the CI matrix with a JDK runs it, the legs
-with JDK 21 up to 20; the mark of type parameters, which a class may gain in a
-release an older JDK's ct.sym lacks, only where ct.sym holds every release the
-table lists the class in); a newer release is logged, as a JDK newer than the
-table is no error. `UPDATE_BASELINES=1` writes it anew from a JDK whose ct.sym
-holds every release it does; without a JDK, it is checked to read back as it
-is written and to merge from its releases into itself
-(`TestJdkNamesWriteAndReadBack`). And the code refuses to answer names from it
-for a class file newer than its newest release, as it does for a class the
-table does not list; of its methods it reads the newest, where a method that
-release lacks writes a bridge that clashes rather than silently leaving one
-out. Still open: a class file of release 7 or older reads 8, whose generic
-methods (`Map.getOrDefault`) keep out a bridge the class file holds, which
-javac compiling for 7 does not write itself; JDK 25's ct.sym holds no release
-before 8.
+class file of that release where the table tells what it hands down
+(`handedDown`) or what is above it (`reaches`): a library's `javax.xml.bind`
+after 10 is read as any library's type. Its generic methods, which keep a
+bridge out (`declaresAbove`), are read as of another release (`releaseOf`):
+the newest before that has it, whose API the libraries of such a package
+checked have (jaxb-api, jakarta.xml.bind-api 2), or, of a class the JDK gained
+later, which only a class file compiled without `--release` names, its newest,
+as the JDK that compiled it had the class. Its test compares it with ct.sym of
+the JDK of the machine (`javaHome`: JAVA_HOME, or the javac on PATH) for every
+release from 8 up to its newest that ct.sym holds, which the table has to know
+too (a subset check for the names, an exact one both ways for the rest, so
+every leg of the CI matrix with a JDK runs it, the legs with JDK 21 up to 20;
+the mark of type parameters, which a class may gain in a release an older
+JDK's ct.sym lacks, only where ct.sym holds every release the table lists the
+class in); a newer release is logged, as a JDK newer than the table is no
+error. `UPDATE_BASELINES=1` writes it anew from a JDK whose ct.sym holds every
+release it does; without a JDK, it is checked to read back as it is written
+and to merge from its releases into itself (`TestJdkNamesWriteAndReadBack`).
+And the code refuses to answer names from it for a class file newer than its
+newest release, as it does for a class the table does not list; of its methods
+it reads the newest, where a method that release lacks writes a bridge that
+clashes rather than silently leaving one out. Still open: a library of a
+package the JDK dropped whose class has a generic method the JDK's last one
+lacks, whose bridge is then written and clashes; a class file of release 7 or
+older reads 8, whose generic methods (`Map.getOrDefault`) keep out a bridge
+the class file holds, which javac compiling for 7 does not write itself; JDK
+25's ct.sym holds no release before 8.
 
 ## Nested class names: from InnerClasses, never from the `$`
 

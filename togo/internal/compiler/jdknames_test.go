@@ -310,7 +310,8 @@ func TestJdkNamesAreTheJdks(t *testing.T) {
 		// JDK 25's ct.sym, which wrote the table, holds none before 8.
 		if !slices.Contains(jdkNamesReleases(), release) {
 			if release > jdkNamesNewest() {
-				t.Logf("%s holds release %d, newer than jdknames.txt: under this JDK%s", sym, release, update)
+				t.Logf("%s holds release %d, newer than jdknames.txt's newest, which tells class files of it nothing%s",
+					sym, release, update)
 			} else if release >= 8 {
 				t.Fatalf("jdknames.txt does not know release %d, which %s holds%s", release, sym, update)
 			}
@@ -467,6 +468,17 @@ func TestJdkNamesReadAMethodByRelease(t *testing.T) {
 	}
 	if jdkRelease(52) != 8 || jdkRelease(44+17) != 17 || jdkRelease(50) != 8 || jdkRelease(99) != jdkNamesNewest() {
 		t.Error("jdkRelease reads a class file's release wrong")
+	}
+	for _, c := range []struct {
+		in            []int
+		release, want int
+	}{
+		{nil, 17, 17}, {[]int{8, 9, 10}, 9, 9}, {[]int{8, 9, 10}, 17, 10}, {[]int{9, 10, 11}, 8, 11},
+		{[]int{9, 17, 18}, 12, 9}, {[]int{9, 17, 18}, 20, 18},
+	} {
+		if got := releaseOf(c.in, c.release); got != c.want {
+			t.Errorf("releaseOf(%v, %d) = %d, want %d", c.in, c.release, got, c.want)
+		}
 	}
 }
 

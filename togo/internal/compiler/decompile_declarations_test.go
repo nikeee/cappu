@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -705,8 +706,7 @@ public class Ad extends BaseAd implements Comparable<Ad> {
 		dir := t.TempDir()
 		classes, again, lib := filepath.Join(dir, "classes"), filepath.Join(dir, "again"), filepath.Join(dir, "lib")
 		if c.lib != "" {
-			class := c.lib[strings.Index(c.lib, "class ")+len("class "):]
-			at := filepath.Join(dir, class[:strings.IndexAny(class, " <{")]+".java")
+			at := filepath.Join(dir, regexp.MustCompile(`(?:class|interface) (\w+)`).FindStringSubmatch(c.lib)[1]+".java")
 			if err := os.WriteFile(at, []byte(c.lib), 0o644); err != nil {
 				t.Fatal(err)
 			}

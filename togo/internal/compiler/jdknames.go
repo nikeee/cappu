@@ -19,8 +19,8 @@ import (
 // jdknames.txt is generated from lib/ct.sym of a JDK, which holds the API of
 // the releases javac's --release takes, its own perhaps not (JDK 21's holds
 // 8 to 20). TestJdkNamesAreTheJdks writes it under UPDATE_BASELINES=1, from a
-// JDK whose ct.sym holds the table's newest release, and it is checked in, so
-// that what is decompiled does not depend on the JDK of the machine. Its
+// JDK whose ct.sym holds every release the table does, and it is checked in,
+// so that what is decompiled does not depend on the JDK of the machine. Its
 // first line names the releases. It lists every public or protected class of
 // the `java.`, `javax.` and `org.` packages: a line that names a package,
 // then one line per class of it,
@@ -82,6 +82,26 @@ type jdkClassNames struct {
 	methods map[string][]int
 	// generic is set on a class with type parameters in any release.
 	generic bool
+}
+
+// releaseOf is the release a class the table lists in `in` is read as of
+// for a class file of release: that one where the class is in it; else the
+// newest before it, as for a library's `javax.xml.bind` after 10, which has
+// the API of the JDK's last one; else, for a class the JDK gained after it,
+// which a class file compiled without --release names, the newest, as the
+// JDK that compiled it had the class, and a recompile against a JDK that has
+// it reads that JDK's.
+func releaseOf(in []int, release int) int {
+	if inReleases(in, release) {
+		return release
+	}
+	at := in[len(in)-1]
+	for _, one := range in {
+		if one <= release {
+			at = one
+		}
+	}
+	return at
 }
 
 // inReleases reports whether release is one of in, nil for all.
