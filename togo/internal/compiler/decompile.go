@@ -5024,32 +5024,74 @@ func (d *bodyDecompiler) rawSource(owner, name, descriptor string) bool {
 // superConstructor tells, of the constructor of an anonymous class read
 // beside, the superclass constructor the arguments source wrote in its `new`
 // go on to: the class, the descriptor, which javac gives the anonymous one's
-// parameters for them, and which of them each argument is, -1 for a value
-// javac captured (the enclosing instance, a variable the body reads).
+// parameters for them, and which of them each argument is, -1 for one it
+// does not pass on. That is what the constructor's own `super(..)` loads
+// (superArguments): what javac captured, it stores into a field instead,
+// and javac 18 and later hands an anonymous class the enclosing instance
+// also where nothing reads it, and keeps it nowhere.
 func (d *bodyDecompiler) superConstructor(owner, descriptor string) (string, string, []int, bool) {
-	cut := strings.LastIndexByte(owner, '$')
-	if cut < 0 || strings.Trim(owner[cut+1:], "0123456789") != "" || cut == len(owner)-1 ||
-		d.scope().topLevel(strings.ReplaceAll(owner, "/", ".")) {
+	if !d.anonymousClass(owner) {
 		return "", "", nil, false
 	}
 	anonymous, ok := SiblingClass(d.classFile.Siblings, owner)
 	if !ok {
 		return "", "", nil, false
 	}
-	captured, err := capturedFields(anonymous, descriptor)
-	if err != nil {
+	loads, ok := superArguments(anonymous, descriptor)
+	if !ok {
 		return "", "", nil, false
 	}
 	params := descriptorParameters(descriptor)
-	at, passed := make([]int, len(params)), []string{}
+	at, passed := make([]int, len(params)), make([]string, len(loads))
 	for i, one := range parameterSlots(descriptor, false) {
-		at[i] = -1
-		if _, capture := captured[one.Slot]; !capture {
-			at[i] = len(passed)
-			passed = append(passed, params[i])
+		if at[i] = slices.Index(loads, one.Slot); at[i] >= 0 {
+			passed[at[i]] = params[i]
 		}
 	}
+	if slices.Contains(passed, "") {
+		return "", "", nil, false
+	}
 	return anonymous.SuperClass, "(" + strings.Join(passed, "") + ")V", at, true
+}
+
+// superArguments reads the constructor of the descriptor given that javac
+// wrote for an anonymous class, for its `super(..)`: the slot each argument
+// is loaded from. False where an argument is not a load.
+func superArguments(anonymous *ClassFile, descriptor string) ([]int, bool) {
+	for _, method := range anonymous.Methods {
+		if method.Name != "<init>" || method.Descriptor != descriptor {
+			continue
+		}
+		code, err := ReadCode(method, anonymous.Pool)
+		if err != nil || code == nil {
+			return nil, false
+		}
+		instructions, err := DecodeInstructions(anonymous, code.Code)
+		if err != nil {
+			return nil, false
+		}
+		instructions = withoutNullChecks(instructions, anonymous.Pool)
+		for i, one := range instructions {
+			if one.Mnemonic != "invokespecial" {
+				continue
+			}
+			call, ok := PoolMemberRef(anonymous.Pool, uint16(one.Arg))
+			n := len(descriptorParameters(call.Descriptor))
+			if !ok || call.Owner != anonymous.SuperClass || i < n {
+				return nil, false
+			}
+			var loads []int
+			for _, load := range instructions[i-n : i] {
+				if !isOneOf(opBase(load.Mnemonic), "ilfda", "load") {
+					return nil, false
+				}
+				loads = append(loads, slotOf(load))
+			}
+			return loads, true
+		}
+		return nil, false
+	}
+	return nil, false
 }
 
 // callArguments pops a call's arguments, coerced to the parameter types of
@@ -6005,8 +6047,7 @@ func (d *bodyDecompiler) qualified(instance expr, owner, name, descriptor string
 		return instance
 	}
 	cast := expr{Text: "(" + typ + ") " + at(instance, precUnary), Prec: precUnary, Type: typ}
-	entry, listed := innerClasses(d.classFile)[owner]
-	if listed && entry.outer == "" && !entry.named || !listed && d.strippedAnonymous(owner) {
+	if d.anonymousClass(owner) {
 		if instance.Text == "this" && owner == d.classFile.ThisClass || !d.bindsApart(owner, name, descriptor) {
 			return instance
 		}
@@ -6175,6 +6216,15 @@ func (d *bodyDecompiler) related(one, other string) bool {
 		return !ok || other.Flags&accFinal == 0
 	}
 	return up || down || !upKnown || !downKnown || implementable(one, other) || implementable(other, one)
+}
+
+// anonymousClass reports whether owner is an anonymous class: as this file's
+// InnerClasses list it, with neither a class it is a member of nor a name,
+// or, where they do not list it, as strippedAnonymous tells. Its name does
+// not tell: a member class may be named `In$1` too.
+func (d *bodyDecompiler) anonymousClass(owner string) bool {
+	entry, listed := innerClasses(d.classFile)[owner]
+	return listed && entry.outer == "" && !entry.named || !listed && d.strippedAnonymous(owner)
 }
 
 // strippedAnonymous reports whether owner, which this file's InnerClasses do
@@ -6360,7 +6410,7 @@ func (d *bodyDecompiler) anonymousBody(
 	}
 	// What is left is the superclass constructor's, which source wrote inside
 	// the `new Super(..) { .. }` - an interface's `new` takes none
-	// (callArguments casts them for its overloads).
+	// (callArguments casts them for that constructor's overloads).
 	var kept []string
 	for i, arg := range args {
 		if !taken[i] {
@@ -6933,6 +6983,11 @@ func (d *bodyDecompiler) construct(target MemberRef) error {
 	if cut := strings.LastIndexByte(target.Owner, '$'); cut > 0 &&
 		!d.scope().topLevel(strings.ReplaceAll(target.Owner, "/", ".")) {
 		enclosing = target.Owner[:cut]
+	}
+	// A member class is named for the class it is a member of, which
+	// InnerClasses tells where its own name has a `$` too (`Outer$In$1`).
+	if entry, ok := innerClasses(d.classFile)[target.Owner]; ok && entry.outer != "" {
+		enclosing = entry.outer
 	}
 	params := parameterSlots(target.Descriptor, true)
 	var outer *expr

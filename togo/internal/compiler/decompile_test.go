@@ -2258,7 +2258,10 @@ func TestDecompileSeesTheOverloadsJavaSeesAbove(t *testing.T) {
 // it is written erased. A constructor's overloads are its class's only; an
 // anonymous class's `new` passes what source wrote on to its superclass's
 // constructor, whose overloads count (Ctor15's beside, L's of this file),
-// while what it captures is read back by name.
+// while what it captures is read back by name, and so is the enclosing
+// instance, which javac hands it also where nothing reads it (inst()),
+// also in another anonymous class. A member class named `In$1` is none, and
+// its own `new In$1(..)` is no anonymous class's either.
 func TestDecompileCastsAnArgumentWhereAnInheritedOverloadWouldTakeIt(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
@@ -2294,6 +2297,21 @@ func TestDecompileCastsAnArgumentWhereAnInheritedOverloadWouldTakeIt(t *testing.
   public String m() { return made; }
 }
 `,
+		"Outer15.java": `public class Outer15 {
+  public static class In$1 {
+    public final String made;
+    public In$1(Object o) { made = "I.obj "; }
+    public In$1(String s) { made = "I.str "; }
+    public In$1(int k, String s) { this((Object) s); }
+    public static String make() { return new In$1("m").made; }
+  }
+}
+`,
+		"Sub15.java": `public class Sub15 extends Outer15.In$1 {
+  public Sub15() { super((Object) "s"); }
+  public Sub15(int k) { super(k, "t"); }
+}
+`,
 		"Def14.java": `public interface Def14 {
   default String d(Object o) { return "D.obj "; }
   default String d(String s) { return "D.str "; }
@@ -2306,6 +2324,11 @@ func TestDecompileCastsAnArgumentWhereAnInheritedOverloadWouldTakeIt(t *testing.
   static class Im implements Def14 {}
   static class W<T> extends BaseW { public String w(T t) { return "W.t "; } }
   static class L { final String made; L(Object o) { made = "L.obj "; } L(String s) { made = "L.str "; } }
+  String inst() {
+    Ctor15 c = new Ctor15((Object) "z") { };
+    Ctor15 n = new Ctor15((Object) "n") { public String m() { return new Ctor15((Object) "q") { }.made; } };
+    return c.made + n.made + n.m();
+  }
   @SuppressWarnings({"rawtypes", "unchecked"})
   public static void main(String[] a) {
     StringBuilder sb = new StringBuilder();
@@ -2317,6 +2340,7 @@ func TestDecompileCastsAnArgumentWhereAnInheritedOverloadWouldTakeIt(t *testing.
     Ctor15 c = new Ctor15((Object) "x") { public String m() { return made + k + " "; } };
     L l = new L((Object) "y") { };
     System.out.println(c.m() + l.made + new L((Object) "w").made + new Top$1((Object) "v").made);
+    System.out.println(new Use14().inst() + new Sub15().made + new Sub15(1).made + Sub15.make());
   }
 }
 `,
@@ -2332,9 +2356,21 @@ func TestDecompileCastsAnArgumentWhereAnInheritedOverloadWouldTakeIt(t *testing.
 		"new Ov14().put((Object) ", "new Use14.W().w((Object) ")
 	wantText(t, text, "new Ctor15((Object) \"x\") {", "new Use14.L((Object) \"y\") {", "new Use14.L((Object) \"w\")",
 		"new Top$1((Object) \"v\")")
+	wantText(t, text, "new Ctor15((Object) \"z\") {", "new Ctor15((Object) \"n\") {", "new Ctor15((Object) \"q\") {")
 	wantNoText(t, text, "new Ctor14((Object) ")
 	again := filepath.Join(t.TempDir(), "again")
 	compileWithJavacOn(t, again, "Use14", text, classes)
+	// The member class's own `this(..)` and its subclass's `super(..)`, each
+	// decompiled on its own against the classes beside it.
+	for _, name := range []string{"Sub15", "Outer15$In$1"} {
+		at := filepath.Join(classes, name+".class")
+		one, err := DecompileWith(readFile(t, at), SiblingsBeside(at, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantText(t, one, "((Object) ")
+		compileWithJavacOn(t, again, name, one, classes)
+	}
 	if actual, expected := runJava(t, again+string(os.PathListSeparator)+classes, "Use14"), runJava(t, classes, "Use14"); actual != expected {
 		t.Errorf("the decompiled program runs differently: %q vs %q", actual, expected)
 	}
