@@ -4487,9 +4487,9 @@ func descriptorParameters(descriptor string) []string {
 
 // declaredInThisFile reports a method or constructor that a class this file
 // writes declares - this class, or one nested with it in the class at the
-// top - other than an anonymous or local class's constructor. A method the owner
-// inherits counts when the class or interface it is inherited from is one of
-// those too; a constructor is never inherited.
+// top - other than an anonymous or local class's constructor. A method the
+// owner inherits counts when the class or interface it is inherited from is
+// one of those too; a constructor is never inherited.
 func (d *bodyDecompiler) declaredInThisFile(owner, name, descriptor string) bool {
 	return d.inThisFile(owner, name == "<init>", func(one Member) bool {
 		return one.Name == name && one.Descriptor == descriptor
@@ -4804,8 +4804,8 @@ func (d *bodyDecompiler) internalOf(dotted string) string {
 
 // inThisFile reports whether owner, a class this file writes, declares a
 // member that matches, or inherits one from such a class; a constructor is
-// never inherited, nor counted for an anonymous or local class, whose
-// arguments are its captures.
+// never inherited, nor counted for an anonymous or local class: javac writes
+// it, the captures after what source passed.
 func (d *bodyDecompiler) inThisFile(owner string, constructor bool, matches func(Member) bool) bool {
 	top := func(binary string) string {
 		if cut := strings.IndexByte(binary, '$'); cut >= 0 {
@@ -5841,14 +5841,14 @@ func (d *bodyDecompiler) receiverCallee(mnemonic string, target MemberRef, iface
 // a member of the type it extends is reached through it as through an
 // instance of a subclass. An anonymous owner, as this file's InnerClasses
 // says (or its name and its own file, where they do not list it:
-// strippedAnonymous), is the type of the expression source wrote, which the text has as
-// the type the class extends, but for the `new` itself, also as an arm of a
-// conditional or a switch (anonymousOf), and `this` in the class: a
-// variable, also one captured, a conditional or an assignment of one. A
-// member the class inherits or overrides binds the same through that type
-// and is read uncast; one it declares apart (bindsApart) gets the cast to
-// the binary name, which does not compile, rather than silently reading the
-// other. Through `this`, a field of this class's superclass is
+// strippedAnonymous), is the type of the expression source wrote, which the
+// text has as the type the class extends, but for the `new` itself, also as
+// an arm of a conditional or a switch (anonymousOf), and `this` in the
+// class: a variable, also one captured, a conditional or an assignment of
+// one. A member the class inherits or overrides binds the same through that
+// type and is read uncast; one it declares apart (bindsApart) gets the cast
+// to the binary name, which does not compile, rather than silently reading
+// the other. Through `this`, a field of this class's superclass is
 // `super.f`, which reaches a protected one of another package too.
 func (d *bodyDecompiler) qualified(instance expr, owner, name, descriptor string) expr {
 	typ := typeName(owner, d.scope())
@@ -5889,8 +5889,8 @@ func (d *bodyDecompiler) qualified(instance expr, owner, name, descriptor string
 // and the override is none. A supertype the siblings do not read, the JDK's,
 // is taken to have the method a public or protected one overrides, but
 // Object, whose methods are known, and not where a type above that they read
-// declares the name with as many other parameters: the call would take that
-// overload. A class not read binds apart.
+// declares an overload the call may take instead (overloadTakes). A class not
+// read binds apart.
 func (d *bodyDecompiler) bindsApart(owner, name, descriptor string) bool {
 	read, ok := d.classFile, true
 	if owner != d.classFile.ThisClass {
@@ -5906,7 +5906,7 @@ func (d *bodyDecompiler) bindsApart(owner, name, descriptor string) bool {
 	if at < 0 {
 		return false
 	}
-	own, params := read.Methods[at], len(descriptorParameters(descriptor))
+	own := read.Methods[at]
 	overloaded, unread := false, false
 	seen, next := map[string]bool{}, append([]string{read.SuperClass}, read.Interfaces...)
 	for len(next) > 0 {
@@ -5935,11 +5935,65 @@ func (d *bodyDecompiler) bindsApart(owner, name, descriptor string) bool {
 		}
 		overloaded = overloaded || slices.ContainsFunc(super.Methods, func(m Member) bool {
 			return m.Name == name && m.Descriptor != descriptor && m.Flags&(accPrivate|accBridge|accSynthetic) == 0 &&
-				len(descriptorParameters(m.Descriptor)) == params
+				(m.Flags&(accPublic|accProtected) != 0 || packageOf(one) == packageOf(d.classFile.ThisClass)) &&
+				d.overloadTakes(m, descriptor)
 		})
 		next = append(append(next, super.SuperClass), super.Interfaces...)
 	}
 	return overloaded || !unread || own.Flags&(accPublic|accProtected) == 0
+}
+
+// overloadTakes reports whether a call of the method of that descriptor may
+// take the overload instead, where it does not see that method: it has as
+// many parameters, or is a varargs method of as many or fewer before its
+// array, and each parameter it has for one of the call's arguments may take
+// a value of the method's (related). Its own type parameters are erased, a
+// static method counts as well.
+func (d *bodyDecompiler) overloadTakes(overload Member, descriptor string) bool {
+	params, other := descriptorParameters(descriptor), descriptorParameters(overload.Descriptor)
+	fixed := len(other)
+	if overload.Flags&accVarargs != 0 {
+		fixed--
+	}
+	if len(params) < fixed || len(params) > fixed && overload.Flags&accVarargs == 0 {
+		return false
+	}
+	for i, param := range params[:fixed] {
+		if !d.related(param, other[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// related reports whether one value may be passed to parameters of both
+// descriptor types, as far as the siblings and the JDK's names tell: one is
+// the other or below it, or a type on the way is not known. A primitive type
+// is related to any but boolean beside another primitive, and to any
+// reference type it may be boxed or unboxed to or from; an array to an array
+// of a related element type, and to Object, Cloneable and Serializable.
+func (d *bodyDecompiler) related(one, other string) bool {
+	if one == other {
+		return true
+	}
+	reference := func(typ string) bool { return typ[0] == 'L' || typ[0] == '[' }
+	switch {
+	case !reference(one) && !reference(other):
+		return (one == "Z") == (other == "Z")
+	case !reference(one) || !reference(other):
+		return true
+	case one[0] == '[' && other[0] == '[':
+		return reference(one[1:]) && reference(other[1:]) && d.related(one[1:], other[1:])
+	case one[0] == '[' || other[0] == '[':
+		class := other
+		if other[0] == '[' {
+			class = one
+		}
+		return class == "Ljava/lang/Object;" || class == "Ljava/lang/Cloneable;" || class == "Ljava/io/Serializable;"
+	}
+	up, upKnown := d.reaches(one[1:len(one)-1], other[1:len(other)-1])
+	down, downKnown := d.reaches(other[1:len(other)-1], one[1:len(one)-1])
+	return up || down || !upKnown || !downKnown
 }
 
 // strippedAnonymous reports whether owner, which this file's InnerClasses do

@@ -1595,21 +1595,32 @@ a file has lost them, one whose name ends in a `$` and digits and whose own
 file keeps an EnclosingMethod (a top-level `Made$1` is none). A member the
 class inherits or overrides binds the same through that type and is read as it
 is (`r.run()`), with its arguments cast where an overload of the name above it
-could take them (`o.m((Object) "x")` beside `m(String)`): the overloads a
-class this file writes declares count for an anonymous or a local class's
-methods too, though not for its constructor, whose arguments are its captures.
-One it declares apart (`bindsApart`) is read through a cast to the binary name
-that does not compile, rather than silently through that type: a field, a
-method that overrides none above it, and one beside an overload of the name of
-as many parameters above it, also where a supertype is the JDK's, which is
+in a class this file writes could take them (`o.m((Object) "x")` beside
+`m(String)`): the overloads such a class declares count for an anonymous or a
+local class's methods too, though not for its constructor, which javac writes,
+the captures after what source passed (the superclass constructor's arguments,
+a local class's own parameters). One it declares apart (`bindsApart`) is read
+through a cast to the binary name that does not compile, rather than silently
+through that type: a field, a method that overrides none above it, and one
+beside an overload above it that the call may take instead (`overloadTakes`:
+one of as many parameters, or a varargs one of as many or fewer before its
+array, each related to the call's; not a private one, nor a package-private
+one of another package), also where a supertype is the JDK's, which is
 otherwise taken to have the method a public or protected one overrides. An
 override of a generic method counts as apart too: a whole program decompiled
 at once writes that method erased, and the override is none there. Still open:
 a `var` declared by `-g` as the anonymous type, which does not compile; a
 public method of the class beside an overload of the name only a JDK supertype
-has, taken to override it; and an interface constant `hidden` cannot read, a
-JDK interface's (`SwingConstants.TOP`) when a class below the owner implements
-it.
+has, taken to override it; an overload above it wider only erased (`read(T)`
+of a `G<String>` beside a JDK `read(byte[])`), taken to take the call, which
+then does not compile; parameters only an interface relates (a class below
+both may implement it), taken as unrelated; the arguments of an anonymous
+class's `new`, which go to the superclass's constructor and get no cast an
+overload of it needs (`new B((Object) "x") {}`); a variable of a guessed type
+an anonymous class captures, which its `val$` field gives the type source
+declared (`Object x = "s"`, read as a `String`); and an interface constant
+`hidden` cannot read, a JDK interface's (`SwingConstants.TOP`) when a class
+below the owner implements it.
 
 The same bar holds for any rule that writes what used to be refused, since
 the bodies it lets through bring every gap they hold into the sweep. A null

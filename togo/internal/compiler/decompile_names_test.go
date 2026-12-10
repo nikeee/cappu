@@ -1139,9 +1139,19 @@ public class Run {
 	// A method that overloads one of a type above, beside a supertype of the
 	// JDK's, or that only shares the name of a private one there, binds
 	// apart; so does one of a class whose file lost its InnerClasses, which
-	// its name tells anonymous.
+	// its name tells anonymous, one beside a varargs overload of fewer
+	// parameters, and one that overrides nothing where every type above is
+	// read, or that is not public beside a JDK supertype. Not one beside
+	// overloads the call may not take: of an unrelated parameter type, of
+	// more or fewer parameters, a private one, a package-private one of
+	// another package.
 	classes, _ = decompileProgram(t, map[string]string{"JM.java": `public class JM {
-  static class C implements Comparable<C> { public int compareTo(C o) { return 0; } public String m(Object o) { return "C"; } }
+  static class C implements Comparable<C> {
+    public int compareTo(C o) { return 0; }
+    public String m(Object o) { return "C"; }
+    public String p(boolean b) { return "Cp"; }
+    public String s(Integer i) { return "Cs"; }
+  }
   static class P { private int n() { return 1; } int call() { return n(); } }
   public static class Ev { public String m(Object o) { return "Ev"; } }
   static String go() {
@@ -1150,13 +1160,33 @@ public class Run {
     return c.m("y") + p.n() + p.call();
   }
   static String stripped() { var e = new Ev() { public String m(String s) { return "anon"; } }; return e.m("x"); }
+  static abstract class In extends java.io.InputStream {
+    public int read() { return 0; }
+    public int read(String s) { return -2; }
+    public static int read(byte[] b, String s) { return -3; }
+    private int read(Object o) { return -4; }
+  }
+  static class Va implements Comparable<Va> { public int compareTo(Va o) { return 0; } public String m(Object a, Object... rest) { return "Va"; } }
+  static class Q {}
+  static String more() throws Exception {
+    var in = new In() { public int read() { return 1; } public int read(byte[] buf) { return 42; } };
+    var va = new Va() { public String m(Object s) { return "anon"; } };
+    var q = new Q() { public String q() { return "q"; } };
+    var c = new C() { String r() { return "r"; } };
+    var c2 = new C() { public String p(int i) { return "p"; } public String s(String x) { return "s"; } };
+    var pb = new p.PBase() { public int read() { return 1; } public int read(byte[] b) { return 42; } };
+    return in.read(new byte[2]) + va.m("y") + q.q() + c.r() + c2.p(1) + c2.s("z") + pb.read(new byte[1]);
+  }
 }
+`, "PBase.java": `package p;
+public abstract class PBase extends java.io.InputStream { int read(Object o) { return -2; } }
 `})
 	at = filepath.Join(classes, "JM.class")
 	if text, err = DecompileWith(readFile(t, at), SiblingsBeside(at, "JM")); err != nil {
 		t.Fatal(err)
 	}
-	wantText(t, text, "((JM$1) ", "((JM$2) ", "((JM$3) ")
+	wantText(t, text, "((JM$1) ", "((JM$2) ", "((JM$3) ", "((JM$5) ", "((JM$6) ", "((JM$7) ")
+	wantNoText(t, text, "((JM$4) ", "((JM$8) ", "((JM$9) ")
 	stripped := bytes.ReplaceAll(readFile(t, at), []byte("InnerClasses"), []byte("InnerClassez"))
 	if text, err = DecompileWith(stripped, SiblingsBeside(at, "JM")); err != nil {
 		t.Fatal(err)
