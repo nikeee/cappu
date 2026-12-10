@@ -4598,10 +4598,16 @@ func skipSignatureType(signature string, at int) int {
 }
 
 // overloadedBeside reports a method or constructor of a class read beside
-// this one, not one this file writes, that has an overload of as many
-// parameters declared there too, like overloadedInThisFile; not a private
-// one, which this class does not see. Only one whose signature gives no
-// parameter a type variable. The cast names the parameter's type arguments
+// this one that has an overload of as many parameters, like
+// overloadedInThisFile, declared there or in a class above it, also one this
+// file writes (`new N().m((Object) x)` of an `N extends Base` beside
+// `Base.m(String)`): javac names the receiver's type as the owner, and a
+// method inherited is a candidate as much as one declared. Not a private
+// one, which this class does not see; a constructor is never inherited. The
+// called method is the one the class nearest the owner declares, and only
+// one whose signature gives no parameter a type variable. Of a class this
+// file writes, erased with raw receivers, no type variable narrows an
+// overload. The cast names the parameter's type arguments
 // where it has some (generic): cast to a raw `List`, the argument would take
 // the method by unchecked conversion only, whose result javac then erases,
 // and overloads of the result bind another way (`m((List) l).put(sb)`). Not
@@ -4612,34 +4618,52 @@ func skipSignatureType(signature string, at int) int {
 // whose InnerClasses javac lists them in (learnNesting).
 func (d *bodyDecompiler) overloadedBeside(owner, name, descriptor string, at int, takes func(string, bool) bool) (overloaded bool, generic string) {
 	var named string
-	if strings.SplitN(owner, "$", 2)[0] == strings.SplitN(d.classFile.ThisClass, "$", 2)[0] {
-		return false, ""
-	}
-	declaring, ok := SiblingClass(d.classFile.Siblings, owner)
-	if !ok {
-		return false, ""
-	}
+	top := func(binary string) string { return strings.SplitN(binary, "$", 2)[0] }
 	params := descriptorParameters(descriptor)
-	called := false
-	for _, one := range declaring.Methods {
-		if one.Name != name || one.Flags&(accBridge|accSynthetic|accPrivate) != 0 {
+	called, found := false, false
+	for next, seen := []string{owner}, map[string]bool{}; len(next) > 0; next = next[1:] {
+		class := next[0]
+		if class == "" || seen[class] {
 			continue
 		}
-		signature := SignatureOf(one.Attributes, declaring.Pool)
-		if one.Descriptor == descriptor {
-			called = !takesTypeVariable(signature)
-			if param, _ := signatureParameter(signature, at, len(params)); strings.Contains(param, "<") &&
-				!slices.ContainsFunc(signatureClasses(param), func(class string) bool { return !d.accessible(class) }) {
-				d.learnNesting(declaring, param)
-				generic, _, _ = fieldTypeSignature(param, 0, d.scope())
-				named = param
+		seen[class] = true
+		declaring, ok := d.classFile, class == d.classFile.ThisClass
+		if !ok {
+			declaring, ok = SiblingClass(d.classFile.Siblings, class)
+		}
+		if !ok {
+			continue
+		}
+		written := top(class) == top(d.classFile.ThisClass)
+		for _, one := range declaring.Methods {
+			if one.Name != name || one.Flags&(accBridge|accSynthetic|accPrivate) != 0 {
+				continue
 			}
-			continue
+			signature := SignatureOf(one.Attributes, declaring.Pool)
+			if written {
+				signature = ""
+			}
+			if one.Descriptor == descriptor {
+				if found {
+					continue
+				}
+				found, called = true, !takesTypeVariable(signature)
+				if param, _ := signatureParameter(signature, at, len(params)); strings.Contains(param, "<") &&
+					!slices.ContainsFunc(signatureClasses(param), func(class string) bool { return !d.accessible(class) }) {
+					d.learnNesting(declaring, param)
+					generic, _, _ = fieldTypeSignature(param, 0, d.scope())
+					named = param
+				}
+				continue
+			}
+			other := descriptorParameters(one.Descriptor)
+			overloaded = overloaded || len(other) == len(params) && other[at] != params[at] &&
+				strings.IndexByte("L[", other[at][0]) >= 0 &&
+				takes(other[at], parameterTakesTypeVariable(signature, at, len(other)))
 		}
-		other := descriptorParameters(one.Descriptor)
-		overloaded = overloaded || len(other) == len(params) && other[at] != params[at] &&
-			strings.IndexByte("L[", other[at][0]) >= 0 &&
-			takes(other[at], parameterTakesTypeVariable(signature, at, len(other)))
+		if name != "<init>" {
+			next = append(append(next, declaring.SuperClass), declaring.Interfaces...)
+		}
 	}
 	if called && overloaded && named != "" {
 		d.classFile.castSignatures = append(d.classFile.castSignatures, named)

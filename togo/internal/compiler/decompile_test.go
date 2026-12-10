@@ -2153,6 +2153,81 @@ public class Lib<T> {
 	}
 }
 
+// An overload counts where the receiver inherits it as much as where its
+// class declares it: javac names the receiver's type as the owner, a class
+// this file writes or one beside, and the overloads may be split between it
+// and the classes above it, also an interface's default methods. Decompiled
+// on its own against the classes beside it, the argument is cast and binds
+// as source did; a call of a type variable's method is not, but the class
+// nearest the owner tells which method is called (Ov14's put(Object) over
+// Gen15's put(T)), and a class this file writes takes no type variable, as
+// it is written erased. A constructor's overloads are its class's only.
+func TestDecompileCastsAnArgumentWhereAnInheritedOverloadWouldTakeIt(t *testing.T) {
+	if !hasTool("javac") || !hasTool("java") {
+		t.Skip("no JDK (javac/java)")
+	}
+	sources := map[string]string{
+		"Base14.java": `public class Base14 {
+  public String m(Object o) { return "B.obj "; }
+  public String m(String s) { return "B.str "; }
+  public String k(Object o) { return "B.k "; }
+}
+`,
+		"Sub14.java": "public class Sub14 extends Base14 {}\n",
+		"Gen14.java": `public class Gen14<T> {
+  public String put(T t) { return "G.t "; }
+  public String put(CharSequence c) { return "G.c "; }
+}
+`,
+		"Sb14.java": "public class Sb14 extends Gen14<StringBuilder> {}\n",
+		"Gen15.java": `public class Gen15<T> {
+  public String put(T t) { return "G15.t "; }
+  public String put(String s) { return "G15.str "; }
+}
+`,
+		"Ov14.java":   "public class Ov14 extends Gen15<Object> { public String put(Object o) { return \"Ov.obj \"; } }\n",
+		"BaseW.java":  "public class BaseW { public String w(String s) { return \"BW.str \"; } }\n",
+		"Up14.java":   "public class Up14 { public Up14() {} public Up14(String s) {} }\n",
+		"Ctor14.java": "public class Ctor14 extends Up14 { public Ctor14(Object o) {} }\n",
+		"Def14.java": `public interface Def14 {
+  default String d(Object o) { return "D.obj "; }
+  default String d(String s) { return "D.str "; }
+}
+`,
+		"Use14.java": `public class Use14 {
+  static class N extends Base14 {}
+  static class N2 extends Base14 { public String m(Object o) { return "N2.obj "; } }
+  static class N3 extends Base14 { public String k(String s) { return "N3.k "; } }
+  static class Im implements Def14 {}
+  static class W<T> extends BaseW { public String w(T t) { return "W.t "; } }
+  @SuppressWarnings({"rawtypes", "unchecked"})
+  public static void main(String[] a) {
+    StringBuilder sb = new StringBuilder();
+    System.out.println(new N().m((Object) "y") + new N2().m((Object) "z") + new Sub14().m((Object) "w")
+        + new N3().k((Object) "v") + new Im().d((Object) "q") + new Sb14().put(sb)
+        + new Sb14().put((CharSequence) sb) + new Ov14().put((Object) "s") + new W().w((Object) "x")
+        + new Ctor14("c").getClass().getName());
+  }
+}
+`,
+	}
+	classes, _ := decompileProgram(t, sources)
+	at := filepath.Join(classes, "Use14.class")
+	text, err := DecompileWith(readFile(t, at), SiblingsBeside(at, "Use14"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, text, "new Use14.N().m((Object) ", "new Use14.N2().m((Object) ", "new Sub14().m((Object) ",
+		"new Use14.N3().k((Object) ", "new Use14.Im().d((Object) ", "new Sb14().put((CharSequence) ",
+		"new Ov14().put((Object) ", "new Use14.W().w((Object) ")
+	wantNoText(t, text, "new Ctor14((Object) ")
+	again := filepath.Join(t.TempDir(), "again")
+	compileWithJavacOn(t, again, "Use14", text, classes)
+	if actual, expected := runJava(t, again+string(os.PathListSeparator)+classes, "Use14"), runJava(t, classes, "Use14"); actual != expected {
+		t.Errorf("the decompiled program runs differently: %q vs %q", actual, expected)
+	}
+}
+
 // What tells a raw value from one with type arguments, decompiled on its own
 // against classes read beside: a member owner inherits (javac names the
 // receiver's type as the owner), one with a generic `throws`, an instance

@@ -1518,53 +1518,55 @@ not have written either. An argument to a method of a class read beside this
 one is cast the same where the called method's signature gives no parameter
 a type variable (`overloadedBeside`; not its private overloads, which the
 call does not see): against one, the cast to its erased parameter may not
-compile (`Box<Integer>.put((Object) x)`). The cast names the parameter's
-type arguments (`(List<String>) l`): cast raw, the method takes the argument
-by unchecked conversion only, javac erases its result, and a call on that
-binds another way, or two overloads become ambiguous. A value goes through
-the raw type first (`(Collection<String>) (Collection) List.of()`), as a
-cast types it on its own, not by the parameter. The cast is raw where the
-parameter names a class this class may not name, also one nested in a
-parameterized one (`Api<String>.Priv`, which `signatureClasses` names
-`Api$Priv`), and where the value is a call or a field the siblings read
-declared of a generic class without type arguments (`ArrayList raw()`,
-`expr.Raw`, also one the owner javac names inherits, `Sub.raw()`): source
-passed it by unchecked conversion, and javac erased the call's result, which
-a cast with type arguments would not (`String.valueOf(g(raw()).get(0))`
-takes `valueOf(Object)`, not `valueOf(char[])`). A member javac added has no
-Signature to tell, and is taken to have type arguments (a captured `val$x`,
-`this$0`, a bridge that makes a method public). Which classes are generic
-the siblings say, or the JDK's table (`ArrayList<`). A class the file names
-nowhere else is imported all the same (`ClassFile.castSignatures`): a
-qualified `java.lang.Integer` in the text would keep `withSimpleNames` from
-every `java` import. Which of them are member classes the class declaring
-the method says (`learnNesting`, below). An overload
-whose signature gives the parameter a type variable of its class counts even
-where it is wider, erased: `put(T)` of a `Bag<StringBuilder>` is narrower
-than `put(CharSequence)`. Not one in a type argument (`Collection<T>` is
-never below `List<String>`) or the method's own, which is inferred from the
-argument, unless one of the class's bounds it (`<X extends T>`); javac's
-signature of an inner class's constructor leaves out the outer instance in
-front (`signatureParameter`). The file's own classes are written erased with
-raw receivers, where a type variable narrows nothing. Of a library's methods
-the overloads are not known. Still open: overloads split between a class and
-its superclass in another file, also the ones a subclass inherits that the
-call names as its owner (`new Sb().put(..)` of a `Base<T>`'s `put(T)` and
-`put(CharSequence)`), a lambda or method reference passed beside an overload
-of another functional interface, a field typed by a type variable read
-through a call, a variable that has held only null retyped to an array after
-a call took it (`m(var1)` of a `String[] var1` beside `m(Object)`), and a
-raw value source the siblings do not tell (a variable, a library's call) or
-this does not read (a call on a raw receiver, `raw.f()` of an
-`ArrayList<T> f()`, a conditional, a field read through an `access$000`, a
-raw `Outer.Inner` of a generic `Outer`), which the cast with type arguments
-takes as if source had not passed it by unchecked conversion; a generic call
-javac follows with a `checkcast` (`s(id(l))`), which is of the parameter's
-raw type and gets no cast; a cast
-to a protected class that a class nested in a subclass, decompiled on its
-own, may no longer write, which it then leaves out. Decompiled whole, the
-classes beside are written erased, and a call of their `put(T)` then binds
-`put(CharSequence)`; decompiled alone, it binds as source did.
+compile (`Box<Integer>.put((Object) x)`). The overloads are those of the
+owner javac names, the receiver's type, and of every class above it, this
+file's or one beside, as an inherited method is a candidate as much as one
+declared (`new N().m((Object) x)` of an `N extends Base` beside
+`Base.m(String)`); the called method is the one the class nearest the owner
+declares, and a class this file writes, erased, takes no type variable. The
+cast names the parameter's type arguments (`(List<String>) l`): cast raw, the
+method takes the argument by unchecked conversion only, javac erases its
+result, and a call on that binds another way, or two overloads become
+ambiguous. A value goes through the raw type first (`(Collection<String>)
+(Collection) List.of()`), as a cast types it on its own, not by the parameter.
+The cast is raw where the parameter names a class this class may not name,
+also one nested in a parameterized one (`Api<String>.Priv`, which
+`signatureClasses` names `Api$Priv`), and where the value is a call or a field
+the siblings read declared of a generic class without type arguments
+(`ArrayList raw()`, `expr.Raw`, also one the owner javac names inherits,
+`Sub.raw()`): source passed it by unchecked conversion, and javac erased the
+call's result, which a cast with type arguments would not
+(`String.valueOf(g(raw()).get(0))` takes `valueOf(Object)`, not
+`valueOf(char[])`). A member javac added has no Signature to tell, and is
+taken to have type arguments (a captured `val$x`, `this$0`, a bridge that
+makes a method public). Which classes are generic the siblings say, or the
+JDK's table (`ArrayList<`). A class the file names nowhere else is imported
+all the same (`ClassFile.castSignatures`): a qualified `java.lang.Integer` in
+the text would keep `withSimpleNames` from every `java` import. Which of them
+are member classes the class declaring the method says (`learnNesting`,
+below). An overload whose signature gives the parameter a type variable of its
+class counts even where it is wider, erased: `put(T)` of a
+`Bag<StringBuilder>` is narrower than `put(CharSequence)`. Not one in a type
+argument (`Collection<T>` is never below `List<String>`) or the method's own,
+which is inferred from the argument, unless one of the class's bounds it (`<X
+extends T>`); javac's signature of an inner class's constructor leaves out the
+outer instance in front (`signatureParameter`). The file's own classes are
+written erased with raw receivers, where a type variable narrows nothing. Of a
+library's methods the overloads are not known. Still open: a lambda or method
+reference passed beside an overload of another functional interface, a field
+typed by a type variable read through a call, a variable that has held only
+null retyped to an array after a call took it (`m(var1)` of a `String[] var1`
+beside `m(Object)`), and a raw value source the siblings do not tell (a
+variable, a library's call) or this does not read (a call on a raw receiver,
+`raw.f()` of an `ArrayList<T> f()`, a conditional, a field read through an
+`access$000`, a raw `Outer.Inner` of a generic `Outer`), which the cast with
+type arguments takes as if source had not passed it by unchecked conversion; a
+generic call javac follows with a `checkcast` (`s(id(l))`), which is of the
+parameter's raw type and gets no cast; a cast to a protected class that a
+class nested in a subclass, decompiled on its own, may no longer write, which
+it then leaves out. Decompiled whole, the classes beside are written erased,
+and a call of their `put(T)` then binds `put(CharSequence)`; decompiled alone,
+it binds as source did.
 
 javac names the type of the instance source wrote as a member's owner, and a
 package-private member is none of a subclass in another package, which may
@@ -1594,24 +1596,24 @@ a file has lost them, one whose name ends in a `$` and digits and whose own
 file keeps an EnclosingMethod (a top-level `Made$1` is none). A member the
 class inherits or overrides binds the same through that type and is read as it
 is (`r.run()`), with its arguments cast where an overload of the name above it
-in a class this file writes could take them (`o.m((Object) "x")` beside
-`m(String)`): the overloads such a class declares count for an anonymous or a
-local class's methods too, though not for its constructor, which javac writes,
-the captures after what source passed (the superclass constructor's arguments,
-a local class's own parameters). One it declares apart (`bindsApart`) is read
-through a cast to the binary name that does not compile, rather than silently
-through that type: a field, a method that overrides none above it, and one
-beside an overload above it that the call may take instead (`overloadTakes`:
-one of as many parameters, or a varargs one of as many or fewer before its
-array, each related to the call's; not a private one, nor a package-private
-one of another package), also where a supertype is the JDK's, which is
-otherwise taken to have the method a public or protected one overrides. An
-override of a generic method counts as apart too: a whole program decompiled
-at once writes that method erased, and the override is none there. Still open:
-a `var` declared by `-g` as the anonymous type, which does not compile; a
-public method of the class beside an overload of the name only a JDK supertype
-has, taken to override it; an overload above it wider only erased (`read(T)`
-of a `G<String>` beside a JDK `read(byte[])`), taken to take the call, which
+could take them (`o.m((Object) "x")` beside `m(String)`): the overloads a
+class above declares count for an anonymous or a local class's methods too,
+though not for its constructor, which javac writes, the captures after what
+source passed (the superclass constructor's arguments, a local class's own
+parameters). One it declares apart (`bindsApart`) is read through a cast to
+the binary name that does not compile, rather than silently through that type:
+a field, a method that overrides none above it, and one beside an overload
+above it that the call may take instead (`overloadTakes`: one of as many
+parameters, or a varargs one of as many or fewer before its array, each
+related to the call's; not a private one, nor a package-private one of another
+package), also where a supertype is the JDK's, which is otherwise taken to
+have the method a public or protected one overrides. An override of a generic
+method counts as apart too: a whole program decompiled at once writes that
+method erased, and the override is none there. Still open: a `var` declared by
+`-g` as the anonymous type, which does not compile; a public method of the
+class beside an overload of the name only a JDK supertype has, taken to
+override it; an overload above it wider only erased (`read(T)` of a
+`G<String>` beside a JDK `read(byte[])`), taken to take the call, which
 then does not compile; parameters only an interface relates (a class below
 both may implement it), taken as unrelated; the arguments of an anonymous
 class's `new`, which go to the superclass's constructor and get no cast an
