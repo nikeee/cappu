@@ -86,12 +86,13 @@ type jdkClassNames struct {
 
 // releaseOf is the release a class the table lists in `in` is read as of
 // for a class file of release: that one where the class is in it; else the
-// newest before it, as for a library's `javax.xml.bind` after 10, which has
-// the API of the JDK's last one; else, for a class the JDK gained after it,
-// which a class file compiled without --release names, the newest, as the
-// JDK that compiled it had the class, if not always its newest API, and a
-// recompile against a JDK that has it reads that JDK's. One compiled against
-// a library that has the class is read so too, which is a guess there.
+// newest before it, as for a library's `javax.xml.bind` after 10, which
+// mostly has the API of the JDK's last one (jaxb-api 2.2.12 has 8's); else,
+// for a class the JDK gained after it, which a class file compiled without
+// --release names, the newest, as the JDK that compiled it had the class,
+// if not always its newest API, and a recompile against a JDK that has it
+// reads that JDK's. One compiled against a library that has the class is
+// read so too, which is a guess there.
 func releaseOf(in []int, release int) int {
 	if inReleases(in, release) {
 		return release
