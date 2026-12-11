@@ -1568,8 +1568,11 @@ but one another of them overrides (`J extends I`), raw only where all are.
 Through a supertype a class names raw (`implements G`, `extends Outer.In` of a
 generic `Outer`), and one above that, a member not static of a class javac
 takes as parameterized is erased (`Types.memberType`): one with type
-parameters, or an inner class, not static, of one (`In` above an `Outer.B`
-named raw), as its InnerClasses tell. Not one the access does not reach: one
+parameters, or an inner class, not static, of a class javac takes as
+parameterized (`In` above an `Outer.B` named raw, also two deep), as its
+InnerClasses tell; so does a raw receiver of it, but not a `new` of an inner
+class, whose outer instance gives the type arguments (`o.new In(..)`). Not one
+the access does not reach: one
 static where the access is not, or the other way, a private one above the
 owner, an interface's static method, a package-private one where a class below
 it is of another package, which does not inherit it, or of another package
@@ -1601,7 +1604,8 @@ that has held only null retyped to an array after a call took it (`m(var1)` of
 a `String[] var1` beside `m(Object)`), and a raw value source the siblings do
 not tell (a variable, a library's call) or this does not read (a call on a raw
 receiver, `raw.f()` of an `ArrayList<T> f()`, a conditional, a field read
-through an `access$000`, a raw `Outer.Inner` of a generic `Outer`, a captured
+through an `access$000`, a raw `Outer.Inner` of an `Outer` the siblings do not
+read, taken as not generic, a captured
 raw variable, a member above a class the siblings do not read in the middle of
 the chain), which the cast with type arguments takes as if source had not
 passed it by unchecked conversion; a parameter that names a protected class of

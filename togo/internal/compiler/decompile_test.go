@@ -2977,13 +2977,17 @@ public class Api16<T> {
 // b.Oi18's Pi18 F, not static), and a class of the JDK's in the chain
 // declares none (Oj18's Random). A member of an inner class of a generic
 // class is erased through a raw class below it (Outn18's In through On18's
-// B, two deep, and through Oni18's In named raw), not one of a static nested
-// class (Sn through Ons18's Bs); javac's lookup of a field stops also at one
-// of another type (Sw18's int F) and does not go on to the interfaces of the
-// class it stops at (X18's Jx18), a synthetic field (E18's $VALUES) and a
-// method of another descriptor (Bk18's o(int)) stop nothing, and `super.o()`
-// reaches the class above. A value only a raw type takes is passed where the
-// member is raw.
+// B, two deep, and through Oni18's In named raw, In's In2 through Oo18), not
+// one of a static nested class (Sn through Ons18's Bs) but of its own type
+// parameters (Ong18's Bg); a raw value of an inner class below the
+// parameter's is cast raw (Hn18's Sub2 and In3's Sub3 for Apn18's
+// Outn18<String>.In), and a raw receiver of one erases its overloads (put(T)
+// of `in`, beside put(CharSequence)); javac's lookup of a field stops also
+// at one of another type (Sw18's int F) and does not go on to the interfaces
+// of the class it stops at (X18's Jx18), a synthetic field (E18's $VALUES)
+// and a method of another descriptor (Bk18's o(int)) stop nothing, and
+// `super.o()` reaches the class above. A value only a raw type takes is
+// passed where the member is raw.
 func TestDecompileTellsARawSourceAsJavacReachesIt(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
@@ -3040,8 +3044,25 @@ public class Api18<T> {
 		"Ii18.java":  "package b;\npublic interface Ii18 { " + typed + " F = " + nt + "; }\n",
 		"Oi18.java":  "package b;\npublic class Oi18 extends a.Pi18 implements Ii18 {}\n",
 		"Outn18.java": "public class Outn18<T> {\n  public class In { public " + typed + " f() { return " + nt + "; } public " + typed + " g = " + nt +
-			"; }\n  public class Mid extends In {}\n  public class B<U> extends Mid {}\n  public static class Sn { public " + typed + " f() { return " + nt +
-			"; } }\n  public static class Bs<U> extends Sn {}\n}\n",
+			"; public String put(T t) { return \"T\"; } public String put(CharSequence c) { return \"C\"; }\n" +
+			"    public class In2 { public " + typed + " f() { return " + nt + "; } } }\n" +
+			"  public class Mid extends In {}\n  public class B<U> extends Mid {}\n  public static class Sn { public " + typed + " f() { return " + nt +
+			"; } }\n  public static class Bs<U> extends Sn {}\n  public static class Bg<U> { public " + typed + " f() { return " + nt + "; } }\n" +
+			"  public class Sub2 extends In {}\n  public class In3 { public class Sub3 extends In {} }\n}\n",
+		"Oo18.java":  "@SuppressWarnings(\"rawtypes\") public class Oo18 extends Outn18.In.In2 { public Oo18(Outn18.In i) { i.super(); } }\n",
+		"Ong18.java": "@SuppressWarnings(\"rawtypes\") public class Ong18 extends Outn18.Bg {}\n",
+		"Hn18.java": `@SuppressWarnings("rawtypes") public class Hn18 {
+  public static Outn18.Sub2 make() { return new Outn18<String>().new Sub2(); }
+  public static Outn18.Sub2 F = new Outn18<String>().new Sub2();
+  public static Outn18.In3.Sub3 deep() { return new Outn18<String>().new In3().new Sub3(); }
+}
+`,
+		"Apn18.java": `public class Apn18<T> {
+  public z.Bag18<StringBuilder> m(Outn18<String>.In l) { return new z.Bag18<>(); }
+  public String m(T t) { return "t"; }
+  public static Apn18<Integer> make() { return new Apn18<>(); }
+}
+`,
 		"Ons18.java": "@SuppressWarnings(\"rawtypes\") public class Ons18 extends Outn18.Bs {}\n",
 		"Oni18.java": "@SuppressWarnings(\"rawtypes\") public class Oni18 extends Outn18.In { public Oni18(Outn18 o) { o.super(); } }\n",
 		"On18.java":  "@SuppressWarnings(\"rawtypes\") public class On18 extends Outn18.B { public On18(Outn18 o) { o.super(); } }\n",
@@ -3086,15 +3107,19 @@ public class Use18 {
 		"Usen18.java": `import z.*;
 public class Usen18 extends Ak18 {
   @SuppressWarnings("rawtypes") public java.util.ArrayList o() { return null; }
-  @SuppressWarnings("unchecked")
+  @SuppressWarnings({"rawtypes", "unchecked"})
   String go() {
     Object o = Integer.valueOf(1);
     StringBuilder sb = new StringBuilder();
     On18 on = new On18(new Outn18<String>());
+    Outn18.In in = new Outn18<String>().new In();
     return Api18.make().m(on.f()).put(o) + Api18.make().m(on.g).put(o) + Api18.make().m(Ow18.F).put(sb)
         + Api18.make().m(Ox18.F).put(o) + Api18.make().m(E18.$VALUES).put(o) + Api18.make().m(new Ok18().o()).put(o)
         + Api18.make().m(super.o()).put(o) + Api18.make().m(new Ons18().f()).put(sb)
-        + Api18.make().m(new Oni18(new Outn18<String>()).f()).put(o);
+        + Api18.make().m(new Oni18(new Outn18<String>()).f()).put(o)
+        + Api18.make().m(new Oo18(new Outn18<String>().new In()).f()).put(o) + Api18.make().m(new Ong18().f()).put(o)
+        + Apn18.make().m(Hn18.make()).put(o) + Apn18.make().m(Hn18.F).put(o) + Apn18.make().m(Hn18.deep()).put(o)
+        + in.put(sb) + in.put((Object) sb);
   }
 }
 `,
@@ -3160,7 +3185,10 @@ public class Usea18 {
 			" + Api18.make().m((List<String>) (List) Ow18.F).put(var2) + Api18.make().m((List) Ox18.F).put(var1)" +
 			" + Api18.make().m((List) E18.$VALUES).put(var1) + Api18.make().m((List) new Ok18().o()).put(var1)" +
 			" + Api18.make().m((List) super.o()).put(var1) + Api18.make().m((List<String>) (List) new Ons18().f())" +
-			".put(var2) + Api18.make().m((List) new Oni18(new Outn18()).f())"},
+			".put(var2) + Api18.make().m((List) new Oni18(new Outn18()).f()).put(var1)" +
+			" + Api18.make().m((List) new Oo18(new Outn18().new In()).f()).put(var1) + Api18.make().m((List) new Ong18().f())" +
+			".put(var1) + Apn18.make().m((Outn18.In) Hn18.make()).put(var1) + Apn18.make().m((Outn18.In) Hn18.F).put(var1)" +
+			" + Apn18.make().m((Outn18.In) Hn18.deep()).put(var1) + var4.put(var2) + var4.put((Object) var2)"},
 	} {
 		at := filepath.Join(classes, filepath.FromSlash(caller.binary)+".class")
 		beside := SiblingsBeside(at, caller.binary)

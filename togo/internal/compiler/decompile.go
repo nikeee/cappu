@@ -4689,16 +4689,18 @@ func skipSignatureType(signature string, at int) int {
 // writes, erased, nor of one above it but an anonymous class, which names its
 // superclass's type arguments, nor of owner where raw says the text names it
 // raw (a `new` of it, a variable, a raw value source, a constructor:
-// callArguments). Of an anonymous class's `new`, which names the type
-// arguments of its superclass (arguments, of each type variable the erasure of
-// a class or an array it is given), an overload's type variable takes what
-// they say (`new GenC<StringBuilder>((CharSequence) sb) {}` beside GenC(T)),
-// but of a class this file writes, and counts as its erasure too, which the
-// program written whole writes for it. The cast names the parameter's type
-// arguments where it has some (generic): cast to a raw `List`, the argument
-// would take the method by unchecked conversion only, whose result javac then
-// erases, and overloads of the result bind another way (`m((List)
-// l).put(sb)`). Not where it names a class this class may not name
+// callArguments), also an inner class of a parameterized one
+// (`parameterized`), but a constructor's, whose outer instance gives the type
+// arguments (`o.new In(..)`). Of an anonymous class's `new`, which names the
+// type arguments of its superclass (arguments, of each type variable the
+// erasure of a class or an array it is given), an overload's type variable
+// takes what they say (`new GenC<StringBuilder>((CharSequence) sb) {}` beside
+// GenC(T)), but of a class this file writes, and counts as its erasure too,
+// which the program written whole writes for it. The cast names the
+// parameter's type arguments where it has some (generic): cast to a raw
+// `List`, the argument would take the method by unchecked conversion only,
+// whose result javac then erases, and overloads of the result bind another way
+// (`m((List) l).put(sb)`). Not where it names a class this class may not name
 // (`Api<String>.Priv`, a private class nested in a parameterized one): there
 // the cast is raw. The file imports the classes it names
 // (ClassFile.castSignatures), and learns which of them are member classes from
@@ -4734,7 +4736,8 @@ func (d *bodyDecompiler) overloadedBeside(owner string, raw bool, arguments map[
 		written := d.writtenHere(class)
 		inherited := len(packages) == 0 || len(packages) == 1 && packages[packageOf(class)]
 		packages[packageOf(class)] = true
-		if class == owner && raw && strings.HasPrefix(SignatureOf(declaring.Attributes, declaring.Pool), "<") {
+		if class == owner && raw && (strings.HasPrefix(SignatureOf(declaring.Attributes, declaring.Pool), "<") ||
+			name != "<init>" && d.parameterized(class)) {
 			erased[class] = true
 		}
 		for _, one := range declaring.Methods {
@@ -5033,9 +5036,37 @@ func (d *bodyDecompiler) innerOfGeneric(dotted string) bool {
 	return false
 }
 
+// parameterized is javac's isParameterized of a class this file or the
+// siblings read, which a raw type of it erases the members of: the class has
+// type parameters, or is an inner class, not static, of one javac takes as
+// parameterized, as its own InnerClasses tell; of another, the JDK's table
+// says. An inner class of a class neither tells is taken as not
+// parameterized.
+func (d *bodyDecompiler) parameterized(class string) bool {
+	for range 64 {
+		one, ok := d.classFile, class == d.classFile.ThisClass
+		if !ok {
+			one, ok = SiblingClass(d.classFile.Siblings, class)
+		}
+		if !ok {
+			return jdkNames()[class].generic
+		}
+		if strings.HasPrefix(SignatureOf(one.Attributes, one.Pool), "<") {
+			return true
+		}
+		outer := innerClasses(one)[class].outer
+		if outer == "" || InnerClassFlags(one)[class]&accStatic != 0 {
+			return false
+		}
+		class = outer
+	}
+	return false
+}
+
 // rawSource reports whether the method or field of owner, as the siblings
 // read it, is declared of a class with type parameters, or an inner class of
-// one (generic), without type arguments (`ArrayList raw()`), not of one that
+// one (parameterized), without type arguments (`ArrayList raw()`), not of one
+// that
 // has some, a type variable or a class without type parameters. javac names
 // the type of the receiver as the owner, so the member may be one owner
 // inherits, which the classes above it declare: the first a class of owner's
@@ -5093,32 +5124,12 @@ func (d *bodyDecompiler) rawSource(owner, name, descriptor string, static bool) 
 		}
 		return members[at], true, named
 	}
-	// generic is javac's isParameterized of the class named raw, which erases
-	// its members: the class has type parameters, or is an inner class, not
-	// static, of one that has, as its own InnerClasses tell.
-	generic := func(class string) bool {
-		for range 64 {
-			one, ok := read(class)
-			if !ok {
-				return jdkNames()[class].generic
-			}
-			if strings.HasPrefix(SignatureOf(one.Attributes, one.Pool), "<") {
-				return true
-			}
-			outer := innerClasses(one)[class].outer
-			if outer == "" || InnerClassFlags(one)[class]&accStatic != 0 {
-				return false
-			}
-			class = outer
-		}
-		return false
-	}
 	erased := map[string]bool{}
 	erase := func(class string, one *ClassFile) {
 		all, _ := supertypeSignatures(one)
 		for _, supertype := range all {
 			if above, ok := classSignatureErasure(supertype); ok &&
-				(erased[class] || !strings.Contains(supertype, "<") && generic(above)) {
+				(erased[class] || !strings.Contains(supertype, "<") && d.parameterized(above)) {
 				erased[above] = true
 			}
 		}
@@ -5126,14 +5137,14 @@ func (d *bodyDecompiler) rawSource(owner, name, descriptor string, static bool) 
 	raw := func(class string, one *ClassFile, member Member) bool {
 		typ := descriptor[strings.LastIndexByte(descriptor, ')')+1:]
 		if signature := SignatureOf(member.Attributes, one.Pool); signature != "" &&
-			(!erased[class] || member.Flags&accStatic != 0 || !generic(class)) {
+			(!erased[class] || member.Flags&accStatic != 0 || !d.parameterized(class)) {
 			signature, _, _ = strings.Cut(signature, "^")
 			typ = signature[strings.LastIndexByte(signature, ')')+1:]
 		}
 		if !strings.HasPrefix(typ, "L") || strings.Contains(typ, "<") {
 			return false
 		}
-		return generic(typ[1 : len(typ)-1])
+		return d.parameterized(typ[1 : len(typ)-1])
 	}
 	type candidate struct {
 		class  string
