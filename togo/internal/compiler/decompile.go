@@ -4759,7 +4759,16 @@ func (d *bodyDecompiler) overloadedBeside(owner string, raw bool, arguments map[
 					continue
 				}
 				found, called = true, !takesTypeVariable(signature)
-				if param, _ := signatureParameter(signature, at, len(params)); strings.Contains(param, "<") &&
+				// An anonymous class's `new` names its superclass's type
+				// arguments, and the cast the parameter's, where they name no
+				// type variable: a raw one may take another overload as well.
+				typed := signature
+				if own := SignatureOf(one.Attributes, declaring.Pool); arguments != nil && !written {
+					if param, _ := signatureParameter(own, at, len(params)); !takesTypeVariable("(" + param + ")V") {
+						typed = own
+					}
+				}
+				if param, _ := signatureParameter(typed, at, len(params)); strings.Contains(param, "<") &&
 					!slices.ContainsFunc(signatureClasses(param), func(class string) bool { return !d.accessible(class) }) {
 					d.learnNesting(declaring, param)
 					generic, _, _ = fieldTypeSignature(param, 0, d.scope())
@@ -4956,20 +4965,38 @@ func (d *bodyDecompiler) internalOf(dotted string) string {
 }
 
 // writtenHere reports whether this file writes the class: the one at its top,
-// or one nested in it, as each class's own InnerClasses or EnclosingMethod
-// tells, not a top-level class whose name has a `$` (`Use$Gen` beside
-// `Use`).
+// or one nested in it, as the class's own InnerClasses or EnclosingMethod
+// tells, or the InnerClasses of the class it is named for, which writes it
+// where it lists it (NestedClasses, construct), whatever its own file says;
+// not a top-level class whose name has a `$` (`Use$Gen` beside `Use`). A
+// nested class decompiled on its own is at the top of its file, and writes
+// none around it.
 func (d *bodyDecompiler) writtenHere(class string) bool {
-	top := func(class string) string {
-		for range 64 {
-			if nested, _ := d.classFile.nestedClass(class); !nested || enclosingOf(class) == "" {
-				break
-			}
-			class = enclosingOf(class)
-		}
-		return class
+	root := d.classFile
+	for root.around != nil {
+		root = root.around
 	}
-	return top(class) == top(d.classFile.ThisClass)
+	for range 64 {
+		enclosing := enclosingOf(class)
+		if class == root.ThisClass || enclosing == "" {
+			return class == root.ThisClass
+		}
+		nested, _ := d.classFile.nestedClass(class)
+		if !nested {
+			read, ok := d.classFile, enclosing == d.classFile.ThisClass
+			if !ok {
+				read, ok = SiblingClass(d.classFile.Siblings, enclosing)
+			}
+			if ok {
+				_, nested = InnerClassFlags(read)[class]
+			}
+		}
+		if !nested {
+			return false
+		}
+		class = enclosing
+	}
+	return false
 }
 
 // inThisFile reports whether owner, a class this file writes, declares a

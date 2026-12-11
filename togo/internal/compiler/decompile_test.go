@@ -2374,7 +2374,9 @@ func TestDecompileTakesNoTypeArgumentOfAnOuterClass(t *testing.T) {
 // whose type variable the `new` of an anonymous class gives an argument takes
 // what its erasure takes (GenB18(T) of a GenB18<T extends CharSequence> is
 // GenB18(CharSequence)): the cast stays for it, and is right beside the
-// class read too.
+// class read too. It names the parameter's type arguments, as the `new`
+// names the superclass's: raw, the argument would take GenR19(List<String>)
+// and GenR19(Collection<Integer>) both, ambiguous.
 func TestDecompileCastsAnAnonymousNewForTheErasureOfAnOverload(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
@@ -2388,12 +2390,31 @@ func TestDecompileCastsAnAnonymousNewForTheErasureOfAnOverload(t *testing.T) {
 `,
 		"UseB18.java": `public class UseB18 {
   static String go(StringBuilder sb) { return new GenB18<String>((Object) sb) {}.s + new GenB18<StringBuilder>(sb) {}.s; }
-  public static void main(String[] a) { System.out.println(go(new StringBuilder())); }
+  static String raw() {
+    return new GenR19<java.util.Vector<String>>(HoldR19.l) {}.s + new GenR19<java.util.Vector<String>>(HoldR19.n) {}.s
+      + new GenR19<java.util.Vector<String>>(HoldR19.v) {}.s;
+  }
+  public static void main(String[] a) { System.out.println(go(new StringBuilder()) + raw()); }
+}
+`,
+		"GenR19.java": `public class GenR19<T extends java.util.RandomAccess> {
+  public final String s;
+  public GenR19(T t) { s = "R.t "; }
+  public GenR19(java.util.List<String> l) { s = "R.list "; }
+  public GenR19(java.util.Collection<Integer> c) { s = "R.coll "; }
+  public GenR19(java.util.Set<T> v) { s = "R.set "; }
+}
+`,
+		"HoldR19.java": `public class HoldR19 {
+  public static java.util.ArrayList<String> l = new java.util.ArrayList<>();
+  public static java.util.ArrayList<Integer> n = new java.util.ArrayList<>();
+  public static java.util.HashSet<java.util.Vector<String>> v = new java.util.HashSet<>();
 }
 `,
 	}
 	classes, decompiled := decompileProgram(t, sources)
-	wantText(t, decompiled["UseB18"], "new GenB18<String>((Object) arg0) {", "new GenB18<StringBuilder>(arg0) {")
+	wantText(t, decompiled["UseB18"], "new GenB18<String>((Object) arg0) {", "new GenB18<StringBuilder>(arg0) {",
+		"new GenR19<Vector<String>>((List<String>) ", "new GenR19<Vector<String>>((Collection<Integer>) ")
 	expected := runJava(t, classes, "UseB18")
 	alone := filepath.Join(t.TempDir(), "alone")
 	compileWithJavacOn(t, alone, "UseB18", decompiled["UseB18"], classes)
@@ -2412,6 +2433,130 @@ func TestDecompileCastsAnAnonymousNewForTheErasureOfAnOverload(t *testing.T) {
 	compileDir(t, whole)
 	if actual := runJava(t, whole, "UseB18"); actual != expected {
 		t.Errorf("the decompiled program runs differently: %q vs %q", actual, expected)
+	}
+}
+
+// A nested class whose own file lost its InnerClasses and EnclosingMethod is
+// written all the same in the file of the class it is named for, where that
+// class's InnerClasses lists it: its private overloads are seen, and its
+// type variables erased, as of a class written here (Wo19$1's `priv`,
+// `ipriv` and `m(T)`, Wo19$In's private `m`, Wo19$G's `G(U)`). A nested class
+// decompiled on its own is at the top of its file, and writes no class
+// around it: Sn19's G is generic there.
+func TestDecompileWritesANestedClassItsOuterClassLists(t *testing.T) {
+	if !hasTool("javac") || !hasTool("java") {
+		t.Skip("no JDK (javac/java)")
+	}
+	classes, _ := decompileProgram(t, map[string]string{"Wo19.java": `public class Wo19<T> {
+  private static String priv(Object o) { return "obj "; }
+  private static String priv(String s) { return "str "; }
+  private String ipriv(Object o) { return "iobj "; }
+  private String ipriv(CharSequence s) { return "ics "; }
+  String m(T t) { return "t "; }
+  String m(String s) { return "s "; }
+  static class In {
+    private String m(Object o) { return "obj "; }
+    private String m(String s) { return "str "; }
+  }
+  public static class G<U> {
+    public final String s;
+    public G(U u) { s = "G.u "; }
+    public G(CharSequence c) { s = "G.c "; }
+  }
+  @SuppressWarnings("unchecked")
+  String go(String s) {
+    return new Object() { public String toString() { return priv((Object) s) + ipriv((Object) s) + m((T) "x") + m("y"); } }
+      + new In().m((Object) s) + new G<StringBuilder>((CharSequence) new StringBuilder()) { }.s
+      + new G<StringBuilder>(new StringBuilder()) { }.s;
+  }
+  public static void main(String[] a) { System.out.println(new Wo19<Integer>().go("x")); }
+}
+`, "Sn19.java": `public class Sn19 {
+  public static class G<T> {
+    public final String s;
+    public G(T t) { s = "G.t "; }
+    public G(CharSequence c) { s = "G.c "; }
+  }
+  public static class In { public static String go(StringBuilder sb) { return new G<StringBuilder>((CharSequence) sb) { }.s; } }
+  public static void main(String[] a) { System.out.println(In.go(new StringBuilder())); }
+}
+`})
+	expected := runJava(t, classes, "Wo19")
+	for name, attributes := range map[string][]string{"Wo19$1": {"InnerClasses", "EnclosingMethod"}, "Wo19$In": {"InnerClasses"}, "Wo19$G": {"InnerClasses"}} {
+		at := filepath.Join(classes, name+".class")
+		b := readFile(t, at)
+		for _, attribute := range attributes {
+			stripped := bytes.Replace(b, []byte(attribute), []byte(attribute[:len(attribute)-1]+"z"), 1)
+			if bytes.Equal(stripped, b) {
+				t.Fatalf("%s has no %s", name, attribute)
+			}
+			b = stripped
+		}
+		if err := os.WriteFile(at, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := filepath.Join(classes, "Wo19.class")
+	text, err := DecompileWith(readFile(t, at), SiblingsBeside(at, "Wo19"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, text, "priv((Object) ", "ipriv((Object) ", ".m((Object) ")
+	alone := filepath.Join(t.TempDir(), "alone")
+	compileWithJavacOn(t, alone, "Wo19", text, classes)
+	if actual := runJava(t, alone+string(os.PathListSeparator)+classes, "Wo19"); actual != expected {
+		t.Errorf("the decompiled class runs differently: %q vs %q\n%s", actual, expected, text)
+	}
+	expected = runJava(t, classes, "Sn19")
+	at = filepath.Join(classes, "Sn19$In.class")
+	text, err = DecompileWith(readFile(t, at), SiblingsBeside(at, "Sn19$In"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, text, "((CharSequence) arg0) {")
+	alone = filepath.Join(t.TempDir(), "nested")
+	compileWithJavacOn(t, alone, "Sn19$In", text, classes)
+	if actual := runJava(t, alone+string(os.PathListSeparator)+classes, "Sn19"); actual != expected {
+		t.Errorf("the class decompiled on its own runs differently: %q vs %q\n%s", actual, expected, text)
+	}
+}
+
+// A top-level class whose name has a `$` (Dg19$Gen beside Dg19) is no class
+// this file writes: a call of it takes the receiver's type arguments
+// (`m(T)` of a `Dg19$Gen<CharSequence>`), and an argument of a variable whose
+// type is only guessed is not cast for the overload's erasure.
+func TestDecompileReadsAClassWithADollarBesideAsNotWrittenHere(t *testing.T) {
+	if !hasTool("javac") || !hasTool("java") {
+		t.Skip("no JDK (javac/java)")
+	}
+	classes := t.TempDir()
+	for _, source := range [][2]string{{"Dg19$Gen", `public class Dg19$Gen<T> {
+  public String m(T t) { return "m.t "; }
+  public String m(Integer i) { return "m.i "; }
+}
+`}, {"Hold19", `public class Hold19 {
+  public static Dg19$Gen<CharSequence> g = new Dg19$Gen<>();
+}
+`}, {"Dg19", `public class Dg19 {
+  public static void main(String[] a) {
+    CharSequence x = "s" + a.length;
+    System.out.println(Hold19.g.m(x));
+  }
+}
+`}} {
+		compileWithJavacFlags(t, classes, source[0], source[1], classes, false)
+	}
+	expected := runJava(t, classes, "Dg19")
+	at := filepath.Join(classes, "Dg19.class")
+	text, err := DecompileWith(readFile(t, at), SiblingsBeside(at, "Dg19"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantNoText(t, text, "(Object)")
+	alone := filepath.Join(t.TempDir(), "alone")
+	compileWithJavacOn(t, alone, "Dg19", text, classes)
+	if actual := runJava(t, alone+string(os.PathListSeparator)+classes, "Dg19"); actual != expected {
+		t.Errorf("the decompiled class runs differently: %q vs %q\n%s", actual, expected, text)
 	}
 }
 
@@ -2446,9 +2591,11 @@ func TestDecompileTakesNoTypeArgumentOfABrokenSignature(t *testing.T) {
 			t.Fatal(err)
 		}
 		at := filepath.Join(classes, "UseC18.class")
-		if _, err := DecompileWith(readFile(t, at), SiblingsBeside(at, "UseC18")); err != nil {
+		text, err := DecompileWith(readFile(t, at), SiblingsBeside(at, "UseC18"))
+		if err != nil {
 			t.Log(err)
 		}
+		wantNoText(t, text, "(CharSequence)")
 	}
 }
 
@@ -2654,7 +2801,8 @@ func TestDecompileCastsAnArgumentWhereAnInheritedOverloadWouldTakeIt(t *testing.
 // extends Base), before nestmates with a null after the arguments where the
 // constructor is private. A long before the argument takes two slots (B3's),
 // and a file that lost its InnerClasses tells the class anonymous by its
-// name: a local class named `In$1` is no anonymous one, and a member class
+// name (an intact one tells a local class named
+// `In$1` from an anonymous one), and a member class
 // whose name does not begin with its outer class's is named as it is,
 // without crashing.
 func TestDecompileCastsAnAnonymousNewAsItsSuperCallPassesOn(t *testing.T) {

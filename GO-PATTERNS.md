@@ -1535,19 +1535,23 @@ constructor's descriptor has in: the constructor called is the one its
 {}` beside `Gen2(T, String)`), and an overload's type variable takes the
 erasure of what they say, a class or an array (`new
 GenC<StringBuilder>((CharSequence) sb) {}` beside `GenC(T)`, `new
-GenL<int[]>(list) {}`), not of a class this file writes, erased, as its
-InnerClasses or EnclosingMethod tell (`writtenHere`: a top-level `Use$Gen`
-beside `Use` is none), nor where the superclass is an inner class of a
+GenL<int[]>(list) {}`), not of a class this file writes, erased, as its own
+InnerClasses or EnclosingMethod tell, or the InnerClasses of the class it is
+named for (`writtenHere`: a top-level `Use$Gen` beside `Use` is none, nor the
+class around a nested class decompiled on its own),
+nor where the superclass is an inner class of a
 parameterized one, whose signature names the outer class's type arguments
 first, not where a type argument names one (`new GenL<Box<String>.In>(..)
 {}`). The overload counts as its erasure too, which the program written whole
 writes for it (`GenB(T)` of a `GenB<T extends CharSequence>` is
-`GenB(CharSequence)` there). Written whole, an overload whose type variable
-the `new` narrows below its erasure binds silently another way all the same
+`GenB(CharSequence)` there). Written whole, a `new` that takes an
+overload whose type variable it narrows below its
+erasure binds another one silently all the same
 (`new GenC<StringBuilder>(sb) {}` takes `GenC(CharSequence)` beside
 `GenC(Object)`): its cast would not compile beside the class read. The cast
-names the parameter's type
-arguments (`(List<String>) l`): cast raw, the method takes the argument by
+names the parameter's type arguments (`(List<String>) l`), an
+anonymous class's `new` too, where they name no type
+variable: cast raw, the method takes the argument by
 unchecked conversion only, javac erases its result, and a call on that binds
 another way, or two overloads become ambiguous. A value goes through the raw
 type first (`(Collection<String>) (Collection) List.of()`), as a cast types it
@@ -1613,7 +1617,12 @@ a library the siblings do not read, which the cast names and does not compile,
 where source needed no cast; a top-level class with a `$` the siblings do not
 read, named in a cast by a class without InnerClasses, which writes it as a
 member class (`My.Item`); a generic call javac follows with a `checkcast`
-(`s(id(l))`), which is of the parameter's raw type and gets no cast; a cast to
+(`s(id(l))`), which is of the parameter's raw type and gets no cast; a
+variable of a generic class declared raw, as without a LocalVariableTable,
+passed beside overloads that take it by unchecked conversion only and
+neither of whose parameters is below the other's
+(`GenR(Set<T>)` beside `GenR(Collection<Integer>)`, for a
+`HashSet`), which javac finds ambiguous; a cast to
 a protected class that a class nested in a subclass, decompiled on its own,
 may no longer write, which it then leaves out. Decompiled whole, the classes
 beside are written erased, and a call of their `put(T)` then binds
@@ -1753,8 +1762,8 @@ as a `String`); an anonymous class whose `super(..)` loads more than its
 parameters, javac's null and the enclosing instance it stores (`new
 In((Object) "x") {}` in an inner class `Mid` of the `O` that declares `In`,
 which reads `Mid`'s `this$0`), whose `new` is not cast, where its body is not
-refused; a local class named like an
-anonymous one (`In$1`) in a file that lost its InnerClasses, which is taken
+refused; a local class named like an anonymous one (`In$1`) in a
+file that lost its InnerClasses, which is taken
 for one; a member class whose name has a `$` and digits of its own
 (`Outer$In$1`), which a whole program leaves out of the class it is a member
 of, and which the text names by its binary name where it is static, which does
