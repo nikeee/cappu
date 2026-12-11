@@ -1712,7 +1712,9 @@ public method of the class beside an overload of the name only a JDK supertype
 has, taken to override it, which the call binds silently where no overload
 above the siblings read is one `overloadTakes` counts: none of the name
 (`print(short)` of a `PrintStream`), one of another number of parameters but a
-varargs one of fewer before its array (`print(Act, int)`), a private or
+varargs one of as many or fewer before its array, whatever its
+array takes (`print(Act, int)`; `print(String...)`
+beside `print(Integer)` is counted), a private or
 another package's package-private one, which the call does not see, and one of
 a parameter type `related` does not relate (another primitive beside a
 boolean, or a boolean beside one: `print(short)` beside `print(boolean)`; two
@@ -1725,7 +1727,9 @@ where either element type is primitive or the two are unrelated:
 `print(int[])` beside `print(Act)`, `print(long[])` or `print(String[])`); an
 interface's static method above, or a reference type beside a primitive,
 counted, which casts where source needed none (`read(byte[])` beside a static
-`read(Object)` of an interface, `write(byte[])` beside a `write(int)` above),
+`read(Object)` of an interface, `write(byte[])` beside a `write(int)` above,
+`run()` of an `Rx extends Sr, Runnable` beside
+`Sr`'s static `run()`, which overrides the JDK's),
 also a static method of the interface the text names (`accept(int)` beside a
 static `accept(long)` of an `Sk extends IntConsumer`, called as `accept(1)`),
 which counts as the JDK's interface above it is not known: without the cast,

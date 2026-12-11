@@ -1146,16 +1146,18 @@ public class Run {
 	// package, a static one, an interface's too, which is not inherited (Si's;
 	// Cn's, of the interface the text names: uncast, `accept((short) 1)` binds
 	// the JDK's `accept(int)`; Sy's above Sx and Sp's above Ps2, of the
-	// anonymous member's own descriptor), a private one of the type
+	// anonymous member's own descriptor, Sz's too, and needlessly Sr's above
+	// Rx, whose JDK interface declares `run()`), a private one of the type
 	// the text names in a class of this nest (In2's, Pi's, not In3's above
 	// In4), also of the anonymous member's descriptor (In5's, Pj's), one of an
 	// interface the siblings read (Act, which a lambda fits as well as a
 	// Runnable), or one of a reference type beside a primitive (Ps's), as the
 	// JDK's methods are not known: Ps's PrintStream takes `print((short) 5)`
-	// as `print(int)`. Not one beside overloads the call may not take: of
-	// an unrelated parameter type, of more or fewer parameters, a private one
-	// of another top-level class (Ib's of the package), a package-private one
-	// of another package.
+	// as `print(int)`; an instance javac cast to the anonymous class is not
+	// cast again (`id(new Sx() {..})`). Not one beside overloads the call may
+	// not take: of an unrelated parameter type, of more or fewer parameters, a
+	// private one of another top-level class (Ib's of the package), a
+	// package-private one of another package.
 	classes, _ = decompileProgram(t, map[string]string{"JM.java": `public class JM {
   static class C implements Comparable<C> {
     public int compareTo(C o) { return 0; }
@@ -1194,6 +1196,10 @@ public class Run {
   interface Sx extends Sy, java.util.function.IntConsumer {}
   interface Sp { static void print(short s) {} }
   static class Ps2 extends java.io.PrintStream implements Sp { Ps2() { super(System.out, true); } }
+  interface Sz extends java.util.function.IntConsumer { static void accept(short s) {} }
+  interface Sr { static void run() {} }
+  interface Rx extends Sr, Runnable {}
+  static <T> T id(T t) { return t; }
   static abstract class Bf implements Runnable { public void run() {} public String go(Act a) { a.act(); return "B"; } }
   static class Va implements Comparable<Va> { public int compareTo(Va o) { return 0; } public String m(Object a, Object... rest) { return "Va"; } }
   static class Q {}
@@ -1223,6 +1229,11 @@ public class Run {
     sx.accept((short) 1);
     var ps2 = new Ps2() { public void print(short s) {} };
     ps2.print((short) 5);
+    var sz = new Sz() { public void accept(int i) {} public void accept(short s) {} };
+    sz.accept((short) 1);
+    var rx = new Rx() { public void run() {} };
+    rx.run();
+    id(new Sx() { public void accept(int i) {} public void accept(short s) {} }).accept((short) 1);
     return in.read(new byte[2]) + va.m("y") + q.q() + c.r() + c2.p(1) + c2.s("z") + pb.read(new byte[1])
         + ct.t("x") + cu.u("x") + in2.read(Thread.currentThread()) + f.go((Runnable) () -> {}) + va3.m("a", "b", "c")
         + in4.read(Thread.currentThread()) + pi.go(Thread.currentThread()) + ib.read(Thread.currentThread())
@@ -1245,8 +1256,9 @@ public abstract class PBase extends java.io.InputStream {
 	}
 	wantText(t, text, "((JM$1) ", "((JM$2) ", "((JM$3) ", "((JM$5) ", "((JM$6) ", "((JM$7) ", "((JM$10) ",
 		"((JM$11) ", "((JM$12) ", "((JM$13) ", "((JM$14) ", "((JM$16) ",
-		"((JM$18) ", "((JM$19) ", "((JM$20) ", "((JM$21) ", "((JM$22) ", "((JM$23) ", "((JM$24) ")
-	wantNoText(t, text, "((JM$4) ", "((JM$8) ", "((JM$9) ", "((JM$15) ", "((JM$17) ")
+		"((JM$18) ", "((JM$19) ", "((JM$20) ", "((JM$21) ", "((JM$22) ", "((JM$23) ", "((JM$24) ", "((JM$25) ",
+		"((JM$26) ", "((JM$27) ")
+	wantNoText(t, text, "((JM$4) ", "((JM$8) ", "((JM$9) ", "((JM$15) ", "((JM$17) ", "(JM$27) (JM$27)")
 	// Of the classes read, an interface is related to any class but a final
 	// one, and two classes only through their supertypes.
 	d := &bodyDecompiler{classFile: &ClassFile{Major: 69, Siblings: SiblingsBeside(at, "JM")}}
@@ -1271,10 +1283,10 @@ public abstract class PBase extends java.io.InputStream {
 // One value is taken to fit parameters of both types where one is the other or
 // below it, a type on the way is not known, both are primitive and neither or
 // both boolean, or one is primitive, also boolean, and the other a reference,
-// wider than boxing reaches;
-// arrays where their reference elements are, and to Object, Cloneable and
-// Serializable. An overload of as many parameters may take a call, and a
-// varargs one of as many or fewer before its array, also of none.
+// wider than boxing reaches; arrays where their reference elements are, and to
+// Object, Cloneable and Serializable. An overload of as many parameters may
+// take a call, and a varargs one of as many or fewer before its array, also of
+// none.
 func TestDecompileRelatesParameterTypes(t *testing.T) {
 	d := &bodyDecompiler{classFile: &ClassFile{Major: 69}}
 	for _, c := range []struct {

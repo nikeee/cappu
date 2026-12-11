@@ -6261,7 +6261,8 @@ func (d *bodyDecompiler) qualified(instance expr, owner, name, descriptor string
 	}
 	cast := expr{Text: "(" + typ + ") " + at(instance, precUnary), Prec: precUnary, Type: typ}
 	if d.anonymousClass(owner) {
-		if instance.Text == "this" && owner == d.classFile.ThisClass || !d.bindsApart(owner, name, descriptor) {
+		if instance.Text == "this" && owner == d.classFile.ThisClass || instance.Cast && instance.Type == typ ||
+			!d.bindsApart(owner, name, descriptor) {
 			return instance
 		}
 		return cast
@@ -6295,9 +6296,9 @@ func (d *bodyDecompiler) qualified(instance expr, owner, name, descriptor string
 // known, which the call may bind where the guess is wrong (`print(short)`
 // beside a `PrintStream`, which takes it as `print(int)`), an interface's
 // static method counts too, also of the member's own descriptor, though it is
-// not inherited, and a primitive is
-// related to any reference type: cast where source needed none, rather than
-// bound to another method silently. A class not read binds apart.
+// not inherited, and a primitive is related to any reference type: cast where
+// source needed none, rather than bound to another method silently. A class
+// not read binds apart.
 func (d *bodyDecompiler) bindsApart(owner, name, descriptor string) bool {
 	read, ok := d.classFile, true
 	if owner != d.classFile.ThisClass {
