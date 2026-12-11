@@ -631,7 +631,7 @@ public class PVY extends Mid implements G<String> { public String m(String s) { 
 // itself, Cm's compare of a Comparator beside it does, also compiled for 10.
 // Ov, compiled with `-target 8` but not `--release`, is below a class the
 // JDK gained in 9, read as of the newest: javac writes visitRecordComponent's
-// bridge itself. Ad and Ov call their method through the JDK's type, which
+// bridge itself. Each main calls the method through the type above, which
 // takes the bridge.
 func TestDecompileWritesTheBridgeTheJDKOfItsReleaseNeeds(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
@@ -667,14 +667,16 @@ public class Cm extends BaseCm implements java.util.Comparator<String> {
 class Base17 extends java.util.ArrayList<String> {}
 public class St extends Base17 implements Stack<String> {
   public void addFirst(String s) { System.out.print("st" + s); }
-  public static void main(String[] args) { Stack<String> s = new St(); s.addFirst("x"); }
+  static void call(Stack<String> s) { s.addFirst("x"); }
+  public static void main(String[] args) { call(new St()); }
 }
 `, `addFirst\([\w.]*Object `, true, ""},
 		{"21", "K21", `class BaseK21 extends java.util.ArrayList<String> {}
 public class K21 extends BaseK21 implements Comparable<K21> {
   public void addFirst(String s) { System.out.print("k" + s); }
   public int compareTo(K21 o) { return 0; }
-  public static void main(String[] a) { java.util.List<String> l = new K21(); l.addFirst("x"); }
+  static void call(java.util.List<String> l) { l.addFirst("x"); }
+  public static void main(String[] a) { call(new K21()); }
 }
 `, `addFirst\([\w.]*Object `, false, ""},
 		{"17", "F17", `import java.util.concurrent.*;
@@ -682,7 +684,8 @@ class MyCall implements Callable<String> { public String call() { return "x"; } 
 interface Sched<T extends Callable<?>> { void schedule(T c, long d, TimeUnit u); }
 public class F17 extends ForkJoinPool implements Sched<MyCall> {
   public void schedule(MyCall c, long d, TimeUnit u) { System.out.print("f" + c.call()); }
-  public static void main(String[] a) { Sched<MyCall> s = new F17(); s.schedule(new MyCall(), 1, TimeUnit.SECONDS); }
+  static void call(Sched<MyCall> s) { s.schedule(new MyCall(), 1, TimeUnit.SECONDS); }
+  public static void main(String[] a) { call(new F17()); }
 }
 `, `schedule\([\w.]*Callable `, true, ""},
 		{"8", "C8", `import java.util.concurrent.*;
@@ -690,7 +693,8 @@ interface Timed<T> { CompletableFuture<T> completeOnTimeout(T v, long t, TimeUni
 class Base8 extends CompletableFuture<String> {}
 public class C8 extends Base8 implements Timed<String> {
   public CompletableFuture<String> completeOnTimeout(String v, long t, TimeUnit u) { System.out.print("c" + v); return this; }
-  public static void main(String[] a) { Timed<String> x = new C8(); x.completeOnTimeout("x", 1, TimeUnit.SECONDS); }
+  static void call(Timed<String> x) { x.completeOnTimeout("x", 1, TimeUnit.SECONDS); }
+  public static void main(String[] a) { call(new C8()); }
 }
 `, `completeOnTimeout\([\w.]*Object `, true, ""},
 		{"17", "Ad", `abstract class BaseAd extends javax.xml.bind.annotation.adapters.XmlAdapter<String, Integer> {

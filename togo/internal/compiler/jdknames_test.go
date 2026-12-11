@@ -441,8 +441,8 @@ func TestJdkNamesAreNotReadForALaterRelease(t *testing.T) {
 }
 
 // The table reads a class's generic methods for the release a class was
-// compiled for, and a class outside its releases as declaring none
-// (reachesGenericJDK); declaresAbove asks it for the release releaseOf
+// compiled for, and a class outside its releases as declaring and reaching
+// none (reachesGenericJDK); declaresAbove asks it for the release releaseOf
 // says: that one, else the newest before it, else the newest.
 func TestJdkNamesReadAMethodByRelease(t *testing.T) {
 	schedule := "schedule(Ljava/util/concurrent/Callable;JLjava/util/concurrent/TimeUnit;)"
