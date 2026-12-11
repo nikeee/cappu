@@ -3156,8 +3156,8 @@ public class H24 {
 		}
 	}
 	// A class the table lists of a package the JDK has dropped is the
-	// JDK's in any release, also a library's copy: JAXB's XmlAdapter
-	// beside a class compiled for 17.
+	// JDK's to takesTypeArguments, also a library's copy: JAXB's
+	// XmlAdapter beside a class compiled for 17.
 	lib, stub := t.TempDir(), filepath.Join(t.TempDir(), "XmlAdapter.java")
 	if err := os.WriteFile(stub, []byte(`package javax.xml.bind.annotation.adapters;
 public abstract class XmlAdapter<ValueType, BoundType> {

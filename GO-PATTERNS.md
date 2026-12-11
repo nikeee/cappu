@@ -1732,14 +1732,17 @@ names (`o.new Inner(sb) {}`), written with that instance as an argument;
 a local variable declared with type arguments, taken as raw where it is
 an outer instance (`var1.new In().put((Object) "s")`); a parameter written
 raw where source gave it type arguments, beside which two overloads become
-ambiguous; and a call of `w`, where a library's class declares `w(List)`
-and an interface's default `w(List<String>)`, and that class, in the chain
-the siblings do not read, is taken as the JDK's and so as declaring nothing
-the lookup looks for: the call, which needs no unchecked conversion,
-is taken to need one. Such a library's class is one under jdk/ or sun/
-(`jdk.graal.compiler`), or a copy of a class the table lists of a package
-the JDK dropped with more than the JDK's copy has (a made-up `XmlAdapter`
-with `w(List)`), where javac binds the copy, not the JDK's.
+ambiguous; and a call of `w`, where a library's class declares
+`Box<String> w(List)` and an interface's default `w(List<String>)`, and
+that class, in the chain the siblings do not read, is taken as the JDK's,
+which `takesTypeArguments` takes to declare none of the methods it looks
+for: the call, which needs no unchecked conversion, is taken to need one,
+and its result as erased (`w(l).put((Object) "s")`). Such a library's class
+is one jdkClass takes, under jdk/ or sun/ (`jdk.graal.compiler`) or in a
+package of the JDK's (a library's class in `javax.xml.stream`), or a copy
+of a class the table lists of a package the JDK dropped, with more than the
+JDK's copy has (a made-up `XmlAdapter` with `w(List)`), where javac binds
+the copy, not the JDK's (javac from 11 compiling for 8 without `--release`).
 
 javac names the type of the instance source wrote as a member's owner, and a
 package-private member is none of a subclass in another package, which may
@@ -2242,10 +2245,11 @@ have (jaxb-api 2.2.12 has 8's), or, of a class the
 JDK gained later, which a class file compiled without `--release` names (or
 against a library that has the class), its newest, as the JDK that compiled it
 had the class. The lookup that tells whether a call is unchecked
-(`takesTypeArguments`) takes a library's copy of a class the table lists, for
-a class file of any release, as the JDK's, declaring none of the methods it
-looks for. The table's test compares it with ct.sym of the JDK of the
-machine (`javaHome`: JAVA_HOME, or the javac on PATH) for every release from 8
+(`takesTypeArguments`) takes a library's copy the siblings do not
+read of a class the table lists, for a class file of any release,
+as the JDK's, declaring none of the methods it looks for. The
+table's test compares it with ct.sym of the JDK of the machine
+(`javaHome`: JAVA_HOME, or the javac on PATH) for every release from 8
 up to its newest that ct.sym holds, which the table has to know too (a subset
 check for the names, an exact one both ways for the rest, so every leg of the
 CI matrix with a JDK runs it, the legs with JDK 21 up to 20; the mark of type
