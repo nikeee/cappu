@@ -150,9 +150,11 @@ type expr struct {
 	// reads it, names a class with type parameters without type arguments,
 	// also on a call whose type arguments javac infers from nothing in
 	// the text (rawSource), on the read of a `this$0` or a `val$x` a class
-	// decompiled on its own declares raw (rawSynthetic), and on a `new`
-	// through an instance the text names raw (construct): javac erases
-	// the members of what it reads.
+	// decompiled on its own declares raw (rawSynthetic), on a `new` through
+	// an instance the text names raw (construct), and on a call through a
+	// raw receiver or one that takes an argument by unchecked conversion,
+	// which returns a class with type parameters: javac erases the members
+	// of what it reads.
 	Raw bool
 	// Unchecked is Raw of the declaration as source read it, not as the text
 	// declares a member of a class this file writes, erased: passed where a
@@ -160,12 +162,13 @@ type expr struct {
 	// and javac erased what that call returns, which a cast with type
 	// arguments would not.
 	Unchecked bool
-	// CastRaw is set on a Raw call whose method's own type variable the type
-	// arguments of what it returns name, which no parameter does
-	// (inferredFromNothing): a whole program writes the method's class
-	// erased, and the call returns raw, but beside the original class files
-	// javac infers the variable's bound. As a receiver or an outer instance
-	// it is cast to its class, raw, which reads the same both ways.
+	// CastRaw is set on a Raw call that returns its method's own type
+	// variable, or a type whose type arguments name it, which no parameter
+	// does (inferredFromNothing): a whole program writes the method's
+	// class erased, and the call returns raw, but beside the original
+	// class files javac infers the variable's bound. As a receiver or
+	// an outer instance it is cast to its class, raw, where this class
+	// may name it, which reads the same both ways.
 	CastRaw bool
 	// Anonymous is the class javac wrote for a `new Iface() { .. }`, which
 	// source reads its members off: the expression is of it, Type names the
@@ -3759,6 +3762,13 @@ type bodyDecompiler struct {
 	// lambdaArgument is set once a lambda or a method reference is passed as
 	// it is, its interface not named (writtenInPart).
 	lambdaArgument bool
+	// unchecked tells of the call callArguments last wrote whether a value
+	// the text names raw is passed where the parameter has type arguments,
+	// as the class files declare it, by unchecked conversion, and whether
+	// source passed it raw too: javac then erases what the call returns (JLS
+	// 15.12.2.6), which a class this file writes, declared erased, returns
+	// raw anyway.
+	unchecked, uncheckedInSource bool
 }
 
 // self is the class being decompiled, as its references have to spell it.
@@ -5087,22 +5097,33 @@ func (d *bodyDecompiler) innerOfGeneric(dotted string) bool {
 // too: a raw value source (rawSource, also a `new` through an instance
 // it names raw or of a class with type parameters of its own), cast where
 // javac infers its type arguments from nothing (expr.CastRaw); a variable,
-// which this file declares erased, or a `new` but of an anonymous class,
-// of a parameterized class; any other value of one, which the text names
-// with type arguments, cast where the siblings declare outer, which a whole
-// program writes erased, its members too; and any value, `this`, `X.this`
-// and the read of javac's `this$0` too, of a class whose superclass chain
-// up to outer names a parameterized class raw as the text names it: a
-// class this file writes names its superclass erased, but an anonymous one
-// written inside another, also where the siblings do not read it, which
-// its Signature tells has type arguments; any other as its Signature says,
-// cast where a class the siblings declare names one with type arguments
-// (`Sub extends Outer<String>`) or outer is one they declare. A value of
-// a class the text does not know is raw where it is a variable, a `new`
-// or `this`, cast so, as the class may name outer with type arguments.
-func (d *bodyDecompiler) rawInText(value expr, outer string) (bool, bool) {
+// which this file declares erased, a `new` but of an anonymous class, or a
+// checkcast, which names the class raw, of a parameterized class; any other
+// value of one, cast where the siblings declare outer, which a whole program
+// writes erased, its members too (where the text names it raw already, an
+// array's element, the cast changes nothing); and any value, `this`, `X.this`
+// and the read of javac's `this$0` too, of a class whose superclass chain up
+// to outer names a parameterized class raw as the text names it: a class this
+// file writes names its superclass erased, but an anonymous one written inside
+// another, also where the siblings do not read it, which its Signature tells
+// has type arguments; any other as its Signature says, cast where a class the
+// siblings declare names one with type arguments (`Sub extends Outer<String>`)
+// or outer is one they declare. A value of a class the text does not know is
+// raw where it is a variable, a `new`, a checkcast or `this`, cast so, as the
+// class may name outer with type arguments. Where this class may not name
+// outer, a value that would be cast is taken as the original class files name
+// it, not raw.
+func (d *bodyDecompiler) rawInText(value expr, outer string) (raw, cast bool) {
+	// A class this one may not name takes no cast: the instance is left as
+	// the original class files name it.
+	defer func() {
+		if cast && !d.accessible(outer) {
+			raw, cast = false, false
+		}
+	}()
 	_, variable := d.byName[value.Text]
-	named := variable || value.Allocated && !value.Qualified && value.Anonymous == ""
+	named := variable || value.Allocated && !value.Qualified && value.Anonymous == "" ||
+		value.Cast && !strings.Contains(value.Type, "<")
 	this := value.Text == "this" || strings.HasSuffix(value.Text, ".this") || strings.HasPrefix(value.Text, "this.this$")
 	class := d.internalOf(value.Type)
 	switch {
@@ -5187,8 +5208,8 @@ func (d *bodyDecompiler) parameterized(class string) bool {
 // one (parameterized), without type arguments (`ArrayList raw()`), not of
 // one that has some, a type variable or a class without type parameters:
 // first as the text reads it, then as source did. A member of a class this
-// file writes is declared, as the text declares it, erased, and a method
-// of another class whose type variable of its own no parameter names
+// file writes is declared, as the text declares it, erased, and a method of
+// another class whose type variable of its own no parameter names
 // (`<X> Outer<X> gen()`) is taken to return a raw type as the text calls it,
 // cast so, the third answer (expr.CastRaw): javac infers that type variable
 // from nothing there, its bound beside the original class files, where a
@@ -5536,6 +5557,7 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 			d.internalOf(receiver.Type) == owner
 	}
 	rawReceiver := false
+	d.unchecked, d.uncheckedInSource = false, true
 	args := make([]string, len(params))
 	for i := len(params) - 1; i >= 0; i-- {
 		value, err := d.pop()
@@ -5703,6 +5725,13 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 			text = "(" + target + ") " + at(value, precUnary)
 		}
 		args[i] = text
+		// A cast with type arguments takes the value out of the raw type; a
+		// generic method's call javac infers from the parameter here, not
+		// from nothing (expr.CastRaw).
+		if typed := strings.HasPrefix(text, "(") && strings.Contains(text[:strings.IndexByte(text, ')')+1], "<"); value.Raw &&
+			!value.CastRaw && !typed && d.takesTypeArguments(owner, name, descriptor, i) {
+			d.unchecked, d.uncheckedInSource = true, d.uncheckedInSource && value.Unchecked
+		}
 	}
 	if rawReceiver {
 		receiver := d.stack[len(d.stack)-1]
@@ -5713,6 +5742,32 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 	}
 	return args, nil
 }
+
+// takesTypeArguments reports whether the parameter at of the method that
+// owner or a class above it the siblings read declares is of a class with
+// type arguments, as its Signature says, other than `?` alone, which javac
+// takes a raw value for without an unchecked conversion (`List<?>`).
+func (d *bodyDecompiler) takesTypeArguments(owner, name, descriptor string, at int) bool {
+	count := len(descriptorParameters(descriptor))
+	for class, depth := owner, 0; class != "" && depth < 64; depth++ {
+		read, ok := SiblingClass(d.classFile.Siblings, class)
+		if !ok {
+			return false
+		}
+		for _, one := range read.Methods {
+			if one.Name == name && one.Descriptor == descriptor {
+				param, _ := signatureParameter(SignatureOf(one.Attributes, read.Pool), at, count)
+				return strings.HasPrefix(param, "L") && strings.Contains(unboundedWildcards.ReplaceAllString(param, ""), "<")
+			}
+		}
+		class = read.SuperClass
+	}
+	return false
+}
+
+// unboundedWildcards matches the type arguments of a Signature that are `?`
+// alone.
+var unboundedWildcards = regexp.MustCompile(`<\*+>`)
 
 // nullArgumentOfACall is the refusal of a null argument to a method of a
 // call's result, which a pass with raw receivers may write after all.
@@ -6408,8 +6463,11 @@ func (d *bodyDecompiler) receiverCallee(mnemonic string, target MemberRef, iface
 	if receiver.Lambda {
 		return "(" + namedLambda(receiver).Text + ")." + name, nil
 	}
-	if mnemonic == "invokevirtual" {
+	switch mnemonic {
+	case "invokevirtual":
 		receiver = d.qualified(receiver, owner, name, target.Descriptor)
+	case "invokeinterface":
+		receiver = d.castRaw(receiver)
 	}
 	if mnemonic != "invokespecial" || owner == d.classFile.ThisClass {
 		return at(receiver, precPrimary) + "." + name, nil
@@ -6425,6 +6483,17 @@ func (d *bodyDecompiler) receiverCallee(mnemonic string, target MemberRef, iface
 		return typeName(owner, d.scope()) + ".super." + name, nil
 	}
 	return "super." + name, nil
+}
+
+// castRaw casts a call whose type arguments javac infers from nothing to its
+// class, raw (expr.CastRaw), which source named too: a member is reached
+// through no class it may not name.
+func (d *bodyDecompiler) castRaw(instance expr) expr {
+	if class := d.internalOf(instance.Type); instance.CastRaw && class != "" {
+		raw := typeName(class, d.scope())
+		return expr{Text: "(" + raw + ") " + at(instance, precUnary), Prec: precUnary, Type: raw}
+	}
+	return instance
 }
 
 // qualified is the instance a member of owner is reached through, cast to
@@ -6454,10 +6523,7 @@ func (d *bodyDecompiler) receiverCallee(mnemonic string, target MemberRef, iface
 // another package too. A call whose type arguments javac infers from nothing
 // is cast to its class, raw, first (expr.CastRaw).
 func (d *bodyDecompiler) qualified(instance expr, owner, name, descriptor string) expr {
-	if instance.CastRaw {
-		raw := typeName(d.internalOf(instance.Type), d.scope())
-		instance = expr{Text: "(" + raw + ") " + at(instance, precUnary), Prec: precUnary, Type: raw}
-	}
+	instance = d.castRaw(instance)
 	typ := typeName(owner, d.scope())
 	class := d.internalOf(instance.Type)
 	if instance.Anonymous != "" {
@@ -7498,11 +7564,12 @@ func (d *bodyDecompiler) construct(target MemberRef) error {
 	// raw where the class has type parameters of its own, or is an inner
 	// class of a parameterized one made through an instance the text names
 	// raw.
-	qualifier, own, rawOuter := "", false, false
+	qualifier, bare, own, rawOuter := "", "", false, false
 	if outer != nil && (target.Owner != d.classFile.ThisClass || d.classFile.DeclaredInner) {
 		args = args[1:]
 		if outer.Text != "this" || d.classFile.ThisClass != enclosing {
 			qualifier = at(*outer, precPrimary)
+			bare = qualifier
 			read, ok := d.classFile, target.Owner == d.classFile.ThisClass
 			if !ok {
 				read, ok = SiblingClass(d.classFile.Siblings, target.Owner)
@@ -7515,8 +7582,11 @@ func (d *bodyDecompiler) construct(target MemberRef) error {
 			// cast to the outer class, raw, which reads the same both ways;
 			// so is one it names with type arguments where the class has
 			// type parameters of its own, whose raw `new` javac takes for
-			// no type through it.
-			if !anonymous && (rawOuter && cast || own && !raw && d.parameterized(enclosing)) {
+			// no type through it. Not where a constructor chains to another,
+			// `super(..)` or `this(..)`, whose class's own declaration names
+			// the type. Nor where this class may not name the outer class:
+			// there the instance is left as the class files name it.
+			if !anonymous && d.accessible(enclosing) && (rawOuter && cast || own && !raw && d.parameterized(enclosing)) {
 				qualifier = "((" + typeName(enclosing, d.scope()) + ") " + at(*outer, precUnary) + ")"
 			}
 		}
@@ -7533,6 +7603,9 @@ func (d *bodyDecompiler) construct(target MemberRef) error {
 		return err
 	}
 	if receiver.Pending == 0 {
+		// A constructor's `super(..)` or `this(..)` makes no type of the
+		// instance, which the class's own declaration gives: no cast.
+		qualifier = bare
 		superClass := d.classFile.SuperClass
 		if superClass == "" {
 			superClass = "java/lang/Object"
@@ -13322,10 +13395,19 @@ func (d *bodyDecompiler) step(
 				}
 			}
 		}
+		// javac erases the members of a raw receiver, what a call returns too:
+		// a class with type parameters it returns is raw; so does a call that
+		// takes an argument by unchecked conversion.
+		rawReceiver, rawInSource := false, false
+		if at := len(d.stack) - len(parameterSlots(target.Descriptor, true)) - 1; mnemonic != "invokestatic" && superOf == "" && at >= 0 {
+			rawReceiver, rawInSource = d.stack[at].Raw, d.stack[at].Unchecked
+		}
 		args, err := d.callArguments(target.Owner, target.Name, target.Descriptor, mnemonic != "invokestatic")
 		if err != nil {
 			return err
 		}
+		erased := rawReceiver || d.unchecked
+		erasedInSource := rawReceiver && rawInSource || d.unchecked && d.uncheckedInSource
 		callee := ""
 		if superOf != "" {
 			if _, err := d.pop(); err != nil {
@@ -13358,6 +13440,10 @@ func (d *bodyDecompiler) step(
 		}
 		value := expr{Text: text, Prec: prec, Type: typ, Effects: true, Polymorphic: polymorphic, Cast: cast}
 		value.Raw, value.Unchecked, value.CastRaw = d.rawSource(target.Owner, target.Name, target.Descriptor, mnemonic == "invokestatic")
+		if returned := target.Descriptor[strings.LastIndexByte(target.Descriptor, ')')+1:]; erased &&
+			strings.HasPrefix(returned, "L") && d.parameterized(returned[1:len(returned)-1]) {
+			value.Raw, value.Unchecked = true, value.Unchecked || erasedInSource
+		}
 		d.push(value)
 		return nil
 	}

@@ -2795,9 +2795,10 @@ public class Use22 extends Base22 {
 
 // The text names an outer instance with type arguments where it reads them
 // off a class the siblings declare, `Sub24 extends Outer24<String>` (a
-// variable, a `new`, a sibling's field, also in Outer24's own file, and the
-// anonymous class Ai24 makes, its own `this`), or a generic method infers them
-// from nothing, its bound (`<X extends String> Outer24<X> genS()`, also
+// variable, a `new`, a sibling's field, also in Outer24's own file, where the
+// cast changes nothing, as the file writes Outer24 erased, and the anonymous
+// class Ai24 makes, its own `this`), or a generic method infers them from
+// nothing, its bound (`<X extends String> Outer24<X> genS()`, also
 // `<X, Y extends Outer24<X>> Y genY()`); a whole program writes those classes
 // erased, which names it raw. Such an instance is cast to its class, raw
 // (`((Outer24) new Sub24()).new In(..)`), and so is a receiver of the method's
@@ -2809,7 +2810,16 @@ public class Use22 extends Base22 {
 // a local one and an anonymous one at the top of its own file, decompiled on
 // its own (Lc24's), and one whose superclass the siblings do not read (Hm24's
 // Mid24), which its Signature tells has type arguments. A variable or a `new`
-// of a class the siblings do not read (Use24's Sub24) is cast, raw, too.
+// of a class the siblings do not read (Use24's Sub24) is cast, raw, too. A
+// constructor's `super(..)` (Og24's Gk, Gq24's `o.super()`) takes no cast, nor
+// does a value source cast already, which the text names raw
+// (`(Outer24<String>) o`), nor one of a class this one may not name (Pv24's
+// Po). What a call through a raw receiver returns is raw where it is of a
+// class with type parameters (`.self()`, `ls()` as the text reads it, not as
+// source did, not Np24), and so is what a call returns that takes a raw value
+// where a parameter has type arguments (W24's wrap and al, not obj, nor wild's
+// `Outer24<?>.In`), also as source read it where source passed it raw
+// (`H24.rawIn()`).
 func TestDecompileCastsAnOuterInstanceRawThatAWholeProgramErases(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
@@ -2823,7 +2833,10 @@ func TestDecompileCastsAnOuterInstanceRawThatAWholeProgramErases(t *testing.T) {
     public In(CharSequence c) { s = "cC "; }
     public String put(T t) { return "T "; }
     public String put(CharSequence c) { return "C "; }
+    public In self() { return this; }
   }
+  public Np24 np() { return new Np24(); }
+  public java.util.ArrayList<String> ls() { return new java.util.ArrayList<>(); }
   public String mine() { return new In("s").s + H24.S.new In("s").s + H24.S.new In().put("s"); }
 }
 `,
@@ -2834,10 +2847,54 @@ func TestDecompileCastsAnOuterInstanceRawThatAWholeProgramErases(t *testing.T) {
 `,
 		"Sub24.java": `public class Sub24 extends Outer24<String> { }
 `,
+		"Np24.java": `public class Np24 { public Box24<String> box() { return new Box24<>(); } }
+`,
+		"Ap24.java": `public class Ap24<T> {
+  public String m(java.util.List<String> l) { return "l "; }
+  public String m(T t) { return "t "; }
+  public static Ap24<Integer> make() { return new Ap24<>(); }
+}
+`,
+		"W24.java": `public class W24 {
+  public static Box24<String> wrap(Outer24<String>.In i) { return new Box24<>(); }
+  public static Box24<String> one(java.util.List<String> l) { return new Box24<>(); }
+  public static Box24<String> obj(Object o) { return new Box24<>(); }
+  public static Box24<String> wild(Outer24<?>.In i) { return new Box24<>(); }
+  public static java.util.ArrayList<String> al(Outer24<String>.In i) { return new java.util.ArrayList<>(); }
+}
+`,
+		"IBox24.java": `public interface IBox24<T> {
+  default String put(T t) { return "T "; }
+  default String put(CharSequence c) { return "C "; }
+}
+`,
+		"Pv24.java": `public class Pv24 {
+  private static class Po<T> {
+    class In { String s = "c "; In(T t) { s = "cT "; } In(CharSequence c) { s = "cC "; } }
+    class Gi<U> { String r(U u) { return "U "; } String r(CharSequence c) { return "rC "; } }
+  }
+  public static class Ps extends Po<String> { }
+}
+`,
+		"Pu24.java": `public class Pu24 {
+  public static void main(String[] a) {
+    Pv24.Ps v = new Pv24.Ps();
+    System.out.println(v.new In("s").s + new Pv24.Ps().new In("s").s + W24.one(H24.listOf()).put("s")
+      + v.new Gi<StringBuilder>().r(new StringBuilder()) + H24.<String>genS().np().box().put("s")
+      + W24.obj(new Sub24().new In()).put("s") + W24.wild(new Sub24().new In()).put("s"));
+  }
+}
+`,
 		"Og24.java": `public class Og24<V> {
   public class Gi<U> { public String r(U u) { return "U "; } public String r(CharSequence c) { return "rC "; } }
   class Mem { String g(StringBuilder sb) { return Og24.this.new Gi<StringBuilder>().r(sb); } }
-  public static String run() { return new Og24<String>().new Mem().g(new StringBuilder()); }
+  class Gk extends Gi<String> { }
+  public static String run() { return new Og24<String>().new Mem().g(new StringBuilder()) + new Og24<String>().new Gk().r("s"); }
+}
+`,
+		"Gq24.java": `public class Gq24 extends Og24<String>.Gi<String> {
+  Gq24(Og24<String> o) { o.super(); }
+  static String run() { return new Gq24(new Og24<>()).r("s"); }
 }
 `,
 		"Mid24.java": `public class Mid24<U> extends Outer24<U> { }
@@ -2851,6 +2908,11 @@ public class H24 {
   public static <X extends String> Outer24<X> genS() { return new Outer24<>(); }
   public static <X extends String> Box24<X> boxS() { return new Box24<>(); }
   public static <X, Y extends Outer24<X>> Y genY() { return (Y) new Outer24<X>(); }
+  public static <X, Y extends Box24<X>> Y genYB() { return (Y) new Box24<X>(); }
+  public static <X> java.util.List<X> listOf() { return new java.util.ArrayList<>(); }
+  @SuppressWarnings("rawtypes") public static Outer24.In rawIn() { return new Outer24<String>().new In(); }
+  public static <X extends String> IBox24<X> iboxS() { return new IBox24<X>() { }; }
+  public static <X extends IBox24<String>> X ib() { return (X) new IBox24<String>() { }; }
   public static Sub24 S = new Sub24();
   public static Og24<StringBuilder> F = new Og24<>();
 }
@@ -2869,6 +2931,7 @@ public class H24 {
 		"Use24.java": `public class Use24 {
   static class N24 extends Outer24<String> { }
   static N24 n = new N24();
+  static Object o = new Outer24<String>();
   static class G24<U> extends Outer24<String> {
     String g() { return new Object() { public String toString() { return G24.this.new In("s").s; } }.toString(); }
   }
@@ -2878,7 +2941,11 @@ public class H24 {
       + H24.<String>genS().new In("s").s + H24.<String>boxS().put("s") + new Hm24().go()
       + H24.<String, Outer24<String>>genY().new In().put("s") + H24.S.new In("s").s + n.new In("s").s
       + H24.F.new Gi<StringBuilder>().r(new StringBuilder()) + Og24.run() + new G24<Integer>().g()
-      + new Outer24<String>().mine() + Ai24.go();
+      + new Outer24<String>().mine() + Ai24.go() + Gq24.run() + ((Outer24<String>) o).new In("s").s
+      + H24.<String, Box24<String>>genYB().put("s") + H24.<String>iboxS().put("s") + H24.<IBox24<String>>ib().put("s")
+      + new Sub24().new In().self().put("s") + H24.<String>genS().new In().self().put("s")
+      + W24.wrap(new Sub24().new In()).put("s") + Ap24.make().m(W24.al(new Sub24().new In()))
+      + Ap24.make().m(W24.al(H24.rawIn())) + Ap24.make().m(H24.<String>genS().ls());
   }
   public static void main(String[] a) { System.out.println(go()); }
 }
@@ -2890,7 +2957,18 @@ public class H24 {
 		`((Outer24) H24.genS()).new In().put((Object) "s")`, `((Outer24) H24.genS()).new In((Object) "s")`,
 		`((Box24) H24.boxS()).put((Object) "s")`, `((Outer24) H24.genY()).new In().put((Object) "s")`,
 		`((Outer24) H24.S).new In((Object) "s")`, `n.new In((Object) "s")`,
-		`((Og24) H24.F).new Gi().r((Object) new StringBuilder())`, `G24.this.new In((Object) "s")`)
+		`((Og24) H24.F).new Gi().r((Object) new StringBuilder())`, `G24.this.new In((Object) "s")`,
+		`((Box24) H24.genYB()).put((Object) "s")`, `((IBox24) H24.iboxS()).put((Object) "s")`,
+		`((IBox24) H24.ib()).put((Object) "s")`, `((Outer24) new Sub24()).new In().self().put((Object) "s")`,
+		`((Outer24) H24.genS()).new In().self().put((Object) "s")`,
+		`W24.wrap(((Outer24) new Sub24()).new In()).put((Object) "s")`,
+		`.m((List<String>) (List) W24.al(((Outer24) new Sub24()).new In()))`, `.m((List) W24.al(H24.rawIn()))`,
+		`.m((List<String>) (List) ((Outer24) H24.genS()).ls())`)
+	// A constructor's `super(..)` takes no cast of the instance, nor does an
+	// instance cast raw already.
+	wantText(t, decompiled["Gq24"], "arg0.super();")
+	wantNoText(t, decompiled["Og24"]+decompiled["Gq24"], ").super(")
+	wantNoText(t, text, "(Outer24) (Outer24)")
 	wantText(t, decompiled["Ai24"], `((Outer24) this).new In((Object) "s").s + ((Outer24) this).new In().put((Object) "s")`)
 	wantText(t, decompiled["Outer24"],
 		`new Outer24.In("s").s + ((Outer24) H24.S).new In((Object) "s").s + ((Outer24) H24.S).new In().put((Object) "s")`)
@@ -2915,7 +2993,7 @@ public class H24 {
 	}
 	nested := filepath.Join(t.TempDir(), "nested")
 	hidden := map[string]string{"Hm24": "Mid24", "Use24": "Sub24"}
-	for _, name := range []string{"Lc24$1L", "Lc24$1", "Hm24", "Og24", "Use24"} {
+	for _, name := range []string{"Lc24$1L", "Lc24$1", "Hm24", "Og24", "Use24", "Pu24"} {
 		at := filepath.Join(classes, name+".class")
 		siblings := func(binaryName string) ([]byte, bool) {
 			if binaryName == hidden[name] {
@@ -2935,11 +3013,15 @@ public class H24 {
 			want = []string{`((Og24) Og24.this).new Gi().r((Object) arg0)`}
 		case "Use24":
 			want = []string{`((Outer24) var0).new In((Object) "s")`, `((Outer24) new Sub24()).new In().put((Object) "s")`}
+		case "Pu24":
+			want = []string{`var1.new In("s").s + new Pv24.Ps().new In("s").s + W24.one(H24.listOf()).put("s")`,
+				`var1.new Gi().r((Object) new StringBuilder())`, `((Outer24) H24.genS()).np().box().put("s")`,
+				`W24.obj(((Outer24) new Sub24()).new In()).put("s")`, `W24.wild(((Outer24) new Sub24()).new In()).put("s")`}
 		}
 		wantText(t, strings.ReplaceAll(text, "java.lang.", ""), want...)
 		compileWithJavacOn(t, nested, name, text, classes)
 	}
-	for _, main := range []string{"Lc24", "Use24"} {
+	for _, main := range []string{"Lc24", "Use24", "Pu24"} {
 		if actual, expected := runJava(t, nested+string(os.PathListSeparator)+classes, main), runJava(t, classes, main); actual != expected {
 			t.Errorf("the classes decompiled on their own run differently: %q vs %q", actual, expected)
 		}
