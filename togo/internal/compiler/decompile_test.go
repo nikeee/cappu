@@ -2826,16 +2826,17 @@ public class Use22 extends Base22 {
 // wrap, al, two and takeX, IB24's wrapD, Base24's wrap through Der24; not
 // obj, nor wild's `Outer24<?>.In` or wo's `List<? extends Object>`), also as
 // source read it where source passed one raw (`H24.rawIn()`); not a static
-// call after a raw value (W24.pass, `Outer24.make()`). An anonymous `new`
-// names its type arguments, but a raw one (Use24's anon), and so does a
-// variable it types (Pu24's typed), nor is a variable of a class without
-// type parameters raw (Sub24); what a class of the JDK's declares is not
+// call after a raw value (W24.pass, `Outer24.make()`). An anonymous
+// `new` names its type arguments, also through its outer class (Si24's
+// `new In() {}`), but a raw one (Use24's anon), and so does a variable
+// it types (Pu24's typed), nor is a variable of a class without type
+// parameters raw (Sub24); what a class of the JDK's declares is taken as not
 // erased, as its table does not tell which (`accessFlags()` of Executable,
 // `getClass()` through a List); the interfaces above an interface are walked
-// (IC24), a type variable's bound through another (m2), and the lookup stops
-// at a class of the chain the siblings do not read (Bh24, hidden from Pu24),
-// but the JDK's (Ct24 extends Thread), and takes `Map<?, ? extends Object>`
-// as no type arguments.
+// (IC24), a type variable's bound through another (m2), and the lookup
+// stops at a class of the chain the siblings do not read (Bh24, hidden from
+// Pu24), but the JDK's (Ct24 extends Thread, Cj24 jdk.jfr.Event, Ca24 an
+// ArrayList), and takes `Map<?, ? extends Object>` as no type arguments.
 func TestDecompileCastsAnOuterInstanceRawThatAWholeProgramErases(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
@@ -2888,6 +2889,12 @@ func TestDecompileCastsAnOuterInstanceRawThatAWholeProgramErases(t *testing.T) {
 `,
 		"Ct24.java": `public class Ct24 extends Thread implements IB24 { }
 `,
+		"Cj24.java": `public class Cj24 extends jdk.jfr.Event implements IB24 { }
+`,
+		"Ca24.java": `public class Ca24 extends java.util.ArrayList<String> implements IB24 { }
+`,
+		"Si24.java": `public class Si24 extends Outer24<String> { public String go() { return W24.wInX(new In() { }).put("s"); } }
+`,
 		"Bh24.java": `public class Bh24 { @SuppressWarnings("rawtypes") public Box24<String> wrapD(Outer24.In i) { return new Box24<>(); } }
 `,
 		"Ch24.java": `@SuppressWarnings("unchecked") public class Ch24 extends Bh24 implements IB24 { }
@@ -2923,6 +2930,7 @@ func TestDecompileCastsAnOuterInstanceRawThatAWholeProgramErases(t *testing.T) {
   public static Box24<String> wout(Outer24<String> o) { return new Box24<>(); }
   public static Box24<String> wm(java.util.Map<?, ? extends Object> m) { return new Box24<>(); }
   public static <T> Box24<String> c(Class<T> c) { return new Box24<>(); }
+  public static <X> Box24<String> wInX(Outer24<X>.In i) { return new Box24<>(); }
 }
 `,
 		"IBox24.java": `public interface IBox24<T> {
@@ -2947,7 +2955,7 @@ func TestDecompileCastsAnOuterInstanceRawThatAWholeProgramErases(t *testing.T) {
       + new Gb24<String>().bx().put("s") + new Gb24<String>().bi().put("s") + W24.wo(H24.rawL()).put("s")
       + W24.pass(H24.rawIn(), W24.obj("o").put("s")) + W24.pass(H24.rawIn(), Outer24.make().box().put("s")) + ag()
       + v.new In("s").bs().put("s") + W24.wm(H24.rawM()).put("s")
-      + new Ch24().wrapD(new Sub24().new In()).put("s") + typed());
+      + new Ch24().wrapD(new Sub24().new In()).put("s") + typed() + new Si24().go());
   }
   static String typed() {
     Sub24 sv = new Sub24();
@@ -3035,7 +3043,8 @@ public class H24 {
       + local() + ((Outer24<String>) o).box().put("s") + Outer24.make().wrapN(null).put("s") + ((Box24<String>) b).put("s")
       + Ap24.make().m(H24.rawOuter().ls())
       + new Cc24().wrapD(new Sub24().new In()).put("s") + W24.m2(new Sub24().new In()).put("s")
-      + new Ct24().wrapD(new Sub24().new In()).put("s") + anon();
+      + new Ct24().wrapD(new Sub24().new In()).put("s") + new Cj24().wrapD(new Sub24().new In()).put("s")
+      + new Ca24().wrapD(new Sub24().new In()).put("s") + anon();
   }
   @SuppressWarnings({"rawtypes", "unchecked"}) static String anon() {
     return W24.wout(new Outer24() { }).put((Object) "s");
@@ -3071,6 +3080,8 @@ public class H24 {
 		`new Cc24().wrapD(((Outer24) new Sub24()).new In()).put((Object) "s")`,
 		`W24.m2(((Outer24) new Sub24()).new In()).put((Object) "s")`,
 		`new Ct24().wrapD(((Outer24) new Sub24()).new In()).put((Object) "s")`, `}).put((Object) "s");`,
+		`new Cj24().wrapD(((Outer24) new Sub24()).new In()).put((Object) "s")`,
+		`new Ca24().wrapD(((Outer24) new Sub24()).new In()).put((Object) "s")`,
 		`var0.box().put((Object) "s") + new Outer24().box().put((Object) "s") + W24.wrap(var1).put((Object) "s")`)
 	// A constructor's `super(..)` takes no cast of the instance, nor does an
 	// instance cast raw already.
@@ -3101,7 +3112,7 @@ public class H24 {
 	}
 	nested := filepath.Join(t.TempDir(), "nested")
 	hidden := map[string]string{"Hm24": "Mid24", "Use24": "Sub24", "Pu24": "Bh24"}
-	for _, name := range []string{"Lc24$1L", "Lc24$1", "Hm24", "Og24", "Use24", "Pu24"} {
+	for _, name := range []string{"Lc24$1L", "Lc24$1", "Hm24", "Og24", "Use24", "Pu24", "Si24"} {
 		at := filepath.Join(classes, name+".class")
 		siblings := func(binaryName string) ([]byte, bool) {
 			if binaryName == hidden[name] {
@@ -3117,6 +3128,8 @@ public class H24 {
 		// a member class of any name, the names are written qualified.
 		want := []string{`this.new In((Object) "s").s + this.new In().put((Object) "s")`}
 		switch name {
+		case "Si24":
+			want = []string{`}).put("s")`}
 		case "Og24":
 			want = []string{`((Og24) Og24.this).new Gi().r((Object) arg0)`}
 		case "Use24":

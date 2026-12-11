@@ -1711,12 +1711,16 @@ class with type parameters a raw receiver returns (`raw.boxes()[0]`) or
 the text passes by unchecked conversion; a member called through an
 anonymous `new`, or a variable one types, whose type arguments the
 text names, binds in a whole program, which erases them, as source
-did not (`new Gen<Integer>() {}.bs().put("s")`, `var1.put(arg0)`
-of a `Box<String> var1 = new Box<String>() {}`), which a cast
-of the instance raw would mend; a member a class of the JDK's
-declares, reached through a raw receiver, is taken as not erased
-(`((ArrayList) H.genL()).stream()`); and a parameter of a type variable
-of the class, which the receiver's type arguments give (`take(T)` of a
+did not (`new Gen<Integer>() {}.bs().put("s")`, `var1.put(arg0)` of a
+`Box<String> var1 = new Box<String>() {}`), which a cast of the instance raw
+would mend; a member a class of the JDK's declares, reached through a raw
+receiver, also a variable the text declares erased, is taken as not erased
+(`var1.stream()` of a `List<String>`, `((ArrayList) H.genL()).stream()`);
+an unchecked call of an interface's default method is taken as checked
+where a class of the chain the siblings do not read, and jdkClass does
+not take as the JDK's (a library's, `com.sun.net.httpserver.Filter`),
+may declare the method; and a parameter of a type variable of the
+class, which the receiver's type arguments give (`take(T)` of a
 `Holder<Outer<String>.In>`), is not taken to have type arguments, where
 the text casts the instance passed raw beside the original class files.
 These do not compile: a package-private overload of a class above the owner,

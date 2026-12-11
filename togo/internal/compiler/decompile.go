@@ -5782,9 +5782,9 @@ func (d *bodyDecompiler) namedRaw(value expr) bool {
 // warning, and erases nothing (`List<?>`). The first of owner's superclass
 // chain that declares it is the one, then the interfaces'; a class of the
 // chain the siblings do not read may declare it, which leaves it unknown,
-// taken as not, but one of the JDK's, taken to declare nothing (`Thread`).
-// A type variable of the class is of the type arguments of a receiver, which
-// the text does not know.
+// taken as not, but one of the JDK's (jdkClass), taken to declare nothing
+// (`Thread`, `jdk.jfr.Event`). A type variable of the class is of the type
+// arguments of a receiver, which the text does not know.
 func (d *bodyDecompiler) takesTypeArguments(owner, name, descriptor string, at int) bool {
 	count := len(descriptorParameters(descriptor))
 	read := func(class string) (*ClassFile, bool) {
@@ -5815,7 +5815,7 @@ func (d *bodyDecompiler) takesTypeArguments(owner, name, descriptor string, at i
 	var interfaces []string
 	for class, depth := owner, 0; class != "" && depth < 64; depth++ {
 		one, ok := read(class)
-		if _, jdk := jdkNames()[class]; !ok && !jdk {
+		if !ok && !jdkClass(class) {
 			return false
 		} else if !ok {
 			break
