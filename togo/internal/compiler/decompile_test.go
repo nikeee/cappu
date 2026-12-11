@@ -1805,7 +1805,9 @@ interface NullArgFinder { Optional<Object> find(String k); }
 // `m(Hidden)`), and a call of a known type no other takes, do not either. One
 // of a class's type variable is not wider (`Bag<StringBuilder>`'s `put(T)`,
 // also behind a parameter with nested type arguments, and an inner class's
-// constructor, whose signature leaves out the outer instance), nor one of the
+// constructor, whose signature leaves out the outer instance, but
+// `Outer.make()`, of a class beside, which a whole program writes erased,
+// is cast raw, where `Inner(T)` is `Inner(Object)`), nor one of the
 // method's own it bounds (`<X extends T> gen2(X)`); one in a type argument
 // (`n(Collection<T>)`) or of the method's own (`<X> gen(X)`) is. A type this
 // class may not name is no cast, also for a variable of a tentative type
@@ -2008,13 +2010,13 @@ public class Api6<T> {
 		t.Fatal(err)
 	}
 	wantText(t, text, ".put((Integer) id(", ".put((CharSequence) ", ".at(1, (CharSequence) ",
-		".new Inner((CharSequence) ", ", (CharSequence) var1)", ".arr((CharSequence[]) ")
+		"((Outer) Outer.make()).new Inner(var1)", ", (CharSequence) var1)", ".arr((CharSequence[]) ")
 	wantText(t, text, "(Collection<String>) (Collection) Collections.emptyList()",
 		"(Collection<String>) (Collection) Api10.objs()", "(Collection<String>) (Collection) Api10.OBJS",
 		".q((List) ", ".gen2((CharSequence) ")
 	wantNoText(t, text, "(Api5.Key)", ".gen((CharSequence) ", ".n((List", "{\n}.add((Object) null)")
 	wantRefusedWhole(t, text, 1)
-	wantText(t, text, "a null argument to a method of a call's result", "((Outer.Taker) Outer.make().new Taker()).put((Object) null)")
+	wantText(t, text, "a null argument to a method of a call's result", "((Outer.Taker) ((Outer) Outer.make()).new Taker()).put((Object) null)")
 	compileWithJavacOn(t, filepath.Join(t.TempDir(), "again"), "Use", text, classes)
 	at = filepath.Join(classes, "Use2.class")
 	if text, err = DecompileWith(readFile(t, at), SiblingsBeside(at, "Use2")); err != nil {
@@ -2629,29 +2631,28 @@ func TestDecompileReadsAClassWithADollarBesideAsNotWrittenHere(t *testing.T) {
 	}
 }
 
-// A `new` of an inner class of a generic class through an instance is of that
-// instance's type, which the text names raw or with its type arguments: a call
-// of a sibling (`Outer22.make()`) or a field a sibling declares (`H22.F`,
-// Base22's `f`) has them, and the member's type variable narrows its overloads;
-// a field of this file is written erased, raw, and so is a raw one (`own`,
-// `raw`), a local (`o`), a `new` (`new Outer22<String>()`), a generic method's
-// call whose type argument the text drops (`H22.<String>gen()`), not one its
-// argument gives (`H22.of("s")`), and `this` of Sub22, written
-// `extends Outer22`, also as `Sub22.this` in its anonymous and member classes,
-// and javac erases the members, the constructors too: there a cast keeps the
-// overload source bound. An anonymous class names its type arguments
-// (`new Outer22<String>() {}.new In()`, also to its own `this`), and Sb22,
-// which the file does not write, its superclass's, also to a variable, a `new`,
-// an anonymous class or Sc22 below it. A member of this file written erased is
-// cast as source declared it where it is passed
-// (`(List<String>) (List) this.names`), which keeps javac from erasing the
-// call, and read raw where it is a receiver (E22's `b`, R22's `b()`). (Written
-// whole, Outer22 and Sb22 are erased, and the calls with type arguments bind
-// `put(CharSequence)`, the constructors through Sb22 `In(CharSequence)`.) A
-// `new` of an inner class with type parameters of its own, which the text
-// never gives it, is raw through any instance (Pl22's `In<T>`), also where
-// Pl22$1 is decompiled on its own; Sub22$1's `this$0`, declared there of a
-// class that names its superclass with type arguments, is not.
+// A `new` of an inner class of a generic class through an instance is of
+// that instance's type, which the text names raw or with its type arguments,
+// and javac erases the members of a raw one, the constructors too: there
+// a cast keeps the overload source bound. A field of this file is written
+// erased, raw, and so is a raw one (`own`, `raw`), a local (`o`), a `new`
+// (`new Outer22<String>()`) and `this` of Sub22, written `extends Outer22`,
+// also as `Sub22.this` in its anonymous and member classes. One the text names
+// with type arguments, a call of a sibling (`Outer22.make()`, `H22.of("s")`),
+// a field a sibling declares (`H22.F`, Base22's `f`), an anonymous class
+// (`new Outer22<String>() {}`, also its own `this`), or a variable, a `new`,
+// an anonymous class or Sc22 below Sb22, which the file does not write and
+// which names its superclass's, is raw where the whole program is decompiled,
+// which writes Outer22 and Sb22 erased: it is cast to Outer22, raw, which
+// reads the same both ways, and so is a generic method's call whose type
+// argument javac infers from nothing in the text (`H22.<String>gen()`). A
+// member of this file written erased is cast as source declared it where
+// it is passed (`(List<String>) (List) this.names`), which keeps javac from
+// erasing the call, and read raw where it is a receiver (E22's `b`, R22's
+// `b()`). A `new` of an inner class with type parameters of its own, which
+// the text never gives it, is raw through any instance (Pl22's `In<T>`),
+// also where Pl22$1 is decompiled on its own; there Sub22$1's `this$0` is
+// of a class that names its superclass with type arguments, and is cast.
 func TestDecompileReadsAnInnerClassThroughItsOuterInstance(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
@@ -2687,6 +2688,7 @@ func TestDecompileReadsAnInnerClassThroughItsOuterInstance(t *testing.T) {
 		"Pl22.java": `public class Pl22 {
   public class In<T> { public String put(T t) { return "T "; } public String put(CharSequence c) { return "C "; } }
   String go() { return new Object() { public String toString() { return Pl22.this.new In<String>().put("s"); } }.toString(); }
+  static Pl22 make() { return new Pl22(); }
 }
 `,
 		"Sc22.java": `public class Sc22 extends Sb22 {
@@ -2724,7 +2726,8 @@ public class Use22 extends Base22 {
       + new Outer22<String>().new In("s").s + H22.F.new In().new In2("s").s2
       + new Outer22<String>() { String g() { return new In("s").s; } }.g() + new Sb22() { String g() { return new In("s").s; } }.g()
       + M22.m((List<String>) names).put("s") + M22.m((List<String>) names()).put("s")
-      + E22.A.b.put("s") + new R22(new Box22<>()).b().put("s") + p.new In<String>().put("s") + p.go();
+      + E22.A.b.put("s") + new R22(new Box22<>()).b().put("s") + p.new In<String>().put("s") + p.go()
+      + Pl22.make().new In<String>().put("s") + new Pl22().new In<String>().put("s");
   }
   public static void main(String[] a) { System.out.println(new Use22().go()); }
 }
@@ -2740,13 +2743,16 @@ public class Use22 extends Base22 {
 	}
 	classes, decompiled := decompileProgram(t, sources)
 	text := decompiled["Use22"]
-	wantText(t, text, `Outer22.make().new In().put("s")`, `this.f.new In().put("s")`, `H22.F.new In().put("s")`,
-		`Outer22.make().new In("s")`, `own.new In((Object) "s")`, `raw.new In((Object) "s")`,
-		`own.new In().put((Object) "s")`, `raw.new In().put((Object) "s")`, `H22.gen().new In().put((Object) "s")`,
-		`H22.of("s").new In().put("s")`, `var1.new In((Object) "s")`, `var2.new In("s")`, `new Sb22().new In("s")`, `new Outer22().new In((Object) "s")`,
-		`H22.F.new In().new In2("s")`, `return this.new In("s").s;`, `(List<String>) (List) this.names`,
+	wantText(t, text, `((Outer22) Outer22.make()).new In().put((Object) "s")`, `((Outer22) this.f).new In().put((Object) "s")`,
+		`((Outer22) H22.F).new In().put((Object) "s")`, `((Outer22) Outer22.make()).new In((Object) "s")`,
+		`own.new In((Object) "s")`, `raw.new In((Object) "s")`, `own.new In().put((Object) "s")`, `raw.new In().put((Object) "s")`,
+		`}).new In().put((Object) "s")`, `((Outer22) H22.gen()).new In().put((Object) "s")`,
+		`((Outer22) H22.of("s")).new In().put((Object) "s")`, `var1.new In((Object) "s")`, `((Outer22) var2).new In((Object) "s")`,
+		`((Outer22) new Sb22()).new In((Object) "s")`, `new Outer22().new In((Object) "s")`,
+		`((Outer22) H22.F).new In().new In2((Object) "s")`, `return ((Outer22) this).new In((Object) "s").s;`,
+		`(List<String>) (List) this.names`,
 		`(List<String>) (List) names()`, `A.b.put((Object) "s")`, `.b().put((Object) "s")`,
-		`var3.new In().put((Object) "s")`)
+		`var3.new In().put((Object) "s")`, `Pl22.make().new In().put((Object) "s")`, `new Pl22().new In().put((Object) "s")`)
 	expected := runJava(t, classes, "Use22")
 	alone := filepath.Join(t.TempDir(), "alone")
 	compileWithJavacOn(t, alone, "Use22", text, classes)
@@ -2762,7 +2768,7 @@ public class Use22 extends Base22 {
 		t.Errorf("the decompiled class runs differently: %q vs %q\n%s", actual, expected, text)
 	}
 	text = decompiled["Sc22"]
-	wantText(t, text, `this.new In("s")`)
+	wantText(t, text, `((Outer22) this).new In((Object) "s")`)
 	expected = runJava(t, classes, "Sc22")
 	compileWithJavacOn(t, alone, "Sc22", text, classes)
 	if actual := runJava(t, alone+string(os.PathListSeparator)+classes, "Sc22"); actual != expected {
@@ -2770,7 +2776,7 @@ public class Use22 extends Base22 {
 	}
 	nested := filepath.Join(t.TempDir(), "nested")
 	for _, one := range []struct{ name, want string }{
-		{"Sub22$1", `this.this$0.new In().put("s")`}, {"Pl22$1", `this.this$0.new In().put((Object) "s")`},
+		{"Sub22$1", `((Outer22) this.this$0).new In().put((Object) "s")`}, {"Pl22$1", `this.this$0.new In().put((Object) "s")`},
 	} {
 		at := filepath.Join(classes, one.name+".class")
 		text, err := DecompileWith(readFile(t, at), SiblingsBeside(at, one.name))
@@ -2781,6 +2787,159 @@ public class Use22 extends Base22 {
 		compileWithJavacOn(t, nested, one.name, text, classes)
 	}
 	for _, main := range []string{"Sub22", "Use22"} {
+		if actual, expected := runJava(t, nested+string(os.PathListSeparator)+classes, main), runJava(t, classes, main); actual != expected {
+			t.Errorf("the classes decompiled on their own run differently: %q vs %q", actual, expected)
+		}
+	}
+}
+
+// The text names an outer instance with type arguments where it reads them
+// off a class the siblings declare, `Sub24 extends Outer24<String>` (a
+// variable, a `new`, a sibling's field, also in Outer24's own file, and the
+// anonymous class Ai24 makes, its own `this`), or a generic method infers them
+// from nothing, its bound (`<X extends String> Outer24<X> genS()`, also
+// `<X, Y extends Outer24<X>> Y genY()`); a whole program writes those classes
+// erased, which names it raw. Such an instance is cast to its class, raw
+// (`((Outer24) new Sub24()).new In(..)`), and so is a receiver of the method's
+// call (`((Box24) H24.boxS()).put(..)`), which reads the same both ways. So
+// is one with type arguments through which a class with type parameters of
+// its own is made (`((Og24) H24.F).new Gi()`, also `Og24.this`), whose raw
+// `new` javac takes for no type. A class this file writes names its superclass
+// erased, a nested one (N24, also G24 to its anonymous class's `G24.this`),
+// a local one and an anonymous one at the top of its own file, decompiled on
+// its own (Lc24's), and one whose superclass the siblings do not read (Hm24's
+// Mid24), which its Signature tells has type arguments. A variable or a `new`
+// of a class the siblings do not read (Use24's Sub24) is cast, raw, too.
+func TestDecompileCastsAnOuterInstanceRawThatAWholeProgramErases(t *testing.T) {
+	if !hasTool("javac") || !hasTool("java") {
+		t.Skip("no JDK (javac/java)")
+	}
+	sources := map[string]string{
+		"Outer24.java": `public class Outer24<T> {
+  public class In {
+    public final String s;
+    public In() { s = ""; }
+    public In(T t) { s = "cT "; }
+    public In(CharSequence c) { s = "cC "; }
+    public String put(T t) { return "T "; }
+    public String put(CharSequence c) { return "C "; }
+  }
+  public String mine() { return new In("s").s + H24.S.new In("s").s + H24.S.new In().put("s"); }
+}
+`,
+		"Box24.java": `public class Box24<T> {
+  public String put(T t) { return "T "; }
+  public String put(CharSequence c) { return "C "; }
+}
+`,
+		"Sub24.java": `public class Sub24 extends Outer24<String> { }
+`,
+		"Og24.java": `public class Og24<V> {
+  public class Gi<U> { public String r(U u) { return "U "; } public String r(CharSequence c) { return "rC "; } }
+  class Mem { String g(StringBuilder sb) { return Og24.this.new Gi<StringBuilder>().r(sb); } }
+  public static String run() { return new Og24<String>().new Mem().g(new StringBuilder()); }
+}
+`,
+		"Mid24.java": `public class Mid24<U> extends Outer24<U> { }
+`,
+		"Hm24.java": `public class Hm24 extends Mid24<String> {
+  String go() { return new In("s").s + new In().put("s"); }
+}
+`,
+		"H24.java": `@SuppressWarnings("unchecked")
+public class H24 {
+  public static <X extends String> Outer24<X> genS() { return new Outer24<>(); }
+  public static <X extends String> Box24<X> boxS() { return new Box24<>(); }
+  public static <X, Y extends Outer24<X>> Y genY() { return (Y) new Outer24<X>(); }
+  public static Sub24 S = new Sub24();
+  public static Og24<StringBuilder> F = new Og24<>();
+}
+`,
+		"Lc24.java": `public class Lc24 {
+  public static void main(String[] a) {
+    class L extends Outer24<String> { String g() { return new In("s").s + new In().put("s"); } }
+    System.out.println(new L().g() + new Outer24<String>() { String g() { return new In("s").s + new In().put("s"); } }.g());
+  }
+}
+`,
+		"Ai24.java": `public class Ai24 {
+  static String go() { return new Outer24<String>() { String g() { return new In("s").s + new In().put("s"); } }.g(); }
+}
+`,
+		"Use24.java": `public class Use24 {
+  static class N24 extends Outer24<String> { }
+  static N24 n = new N24();
+  static class G24<U> extends Outer24<String> {
+    String g() { return new Object() { public String toString() { return G24.this.new In("s").s; } }.toString(); }
+  }
+  static String go() {
+    Sub24 v = new Sub24();
+    return v.new In("s").s + new Sub24().new In().put("s") + H24.<String>genS().new In().put("s")
+      + H24.<String>genS().new In("s").s + H24.<String>boxS().put("s") + new Hm24().go()
+      + H24.<String, Outer24<String>>genY().new In().put("s") + H24.S.new In("s").s + n.new In("s").s
+      + H24.F.new Gi<StringBuilder>().r(new StringBuilder()) + Og24.run() + new G24<Integer>().g()
+      + new Outer24<String>().mine() + Ai24.go();
+  }
+  public static void main(String[] a) { System.out.println(go()); }
+}
+`,
+	}
+	classes, decompiled := decompileProgram(t, sources)
+	text := decompiled["Use24"]
+	wantText(t, text, `((Outer24) var0).new In((Object) "s")`, `((Outer24) new Sub24()).new In().put((Object) "s")`,
+		`((Outer24) H24.genS()).new In().put((Object) "s")`, `((Outer24) H24.genS()).new In((Object) "s")`,
+		`((Box24) H24.boxS()).put((Object) "s")`, `((Outer24) H24.genY()).new In().put((Object) "s")`,
+		`((Outer24) H24.S).new In((Object) "s")`, `n.new In((Object) "s")`,
+		`((Og24) H24.F).new Gi().r((Object) new StringBuilder())`, `G24.this.new In((Object) "s")`)
+	wantText(t, decompiled["Ai24"], `((Outer24) this).new In((Object) "s").s + ((Outer24) this).new In().put((Object) "s")`)
+	wantText(t, decompiled["Outer24"],
+		`new Outer24.In("s").s + ((Outer24) H24.S).new In((Object) "s").s + ((Outer24) H24.S).new In().put((Object) "s")`)
+	expected := runJava(t, classes, "Use24")
+	alone := filepath.Join(t.TempDir(), "alone")
+	compileWithJavacOn(t, alone, "Use24", text, classes)
+	if actual := runJava(t, alone+string(os.PathListSeparator)+classes, "Use24"); actual != expected {
+		t.Errorf("the decompiled class runs differently: %q vs %q\n%s", actual, expected, text)
+	}
+	whole := filepath.Join(t.TempDir(), "whole")
+	if err := os.MkdirAll(whole, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range decompiled {
+		if err := os.WriteFile(filepath.Join(whole, name+".java"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	compileDir(t, whole)
+	if actual := runJava(t, whole, "Use24"); actual != expected {
+		t.Errorf("the decompiled program runs differently: %q vs %q", actual, expected)
+	}
+	nested := filepath.Join(t.TempDir(), "nested")
+	hidden := map[string]string{"Hm24": "Mid24", "Use24": "Sub24"}
+	for _, name := range []string{"Lc24$1L", "Lc24$1", "Hm24", "Og24", "Use24"} {
+		at := filepath.Join(classes, name+".class")
+		siblings := func(binaryName string) ([]byte, bool) {
+			if binaryName == hidden[name] {
+				return nil, false
+			}
+			return SiblingsBeside(at, name)(binaryName)
+		}
+		text, err := DecompileWith(readFile(t, at), siblings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Beside a superclass the siblings do not read, which may declare
+		// a member class of any name, the names are written qualified.
+		want := []string{`this.new In((Object) "s").s + this.new In().put((Object) "s")`}
+		switch name {
+		case "Og24":
+			want = []string{`((Og24) Og24.this).new Gi().r((Object) arg0)`}
+		case "Use24":
+			want = []string{`((Outer24) var0).new In((Object) "s")`, `((Outer24) new Sub24()).new In().put((Object) "s")`}
+		}
+		wantText(t, strings.ReplaceAll(text, "java.lang.", ""), want...)
+		compileWithJavacOn(t, nested, name, text, classes)
+	}
+	for _, main := range []string{"Lc24", "Use24"} {
 		if actual, expected := runJava(t, nested+string(os.PathListSeparator)+classes, main), runJava(t, classes, main); actual != expected {
 			t.Errorf("the classes decompiled on their own run differently: %q vs %q", actual, expected)
 		}

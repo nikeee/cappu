@@ -1580,15 +1580,25 @@ parameterized (`In` above an `Outer.B` named raw, also two deep), as its
 InnerClasses tell; so does a raw receiver of it, and a `new` of an inner
 class, its constructors too, through an outer instance the text names raw
 (`rawInText`: `own.new In(..)` of a field of this file, which it writes
-erased; a variable or a `new` of a parameterized class; a generic method's
-call whose type argument javac infers from nothing in the text,
-`H.<String>gen()`; and `this`, `X.this` or a variable of a class whose
-superclass chain up to the outer class names it raw as the text does, where a
-class this file writes, but an anonymous one, names its superclass erased),
-not through one with type arguments (`Outer.make().new In(..)`, a variable of
-a `Sub extends Outer<String>` the file does not write). A `new` of an inner
-class with type parameters of its own is raw through any instance: the text
-gives it none (`o.new In()` of a `Plain.In<T>`). A member of a class
+erased; a variable or a `new` of a parameterized class; and any value, `this`
+and `X.this` too, of a class whose superclass chain up to the outer class
+names it raw as the text does, where a class this file writes names its
+superclass erased, but an anonymous one written inside another, also where
+the siblings do not read that superclass, whose type arguments the Signature
+shows). Where the text names the instance with type arguments only beside the
+original class files it is cast to the outer class, raw, which reads the same
+in a whole program decompiled at once, which writes the classes the siblings
+declare erased, their members too: through a class the siblings declare
+(`Outer.make().new In(..)`, a variable of a `Sub extends Outer<String>`, cast
+too where the siblings do not read Sub, also a `new Outer<String>() {..}`'s
+own `this`), and through a generic method's call whose type argument javac
+infers from nothing in the text, its bound, where a whole program returns
+it raw (`H.<String>gen()`, written `((Outer) H.gen()).new In(..)`, also
+as a receiver, `((Box) H.boxS()).put(..)`, `expr.CastRaw`). A `new` of an
+inner class with type parameters of its own is raw: the text gives it none
+(`o.new In()` of a `Plain.In<T>`), and an instance with type arguments
+is cast raw for it, as javac takes a raw member class of a parameterized
+one for no type (`((Outer) H.F).new In()`). A member of a class
 this file writes is of the type the text declares, erased
 (`expr.Raw`). Not one the access does not reach: one
 static where the access is not, or the other way, a private one above the
@@ -1634,26 +1644,23 @@ a library the siblings do not read, which the cast names and does not compile,
 where source needed no cast; a top-level class with a `$` the siblings do not
 read, named in a cast by a class without InnerClasses, which writes it as a
 member class (`My.Item`); a generic call javac follows with a `checkcast`
-(`s(id(l))`), which is of the parameter's raw type and gets no cast; a
-variable of a generic class declared raw, as cappu declares
-every local, reading no LocalVariableTypeTable,
-passed beside overloads that take it by unchecked conversion only and
-neither of whose parameters is below the other's
-(`GenR(Set<T>)` beside `GenR(Collection<Integer>)`, for a `HashSet`),
-which javac finds ambiguous; such a variable, or a `val$x` or
-`this$0` a class decompiled on its own declares raw, passed to a
-method without overloads, which javac then erases the result of
-(`m(this.val$l).put(sb)` of a `Bag<StringBuilder> m(List<String>)`
-binds `put(CharSequence)`); a class a sibling names raw above it
+(`s(id(l))`), which is of the parameter's raw type and gets no cast;
+a variable of a generic class declared raw, as cappu declares every
+local, reading no LocalVariableTypeTable, or a `val$x` or `this$0` a
+class decompiled on its own declares raw, passed beside overloads that
+take it by unchecked conversion only and neither of whose parameters is
+below the other's (`GenR(Set<T>)` beside `GenR(Collection<Integer>)`,
+for a `HashSet`), which javac finds ambiguous; such a value, or a
+member of this file written erased, passed where no overload needs a
+cast, which javac then erases the result of (`m(this.val$l).put(sb)`
+of a `Bag<StringBuilder> m(List<String>)` binds `put(CharSequence)`,
+also beside an `m(Object)`); a class a sibling names raw above it
 (`GRaw extends Gen`, `RawSub extends Outer.In`), whose type variables are
 taken to narrow the overloads of a call through the sibling; a cast to
 a protected class that a class nested in a subclass, decompiled on its own,
-may no longer write, which it then leaves out. Decompiled whole, the classes
-beside are written erased, and a call of their `put(T)` then binds
-`put(CharSequence)`, also an inner class's constructor through an instance of
-a class beside that gives the outer class type arguments
-(`v.new In("s")` of a `Sub extends Outer<String>`);
-decompiled alone, it binds as source did, but through a
+may no longer write, which it then leaves out. Decompiled whole, the
+classes beside are written erased, and a call of their `put(T)` then binds
+`put(CharSequence)`; decompiled alone, it binds as source did, but through a
 receiver the text names raw as a generic class below the owner or a cast,
 where a type variable of a class above is taken to
 narrow an overload, and above a class the siblings do not read, where the
@@ -1679,8 +1686,15 @@ inherited, may be taken for the called one; what `get()` of a
 beside a class the siblings do not read, taken as not raw; a generic method
 not abstract above an abstract one (`T o()` above `ArrayList o()`), whose
 descriptor is another, not seen; an interface the siblings do not read between
-an abstract method and an interface's it overrides leaves the latter a
-candidate, and a class of the JDK's in the chain is taken to declare nothing.
+an abstract method and an interface's it overrides leaves the latter
+a candidate, and a class of the JDK's in the chain is taken to declare
+nothing; what a call through a receiver the text names raw returns, which
+javac erases, is not taken as raw (`((Outer) H.gen()).in().put("s")` of a
+`H.<String>gen()`, `o.new In<SB>(sb).self().put(sb)`), nor is a conditional
+of raw `new`s (`(c ? o.new In<SB>() : o2.new In<SB>()).put(sb)`); and
+an anonymous class of a generic class's inner class, decompiled on its
+own, which names it raw (`class Use$3 extends Outer.In`), binds its
+calls of the members it inherits as through a raw one (`this.put(arg0)`).
 These do not compile: a package-private overload of a class above the owner,
 which a caller of another package does not reach, taken to take the call
 (`o.m((Object) sb)` beside a package-private `m(Object)` of `a.Base`, called
@@ -1770,7 +1784,7 @@ cast to the class already that is a lambda's parameter, a variable, a
 switch's arm or an assignment, cast again; a `new` beside a switch of nulls
 in a conditional (`c ? new B() {..} : switch (k) { default -> null; }`),
 which is cast and does not compile; the receiver of an accessor before
-nestmates: javac crashes on one cast of it, and the text casts a `new`
+nestmates: javac rejects even one cast of it, and the text casts a `new`
 of the class twice (`((R$1) (R$1) new R.B() {..}).own(1)`); a
 public method of the class beside an overload of the name only a JDK supertype
 has, taken to override it, which the call binds silently where no overload
