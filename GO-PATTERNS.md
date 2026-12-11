@@ -1559,9 +1559,12 @@ on its own, not by the parameter. The cast is raw where the parameter names a
 class this class may not name, also one nested in a parameterized one
 (`Api<String>.Priv`, which `signatureClasses` names `Api$Priv`), and where the
 value is a call or a field the siblings read declared of a generic class
-without type arguments (`ArrayList raw()`, `expr.Raw`, also one the owner
-javac names inherits, `Sub.raw()`): source passed it by unchecked conversion,
-and javac erased the call's result, which a cast with type arguments would not
+without type arguments (`ArrayList raw()`, `expr.Unchecked`, also one the
+owner javac names inherits, `Sub.raw()`), as source declared it, not as the
+text declares a member of a class this file writes, erased, which source
+passed with its type arguments (`(List<String>) (List) this.names`): source
+passed it by unchecked conversion, and javac erased the call's
+result, which a cast with type arguments would not
 (`String.valueOf(g(raw()).get(0))` takes `valueOf(Object)`, not
 `valueOf(char[])`). The member is looked up as javac reaches it from this
 class: the first of the superclass chain, where it is a field or a method not
@@ -1576,11 +1579,16 @@ parameters, or an inner class, not static, of a class javac takes as
 parameterized (`In` above an `Outer.B` named raw, also two deep), as its
 InnerClasses tell; so does a raw receiver of it, and a `new` of an inner
 class, its constructors too, through an outer instance the text names raw
-(`own.new In(..)` of a field of this file, which it writes erased, `this` of a
-class it writes, a variable), not through one with type arguments
-(`Outer.make().new In(..)`). A member of a class this file writes is
-of the type the text declares, erased. Not one
-the access does not reach: one
+(`rawInText`: `own.new In(..)` of a field of this file, which it writes
+erased; a variable or a `new` of a parameterized class; a generic method's
+call whose type argument javac infers from nothing in the text,
+`H.<String>gen()`; and `this`, `X.this` or a variable of a class whose
+superclass chain up to the outer class names it raw as the text does, where a
+class this file writes, but an anonymous one, names its superclass erased),
+not through one with type arguments (`Outer.make().new In(..)`, a variable of
+a `Sub extends Outer<String>` the file does not write). A member of a class
+this file writes is of the type the text declares, erased
+(`expr.Raw`). Not one the access does not reach: one
 static where the access is not, or the other way, a private one above the
 owner, an interface's static method, a package-private one where a class below
 it is of another package, which does not inherit it, or of another package
@@ -1635,14 +1643,17 @@ taken to narrow the overloads of a call through the sibling; a cast to
 a protected class that a class nested in a subclass, decompiled on its own,
 may no longer write, which it then leaves out. Decompiled whole, the classes
 beside are written erased, and a call of their `put(T)` then binds
-`put(CharSequence)`; decompiled alone, it binds as source did, but through a
-receiver the text names raw as a generic class below the owner, a field of
-this file's or a cast, where a type variable of a class above is taken to
+`put(CharSequence)`, also an inner class's constructor through an instance of
+a class beside that gives the outer class type arguments
+(`v.new In("s")` of a `Sub extends Outer<String>`);
+decompiled alone, it binds as source did, but through a
+receiver the text names raw as a generic class below the owner or a cast,
+where a type variable of a class above is taken to
 narrow an overload, and above a class the siblings do not read, where the
 overloads are not known; through `super.put(sb)` of a class this file writes
-raw, as javac names the class above as the owner, and through the result of a
-method this file writes raw (`make().put(sb)`), the type variable of the class
-above is taken to narrow an overload too; an anonymous class's type arguments
+raw, as javac names the class above as the owner, the type
+variable of the class above is taken to narrow an
+overload too; an anonymous class's type arguments
 are not put in for an overload's type variable on a call of its members (`new
 Gen<Object>() {}.put((Object) sb)` loses its cast), nor is a type variable of
 the called method its own told from one of its class (`<U> m(U)` beside

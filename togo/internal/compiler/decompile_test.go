@@ -2629,16 +2629,25 @@ func TestDecompileReadsAClassWithADollarBesideAsNotWrittenHere(t *testing.T) {
 	}
 }
 
-// A `new` of an inner class of a generic class through an instance is of
-// that instance's type, which the text names raw or with its type arguments:
-// a call of a sibling (`Outer22.make()`) or a field a sibling declares
-// (`H22.F`, Base22's `f`) has them, and the member's type variable narrows
-// its overloads; a field of this file is written erased, raw, and so is a
-// raw one (`own`, `raw`), and so is `this` of Sub22, written `extends
-// Outer22`, and javac erases the members, the constructors too: there a cast
-// keeps the overload source bound. An anonymous class names its type
-// arguments (`new Outer22<String>() {}.new In()`). (Written whole, Outer22
-// is erased, and the calls with type arguments bind `put(CharSequence)`.)
+// A `new` of an inner class of a generic class through an instance is of that
+// instance's type, which the text names raw or with its type arguments: a call
+// of a sibling (`Outer22.make()`) or a field a sibling declares (`H22.F`,
+// Base22's `f`) has them, and the member's type variable narrows its overloads;
+// a field of this file is written erased, raw, and so is a raw one (`own`,
+// `raw`), a local (`o`), a `new` (`new Outer22<String>()`), a generic method's
+// call whose type argument the text drops (`H22.<String>gen()`), not one its
+// argument gives (`H22.of("s")`), and `this` of Sub22, written
+// `extends Outer22`, also as `Sub22.this` in its anonymous and member classes,
+// and javac erases the members, the constructors too: there a cast keeps the
+// overload source bound. An anonymous class names its type arguments
+// (`new Outer22<String>() {}.new In()`, also to its own `this`), and Sb22,
+// which the file does not write, its superclass's, also to a variable, a `new`,
+// an anonymous class or Sc22 below it. A member of this file written erased is
+// cast as source declared it where it is passed
+// (`(List<String>) (List) this.names`), which keeps javac from erasing the
+// call, and read raw where it is a receiver (E22's `b`, R22's `b()`). (Written
+// whole, Outer22 and Sb22 are erased, and the calls with type arguments bind
+// `put(CharSequence)`, the constructors through Sb22 `In(CharSequence)`.)
 func TestDecompileReadsAnInnerClassThroughItsOuterInstance(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
@@ -2652,27 +2661,69 @@ func TestDecompileReadsAnInnerClassThroughItsOuterInstance(t *testing.T) {
     public In(CharSequence c) { s = "cC "; }
     public String put(T t) { return "T "; }
     public String put(CharSequence c) { return "C "; }
+    public class In2 {
+      public final String s2;
+      public In2(T t) { s2 = "dT "; }
+      public In2(CharSequence c) { s2 = "dC "; }
+    }
   }
   public static Outer22<String> make() { return new Outer22<>(); }
 }
 `,
 		"Base22.java": `public class Base22 { protected Outer22<String> f = new Outer22<>(); }
 `,
-		"H22.java": `public class H22 { public static Outer22<String> F = new Outer22<>(); }
+		"H22.java": `public class H22 {
+  public static Outer22<String> F = new Outer22<>();
+  public static <X> Outer22<X> gen() { return new Outer22<>(); }
+  public static <X> Outer22<X> of(X x) { return new Outer22<>(); }
+}
 `,
-		"Use22.java": `public class Use22 extends Base22 {
+		"Sb22.java": `public class Sb22 extends Outer22<String> { }
+`,
+		"Sc22.java": `public class Sc22 extends Sb22 {
+  String go() { return new In("s").s; }
+  public static void main(String[] a) { System.out.println(new Sc22().go()); }
+}
+`,
+		"Box22.java": `public class Box22<T> {
+  public String put(T t) { return "T "; }
+  public String put(CharSequence c) { return "C "; }
+}
+`,
+		"M22.java": `import java.util.*;
+public class M22 {
+  public static Box22<String> m(List<String> l) { return new Box22<>(); }
+  public static Box22<String> m(RandomAccess r) { return new Box22<>(); }
+}
+`,
+		"Use22.java": `import java.util.*;
+public class Use22 extends Base22 {
   static Outer22<String> own = new Outer22<>();
   @SuppressWarnings("rawtypes") static Outer22 raw = new Outer22<String>();
+  ArrayList<String> names = new ArrayList<>(List.of("a"));
+  static ArrayList<String> names() { return new ArrayList<>(List.of("a")); }
+  enum E22 { A; Box22<String> b = new Box22<>(); }
+  record R22(Box22<String> b) { }
   String go() {
+    Outer22<String> o = Outer22.make();
+    Sb22 v = new Sb22();
     return Outer22.make().new In().put("s") + f.new In().put("s") + H22.F.new In().put("s")
       + Outer22.make().new In("s").s + own.new In("s").s + raw.new In((Object) "s").s
-      + own.new In().put("s") + raw.new In().put((Object) "s") + new Outer22<String>() { }.new In().put("s");
+      + own.new In().put("s") + raw.new In().put((Object) "s") + new Outer22<String>() { }.new In().put("s")
+      + H22.<String>gen().new In().put("s") + H22.of("s").new In().put("s") + o.new In("s").s + v.new In("s").s + new Sb22().new In("s").s
+      + new Outer22<String>().new In("s").s + H22.F.new In().new In2("s").s2
+      + new Outer22<String>() { String g() { return new In("s").s; } }.g() + new Sb22() { String g() { return new In("s").s; } }.g()
+      + M22.m((List<String>) names).put("s") + M22.m((List<String>) names()).put("s")
+      + E22.A.b.put("s") + new R22(new Box22<>()).b().put("s");
   }
   public static void main(String[] a) { System.out.println(new Use22().go()); }
 }
 `,
 		"Sub22.java": `public class Sub22 extends Outer22<String> {
-  String go() { return new In().put("s"); }
+  String go() {
+    return new In().put("s") + new Object() { String g() { return Sub22.this.new In().put("s"); } }.g() + new M().g();
+  }
+  class M { String g() { return Sub22.this.new In("s").s + Sub22.this.new In().put("s"); } }
   public static void main(String[] a) { System.out.println(new Sub22().go()); }
 }
 `,
@@ -2681,7 +2732,10 @@ func TestDecompileReadsAnInnerClassThroughItsOuterInstance(t *testing.T) {
 	text := decompiled["Use22"]
 	wantText(t, text, `Outer22.make().new In().put("s")`, `this.f.new In().put("s")`, `H22.F.new In().put("s")`,
 		`Outer22.make().new In("s")`, `own.new In((Object) "s")`, `raw.new In((Object) "s")`,
-		`own.new In().put((Object) "s")`, `raw.new In().put((Object) "s")`)
+		`own.new In().put((Object) "s")`, `raw.new In().put((Object) "s")`, `H22.gen().new In().put((Object) "s")`,
+		`H22.of("s").new In().put("s")`, `var1.new In((Object) "s")`, `var2.new In("s")`, `new Sb22().new In("s")`, `new Outer22().new In((Object) "s")`,
+		`H22.F.new In().new In2("s")`, `return this.new In("s").s;`, `(List<String>) (List) this.names`,
+		`(List<String>) (List) names()`, `A.b.put((Object) "s")`, `.b().put((Object) "s")`)
 	expected := runJava(t, classes, "Use22")
 	alone := filepath.Join(t.TempDir(), "alone")
 	compileWithJavacOn(t, alone, "Use22", text, classes)
@@ -2689,10 +2743,18 @@ func TestDecompileReadsAnInnerClassThroughItsOuterInstance(t *testing.T) {
 		t.Errorf("the decompiled class runs differently: %q vs %q\n%s", actual, expected, text)
 	}
 	text = decompiled["Sub22"]
-	wantText(t, text, `this.new In().put((Object) "s")`)
+	wantText(t, text, `this.new In().put((Object) "s")`, `Sub22.this.new In().put((Object) "s")`,
+		`Sub22.this.new In((Object) "s")`)
 	expected = runJava(t, classes, "Sub22")
 	compileWithJavacOn(t, alone, "Sub22", text, classes)
 	if actual := runJava(t, alone+string(os.PathListSeparator)+classes, "Sub22"); actual != expected {
+		t.Errorf("the decompiled class runs differently: %q vs %q\n%s", actual, expected, text)
+	}
+	text = decompiled["Sc22"]
+	wantText(t, text, `this.new In("s")`)
+	expected = runJava(t, classes, "Sc22")
+	compileWithJavacOn(t, alone, "Sc22", text, classes)
+	if actual := runJava(t, alone+string(os.PathListSeparator)+classes, "Sc22"); actual != expected {
 		t.Errorf("the decompiled class runs differently: %q vs %q\n%s", actual, expected, text)
 	}
 }
