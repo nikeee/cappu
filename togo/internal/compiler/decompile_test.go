@@ -3106,7 +3106,9 @@ func TestDecompileCastsAnAnonymousNewAsItsSuperCallPassesOn(t *testing.T) {
 // the JDK's or of the siblings without type parameters, a member of the class
 // itself, also a private one. A member javac added has no Signature: a bridge
 // that makes a method public is read for the method above it (Pub13's r()),
-// and a captured variable is taken to have type arguments. A null passed to an
+// and a captured variable is taken to have type arguments, also where Use13$1
+// is decompiled on its own, declaring it raw: passed, it is cast as source
+// typed it. A null passed to an
 // inner class of a static class, or of one of the JDK's without type
 // parameters, is written beside a lambda, and a top-level class with a `$` in
 // its name is named by it.
@@ -3216,6 +3218,16 @@ public class Use13 {
 	compileWithJavacOn(t, again, "Use13", text, classes)
 	if actual, expected := runJava(t, again+string(os.PathListSeparator)+classes, "Use13"), runJava(t, classes, "Use13"); actual != expected {
 		t.Errorf("the decompiled program runs differently: %q vs %q", actual, expected)
+	}
+	at = filepath.Join(classes, "Use13$1.class")
+	if text, err = DecompileWith(readFile(t, at), SiblingsBeside(at, "Use13$1")); err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, text, ".m((List<String>) (List) this.val$l)")
+	nested := filepath.Join(t.TempDir(), "nested")
+	compileWithJavacOn(t, nested, "Use13$1", text, classes)
+	if actual, expected := runJava(t, nested+string(os.PathListSeparator)+classes, "Use13"), runJava(t, classes, "Use13"); actual != expected {
+		t.Errorf("the class decompiled on its own runs differently: %q vs %q\n%s", actual, expected, text)
 	}
 }
 

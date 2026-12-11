@@ -1601,8 +1601,9 @@ abstract one is found; a field there would be ambiguous beside an interface's,
 which is taken. A member javac added has no Signature to tell: a bridge that
 makes a method public is passed for the method it calls above, and a captured
 `val$x` or a `this$0` is taken to have type arguments, but in a class
-decompiled on its own, which declares them raw
-(`rawSynthetic`: `final Outer this$0`). Which classes are
+decompiled on its own, which declares them raw (`rawSynthetic`:
+`final Outer this$0`), as a receiver or an outer instance: passed, they are
+cast as source typed them (`expr.Unchecked`). Which classes are
 generic the siblings say, or the JDK's table (`ArrayList<`). A class the file
 names nowhere else is imported all the same (`ClassFile.castSignatures`): a
 qualified `java.lang.Integer` in the text would keep `withSimpleNames` from
@@ -1657,8 +1658,8 @@ overload too; an anonymous class's type arguments
 are not put in for an overload's type variable on a call of its members (`new
 Gen<Object>() {}.put((Object) sb)` loses its cast), nor is a type variable of
 the called method its own told from one of its class (`<U> m(U)` beside
-`m(CharSequence)` loses it, also a static one of the outer class a nested
-class decompiled on its own calls, which that class does not write); an
+`m(CharSequence)` loses it, also one of the outer class, static or not, a
+nested class decompiled on its own calls, which that class does not write); an
 anonymous class's `new` whose parameter names a type variable of the
 constructor (`<Y extends CharSequence> GenX(List<Y>)` beside
 `GenX(Collection<Integer>)`), cast raw, or whose argument is an array

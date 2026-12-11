@@ -5176,8 +5176,9 @@ func (d *bodyDecompiler) parameterized(class string) bool {
 // a field there would be ambiguous beside an interface's. One javac added
 // has no Signature to tell: a bridge that makes a method public is passed
 // for the method it calls above, and a captured `val$x` or a `this$0`,
-// declared nowhere else, is taken to have type arguments, but where the class
-// is decompiled on its own, which declares them raw (rawSynthetic).
+// declared nowhere else, is taken to have type arguments; where the class is
+// decompiled on its own, which declares them raw, the read takes them raw as
+// the text names them (rawSynthetic), not as source passed them.
 func (d *bodyDecompiler) rawSource(owner, name, descriptor string, static bool) (bool, bool) {
 	method := strings.HasPrefix(descriptor, "(")
 	caller := d.classFile.ThisClass
