@@ -631,8 +631,8 @@ public class PVY extends Mid implements G<String> { public String m(String s) { 
 // itself, Cm's compare of a Comparator beside it does, also compiled for 10.
 // Ov, compiled with `-target 8` but not `--release`, is below a class the
 // JDK gained in 9, read as of the newest: javac writes visitRecordComponent's
-// bridge itself. Each main calls the method through the type above, which
-// takes the bridge.
+// bridge itself. Each main has the method called through the type above
+// (Cm's and Cn's by the JDK's sort), which takes the bridge.
 func TestDecompileWritesTheBridgeTheJDKOfItsReleaseNeeds(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")

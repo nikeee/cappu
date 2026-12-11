@@ -1884,32 +1884,33 @@ which a class below then lacks, but does where it is a default one, which a
 call through the type above then takes (`go(String)` of a `J extends Mid`,
 where `Mid extends Rd<String>` is written raw, beside `Rd`'s default `go(T)`);
 missing on a class, it does not compile where the method above is abstract
-(`unmarshal` of a class below `XmlAdapter<String, Integer>` at 8), and
-elsewhere compiles and runs differently: a call through the JDK's type takes
-the JDK's method, not the override (`addFirst` of a class below
-`ArrayDeque<String>` called through a `Deque<String>`). Writing a supertype's
-type arguments would serve both; the bodies, written against erased types, do
-not take them yet. Not a bridge that only narrows the return type, which
-source overrides as it is. One that hands a parameter on uncast, to a wider
-one, calls a method of the superclass: where the head writes that superclass
-raw, the argument is cast to it (`tryAdvance((Object) c)` behind
-`tryAdvance(Consumer)`), as it is the virtual call would take the bridge
-itself; where it writes it as it is, the method is generic (`m(String)` of a
-`Base<String>` behind an interface's `m(String)`), and javac writes the bridge
-- unless the type argument is not the erasure of the interface's parameter
-(`Base<List<String>>` behind `m(List<T>)`), and a bridge that casts to such a
-method's erased parameter (`m((CharSequence) o)` for `Base<String>`'s `m(T
-extends CharSequence)`) still takes the bridge itself: gaps too. The written
-bridge calls the method virtually (javac's calls an inherited one with
-invokespecial, and a subclass that overrides it has a bridge of its own, which
-the text does not write), has none of the annotations javac copied onto it,
-its parameters' neither, and is no bridge to reflection any more. Written, it
-maps the line javac gave it, the class's. A method the text leaves out (any
-other bridge, one of an anonymous class too, `values`, a record accessor, an
-implicit constructor) has no lines rather than a guess - except an anonymous
-class's constructor, whose lines are the statement that creates it
-(`classLines`, which skips the bridges and the other methods javac made up,
-but not a lambda's).
+(`unmarshal` of an `X extends BaseX`, where `BaseX extends XmlAdapter<String,
+Integer>` is written raw, at 8), and elsewhere compiles and runs differently:
+a call through the JDK's type takes the JDK's method, not the override
+(`addFirst` of a `Q extends BaseQ`, where `BaseQ extends ArrayDeque<String>`
+is written raw, called through a `Deque<String>`). Writing a supertype's type
+arguments would serve both; the
+bodies, written against erased types, do not take them yet. Not a bridge that
+only narrows the return type, which source overrides as it is. One that hands
+a parameter on uncast, to a wider one, calls a method of the superclass: where
+the head writes that superclass raw, the argument is cast to it
+(`tryAdvance((Object) c)` behind `tryAdvance(Consumer)`), as it is the virtual
+call would take the bridge itself; where it writes it as it is, the method is
+generic (`m(String)` of a `Base<String>` behind an interface's `m(String)`),
+and javac writes the bridge - unless the type argument is not the erasure of
+the interface's parameter (`Base<List<String>>` behind `m(List<T>)`), and a
+bridge that casts to such a method's erased parameter (`m((CharSequence) o)`
+for `Base<String>`'s `m(T extends CharSequence)`) still takes the bridge
+itself: gaps too. The written bridge calls the method virtually (javac's calls
+an inherited one with invokespecial, and a subclass that overrides it has a
+bridge of its own, which the text does not write), has none of the annotations
+javac copied onto it, its parameters' neither, and is no bridge to reflection
+any more. Written, it maps the line javac gave it, the class's. A method the
+text leaves out (any other bridge, one of an anonymous class too, `values`, a
+record accessor, an implicit constructor) has no lines rather than a guess -
+except an anonymous class's constructor, whose lines are the statement that
+creates it (`classLines`, which skips the bridges and the other methods javac
+made up, but not a lambda's).
 
 The formatter counts a comment where it wraps a line, so formatting the marked
 text gives other line breaks, and reflows string literals at other `" + "`
@@ -2140,8 +2141,7 @@ where that JDK's was older (`ElementKindVisitor9` of JDK 11, which lacks
 `visitTypeAsRecord`): a bridge the class file has is then written where javac
 writes it too, which clashes, or left out where javac does not write it, which
 does not compile, or, beside a default method of an interface, compiles and
-calls another method: that default one, or, on a JDK that has the method, the
-JDK's.
+calls another: that default one, or the JDK's on a JDK that has the method.
 
 ## Nested class names: from InnerClasses, never from the `$`
 
