@@ -2830,14 +2830,14 @@ public class Use22 extends Base22 {
 // `new` names its type arguments, also through its outer class (Si24's
 // `new In() {}`), but a raw one (Use24's anon), and so does a variable
 // it types (Pu24's typed), nor is a variable of a class without type
-// parameters raw (Sub24); what a class of the JDK's declares is taken as not
-// erased, as its table does not tell which (`accessFlags()` of Executable,
-// `getClass()` through a List); the interfaces above an interface are walked
-// (IC24), a type variable's bound through another (m2), and the lookup
-// stops at a class of the chain the siblings do not read (Bh24, hidden from
-// Pu24), but the JDK's (Ct24 extends Thread, Cj24 jdk.jfr.Event, Ca24 an
-// ArrayList, Co24 org.xml.sax's DefaultHandler, Ch8 JAXB's XmlAdapter at
-// release 8), and takes `Map<?, ? extends Object>` as no type arguments.
+// parameters raw (Sub24); what a class of the JDK's declares is taken
+// as not erased, as its table does not tell which (`accessFlags()` of
+// Executable, `getClass()` through a List); the interfaces above an
+// interface are walked (IC24), a type variable's bound through another
+// (m2), and the lookup stops at a class of the chain the siblings do not
+// read (Bh24, hidden from Pu24), but the JDK's (Ct24 extends Thread, Cj24
+// jdk.jfr.Event, Ca24 an ArrayList, Ch17 a library's XmlAdapter of JAXB at
+// release 17), and takes `Map<?, ? extends Object>` as no type arguments.
 func TestDecompileCastsAnOuterInstanceRawThatAWholeProgramErases(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
@@ -2893,8 +2893,6 @@ func TestDecompileCastsAnOuterInstanceRawThatAWholeProgramErases(t *testing.T) {
 		"Cj24.java": `public class Cj24 extends jdk.jfr.Event implements IB24 { }
 `,
 		"Ca24.java": `public class Ca24 extends java.util.ArrayList<String> implements IB24 { }
-`,
-		"Co24.java": `public class Co24 extends org.xml.sax.helpers.DefaultHandler implements IB24 { }
 `,
 		"Si24.java": `public class Si24 extends Outer24<String> { public String go() { return W24.wInX(new In() { }).put("s"); } }
 `,
@@ -3047,7 +3045,7 @@ public class H24 {
       + Ap24.make().m(H24.rawOuter().ls())
       + new Cc24().wrapD(new Sub24().new In()).put("s") + W24.m2(new Sub24().new In()).put("s")
       + new Ct24().wrapD(new Sub24().new In()).put("s") + new Cj24().wrapD(new Sub24().new In()).put("s")
-      + new Ca24().wrapD(new Sub24().new In()).put("s") + new Co24().wrapD(new Sub24().new In()).put("s") + anon();
+      + new Ca24().wrapD(new Sub24().new In()).put("s") + anon();
   }
   @SuppressWarnings({"rawtypes", "unchecked"}) static String anon() {
     return W24.wout(new Outer24() { }).put((Object) "s");
@@ -3085,7 +3083,6 @@ public class H24 {
 		`new Ct24().wrapD(((Outer24) new Sub24()).new In()).put((Object) "s")`, `}).put((Object) "s");`,
 		`new Cj24().wrapD(((Outer24) new Sub24()).new In()).put((Object) "s")`,
 		`new Ca24().wrapD(((Outer24) new Sub24()).new In()).put((Object) "s")`,
-		`new Co24().wrapD(((Outer24) new Sub24()).new In()).put((Object) "s")`,
 		`var0.box().put((Object) "s") + new Outer24().box().put((Object) "s") + W24.wrap(var1).put((Object) "s")`)
 	// A constructor's `super(..)` takes no cast of the instance, nor does an
 	// instance cast raw already.
@@ -3158,20 +3155,40 @@ public class H24 {
 			t.Errorf("the classes decompiled on their own run differently: %q vs %q", actual, expected)
 		}
 	}
-	// A class of the JDK's that only an older release has is the JDK's for a
-	// class compiled for that release: JAXB's XmlAdapter at 8, which the JDK
-	// no longer runs, so only the text is told.
-	_, old := decompileProgram(t, map[string]string{"Box8.java": `public class Box8<T> { public String put(T t) { return "T"; } public String put(CharSequence c) { return "C"; } }
-`, "IB8.java": `public interface IB8 { default Box8<String> w(java.util.List<String> l) { return new Box8<>(); } }
-`, "Ch8.java": `public class Ch8 extends javax.xml.bind.annotation.adapters.XmlAdapter<String, String> implements IB8 {
+	// A class of a package the JDK has dropped is the JDK's API in any
+	// release, also where a library gives it later: JAXB's XmlAdapter
+	// beside a class compiled for 17.
+	lib, stub := t.TempDir(), filepath.Join(t.TempDir(), "XmlAdapter.java")
+	if err := os.WriteFile(stub, []byte(`package javax.xml.bind.annotation.adapters;
+public abstract class XmlAdapter<ValueType, BoundType> {
+  protected XmlAdapter() { }
+  public abstract BoundType unmarshal(ValueType v) throws Exception;
+  public abstract ValueType marshal(BoundType v) throws Exception;
+}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("javac", "--release", "17", "-d", lib, stub).CombinedOutput(); err != nil {
+		t.Fatalf("javac: %v\n%s", err, out)
+	}
+	jaxb, decompiledJaxb := decompileProgram(t, map[string]string{"Box17.java": `public class Box17<T> { public String put(T t) { return "T"; } public String put(CharSequence c) { return "C"; } }
+`, "IB17.java": `public interface IB17 { default Box17<String> w(java.util.List<String> l) { return new Box17<>(); } }
+`, "Ch17.java": `public class Ch17 extends javax.xml.bind.annotation.adapters.XmlAdapter<String, String> implements IB17 {
   public String unmarshal(String v) { return v; }
   public String marshal(String v) { return v; }
 }
-`, "Use8.java": `@SuppressWarnings({"rawtypes", "unchecked"}) public class Use8 {
-  static String go(java.util.List l) { return new Ch8().w(l).put((Object) "s"); }
+`, "Use17.java": `@SuppressWarnings({"rawtypes", "unchecked"}) public class Use17 {
+  static String go(java.util.List l) { return new Ch17().w(l).put((Object) "s"); }
+  public static void main(String[] a) { System.out.println(go(new java.util.ArrayList())); }
 }
-`}, "--release", "8")
-	wantText(t, old["Use8"], `new Ch8().w(arg0).put((Object) "s")`)
+`}, "--release", "17", "-cp", lib)
+	wantText(t, decompiledJaxb["Use17"], `new Ch17().w(arg0).put((Object) "s")`)
+	path := jaxb + string(os.PathListSeparator) + lib
+	again := filepath.Join(t.TempDir(), "again")
+	compileWithJavacOn(t, again, "Use17", decompiledJaxb["Use17"], path)
+	if actual, expected := runJava(t, again+string(os.PathListSeparator)+path, "Use17"), runJava(t, path, "Use17"); actual != expected {
+		t.Errorf("Use17 decompiled on its own runs differently: %q vs %q", actual, expected)
+	}
 }
 
 // A Signature that is not one gives the anonymous class's `new` no type

@@ -1716,9 +1716,9 @@ did not (`new Gen<Integer>() {}.bs().put("s")`, `var1.put(arg0)` of a
 would mend; a member a class of the JDK's declares, reached through a raw
 receiver, also a variable the text declares erased, is taken as not erased
 (`var1.stream()` of a `List<String>`, `((ArrayList) H.genL()).stream()`);
-an unchecked call of an interface's default method is taken as checked where
-a class of the chain the siblings do not read, and neither jdkClass nor the
-table for the class's release takes as the JDK's (a library's, or one of the
+an unchecked call of an interface's default method is taken as checked
+where a class of the chain the siblings do not read, and neither jdkClass
+nor the table in any release takes as the JDK's (a library's, or one of the
 JDK's under com/sun/, where JNA's are too: `com.sun.net.httpserver.Filter`),
 may declare the method; and a parameter of a type variable of the
 class, which the receiver's type arguments give (`take(T)` of a
