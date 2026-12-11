@@ -1143,15 +1143,16 @@ public class Run {
 	// parameters, also of more arguments than its array's one, and one that
 	// overrides nothing where every type above is read, or that is not public
 	// beside a JDK supertype; and one beside a package-private overload of the
-	// package, a static one, also an interface's (Si's, also of the interface
-	// the text names, Cn's, without whose cast `accept((short) 1)` binds the
-	// JDK's `accept(int)`), which is not inherited, a private one of the type
+	// package, a static one, an interface's too, which is not inherited (Si's;
+	// Cn's, of the interface the text names: uncast, `accept((short) 1)` binds
+	// the JDK's `accept(int)`; Sy's above Sx and Sp's above Ps2, of the
+	// anonymous member's own descriptor), a private one of the type
 	// the text names in a class of this nest (In2's, Pi's, not In3's above
 	// In4), also of the anonymous member's descriptor (In5's, Pj's), one of an
 	// interface the siblings read (Act, which a lambda fits as well as a
 	// Runnable), or one of a reference type beside a primitive (Ps's), as the
-	// JDK's methods are not known: the PrintStream above takes `print((short)
-	// 5)` as `print(int)`. Not one beside overloads the call may not take: of
+	// JDK's methods are not known: Ps's PrintStream takes `print((short) 5)`
+	// as `print(int)`. Not one beside overloads the call may not take: of
 	// an unrelated parameter type, of more or fewer parameters, a private one
 	// of another top-level class (Ib's of the package), a package-private one
 	// of another package.
@@ -1189,6 +1190,10 @@ public class Run {
   static abstract class In6 extends java.io.InputStream implements Si { public int read() { return 0; } }
   static class Ps extends java.io.PrintStream { Ps() { super(System.out, true); } public void print(Act a) {} }
   interface Cn extends java.util.function.IntConsumer { static void accept(Object o) {} }
+  interface Sy { static void accept(short s) {} }
+  interface Sx extends Sy, java.util.function.IntConsumer {}
+  interface Sp { static void print(short s) {} }
+  static class Ps2 extends java.io.PrintStream implements Sp { Ps2() { super(System.out, true); } }
   static abstract class Bf implements Runnable { public void run() {} public String go(Act a) { a.act(); return "B"; } }
   static class Va implements Comparable<Va> { public int compareTo(Va o) { return 0; } public String m(Object a, Object... rest) { return "Va"; } }
   static class Q {}
@@ -1214,6 +1219,10 @@ public class Run {
     ps.print((short) 5);
     var cn = new Cn() { public void accept(int i) {} public void accept(short s) {} };
     cn.accept((short) 1);
+    var sx = new Sx() { public void accept(int i) {} public void accept(short s) {} };
+    sx.accept((short) 1);
+    var ps2 = new Ps2() { public void print(short s) {} };
+    ps2.print((short) 5);
     return in.read(new byte[2]) + va.m("y") + q.q() + c.r() + c2.p(1) + c2.s("z") + pb.read(new byte[1])
         + ct.t("x") + cu.u("x") + in2.read(Thread.currentThread()) + f.go((Runnable) () -> {}) + va3.m("a", "b", "c")
         + in4.read(Thread.currentThread()) + pi.go(Thread.currentThread()) + ib.read(Thread.currentThread())
@@ -1236,7 +1245,7 @@ public abstract class PBase extends java.io.InputStream {
 	}
 	wantText(t, text, "((JM$1) ", "((JM$2) ", "((JM$3) ", "((JM$5) ", "((JM$6) ", "((JM$7) ", "((JM$10) ",
 		"((JM$11) ", "((JM$12) ", "((JM$13) ", "((JM$14) ", "((JM$16) ",
-		"((JM$18) ", "((JM$19) ", "((JM$20) ", "((JM$21) ", "((JM$22) ")
+		"((JM$18) ", "((JM$19) ", "((JM$20) ", "((JM$21) ", "((JM$22) ", "((JM$23) ", "((JM$24) ")
 	wantNoText(t, text, "((JM$4) ", "((JM$8) ", "((JM$9) ", "((JM$15) ", "((JM$17) ")
 	// Of the classes read, an interface is related to any class but a final
 	// one, and two classes only through their supertypes.
@@ -1259,9 +1268,10 @@ public abstract class PBase extends java.io.InputStream {
 	wantText(t, text, "((JM$3) ")
 }
 
-// One value may be passed to parameters of both types where one is the other
-// or below it, a type on the way is not known, or both are primitive but one
-// boolean, or one is primitive, also boolean, and the other a reference;
+// One value is taken to fit parameters of both types where one is the other or
+// below it, a type on the way is not known, both are primitive and neither or
+// both boolean, or one is primitive, also boolean, and the other a reference,
+// wider than boxing reaches;
 // arrays where their reference elements are, and to Object, Cloneable and
 // Serializable. An overload of as many parameters may take a call, and a
 // varargs one of as many or fewer before its array, also of none.

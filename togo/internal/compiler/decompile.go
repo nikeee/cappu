@@ -6283,7 +6283,8 @@ func (d *bodyDecompiler) qualified(instance expr, owner, name, descriptor string
 // nor a package-private one of another package. As the JDK's methods are not
 // known, which the call may bind where the guess is wrong (`print(short)`
 // beside a `PrintStream`, which takes it as `print(int)`), an interface's
-// static method counts too, though it is not inherited, and a primitive is
+// static method counts too, also of the member's own descriptor, though it is
+// not inherited, and a primitive is
 // related to any reference type: cast where source needed none, rather than
 // bound to another method silently. A class not read binds apart.
 func (d *bodyDecompiler) bindsApart(owner, name, descriptor string) bool {
@@ -6333,7 +6334,7 @@ func (d *bodyDecompiler) bindsApart(owner, name, descriptor string) bool {
 			return false
 		}
 		overloaded = overloaded || slices.ContainsFunc(super.Methods, func(m Member) bool {
-			return m.Name == name && (m.Descriptor != descriptor || m.Flags&accPrivate != 0) &&
+			return m.Name == name && (m.Descriptor != descriptor || m.Flags&(accPrivate|accStatic) != 0) &&
 				m.Flags&(accBridge|accSynthetic) == 0 &&
 				(m.Flags&accPrivate == 0 || one == named && top(one) == top(d.classFile.ThisClass)) &&
 				(m.Flags&(accPublic|accProtected) != 0 || packageOf(one) == packageOf(d.classFile.ThisClass)) &&

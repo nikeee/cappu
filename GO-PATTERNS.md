@@ -1697,7 +1697,8 @@ reference type), also where a supertype is the JDK's, which is otherwise taken
 to have the method a public or protected one overrides. As the JDK's methods
 are not known, and the call binds one of them where that guess is wrong
 (`print(short)` beside a `PrintStream`, which takes it as `print(int)`), an
-interface's static method counts too, though it is not inherited, and a
+interface's static method counts too, also of the member's own descriptor,
+though it is not inherited, and a
 primitive is related to any reference type, wider than boxing reaches: cast
 where source needed none, rather than bound to another method silently. An
 override of a generic method counts as apart too: a whole program decompiled
@@ -1706,15 +1707,18 @@ a `var` declared by `-g` as the anonymous type, which does not compile; a
 public method of the class beside an overload of the name only a JDK supertype
 has, taken to override it, which the call binds silently where no overload
 above the siblings read is one `overloadTakes` counts: none of the name
-(`print(short)` of a `PrintStream`), one of another number of parameters
-(`print(Act, int)`), one of a parameter type `related` does not relate: a
-boolean beside another primitive (`print(boolean)`), two classes below none of
-the other, of the JDK's or the siblings' (`print(Integer)` beside
-`print(String)`), an interface the siblings read beside a final class they
-read, an array beside a class but Object, Cloneable or Serializable, or beside
-an array of a primitive or unrelated element type (`print(Act)` beside
-`print(int[])`, `print(int[])` beside `print(long[])`), and a private or
-another package's package-private one, which the call does not see; an
+(`print(short)` of a `PrintStream`), one of another number of parameters but a
+varargs one of fewer before its array (`print(Act, int)`), a private or
+another package's package-private one, which the call does not see, and one of
+a parameter type `related` does not relate (another primitive beside a
+boolean, or a boolean beside one: `print(short)` beside `print(boolean)`; two
+types below none of the other, neither an interface the siblings read, of the
+JDK's, the siblings' or one of each, as the table takes a JDK interface for a
+class: `print(Integer)` beside `print(String)` or `print(Runnable)`; an
+interface the siblings read beside a final class they read; an array beside a
+class but Object, Cloneable or Serializable, either way, or beside an array
+where either element type is primitive or the two are unrelated:
+`print(int[])` beside `print(Act)`, `print(long[])` or `print(String[])`); an
 interface's static method above, or a reference type beside a primitive,
 counted, which casts where source needed none (`read(byte[])` beside a static
 `read(Object)` of an interface, `write(byte[])` beside a `write(int)` above),
