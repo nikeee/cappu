@@ -279,8 +279,8 @@ func javaHome() string {
 // which is one of a release the table lists the class in: checked where
 // ct.sym holds every one of them, as an older JDK's may lack the release a
 // class gained them in. A newer release ct.sym holds is logged: the table
-// reads class files of it as of its newest, and answers no names for them,
-// until it is updated under that JDK.
+// reads class files of it as of its newest, and answers no names for them
+// but which of its classes are nested, until it is updated under that JDK.
 // `UPDATE_BASELINES=1` writes it anew from that JDK, whose ct.sym has to hold
 // every release the table does.
 func TestJdkNamesAreTheJdks(t *testing.T) {
@@ -440,9 +440,10 @@ func TestJdkNamesAreNotReadForALaterRelease(t *testing.T) {
 	}
 }
 
-// The table reads a class's generic methods and its supertypes for the
-// release a class was compiled for, one outside its releases as releaseOf
-// says: the newest before it, else the newest.
+// The table reads a class's generic methods for the release a class was
+// compiled for, and a class outside its releases as declaring none
+// (reachesGenericJDK); declaresAbove asks it for the release releaseOf
+// says: that one, else the newest before it, else the newest.
 func TestJdkNamesReadAMethodByRelease(t *testing.T) {
 	schedule := "schedule(Ljava/util/concurrent/Callable;JLjava/util/concurrent/TimeUnit;)"
 	for _, c := range []struct {

@@ -629,9 +629,10 @@ public class PVY extends Mid implements G<String> { public String m(String s) { 
 // library's XmlAdapter beside a class compiled for 17 is read as the JDK's of
 // 10, whose API it has. Ad's unmarshal needs no bridge javac does not write
 // itself, Cm's compare of a Comparator beside it does, also compiled for 10.
-// Ov, compiled with `-target 8` but not `--release`, extends a class the JDK
-// gained in 9, read as of the newest: javac writes visitRecordComponent's
-// bridge itself.
+// Ov, compiled with `-target 8` but not `--release`, is below a class the
+// JDK gained in 9, read as of the newest: javac writes visitRecordComponent's
+// bridge itself. Ad and Ov call their method through the JDK's type, which
+// takes the bridge.
 func TestDecompileWritesTheBridgeTheJDKOfItsReleaseNeeds(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
@@ -668,14 +669,14 @@ public class St extends Base17 implements Stack<String> {
   public void addFirst(String s) { System.out.print("st" + s); }
   public static void main(String[] args) { Stack<String> s = new St(); s.addFirst("x"); }
 }
-`, "addFirst(Object", true, ""},
+`, `addFirst\([\w.]*Object `, true, ""},
 		{"21", "K21", `class BaseK21 extends java.util.ArrayList<String> {}
 public class K21 extends BaseK21 implements Comparable<K21> {
   public void addFirst(String s) { System.out.print("k" + s); }
   public int compareTo(K21 o) { return 0; }
   public static void main(String[] a) { java.util.List<String> l = new K21(); l.addFirst("x"); }
 }
-`, "addFirst(Object", false, ""},
+`, `addFirst\([\w.]*Object `, false, ""},
 		{"17", "F17", `import java.util.concurrent.*;
 class MyCall implements Callable<String> { public String call() { return "x"; } }
 interface Sched<T extends Callable<?>> { void schedule(T c, long d, TimeUnit u); }
@@ -683,7 +684,7 @@ public class F17 extends ForkJoinPool implements Sched<MyCall> {
   public void schedule(MyCall c, long d, TimeUnit u) { System.out.print("f" + c.call()); }
   public static void main(String[] a) { Sched<MyCall> s = new F17(); s.schedule(new MyCall(), 1, TimeUnit.SECONDS); }
 }
-`, "schedule(Callable", true, ""},
+`, `schedule\([\w.]*Callable `, true, ""},
 		{"8", "C8", `import java.util.concurrent.*;
 interface Timed<T> { CompletableFuture<T> completeOnTimeout(T v, long t, TimeUnit u); }
 class Base8 extends CompletableFuture<String> {}
@@ -691,18 +692,17 @@ public class C8 extends Base8 implements Timed<String> {
   public CompletableFuture<String> completeOnTimeout(String v, long t, TimeUnit u) { System.out.print("c" + v); return this; }
   public static void main(String[] a) { Timed<String> x = new C8(); x.completeOnTimeout("x", 1, TimeUnit.SECONDS); }
 }
-`, "completeOnTimeout(Object", true, ""},
+`, `completeOnTimeout\([\w.]*Object `, true, ""},
 		{"17", "Ad", `abstract class BaseAd extends javax.xml.bind.annotation.adapters.XmlAdapter<String, Integer> {
   public String marshal(Integer v) { return "" + v; }
 }
 public class Ad extends BaseAd implements Comparable<Ad> {
   public Integer unmarshal(String v) { System.out.print("a" + v); return 1; }
   public int compareTo(Ad o) { return 0; }
-  public static void main(String[] a) throws Exception {
-    javax.xml.bind.annotation.adapters.XmlAdapter<String, Integer> x = new Ad(); x.unmarshal("x");
-  }
+  static Integer call(javax.xml.bind.annotation.adapters.XmlAdapter<String, Integer> x) throws Exception { return x.unmarshal("x"); }
+  public static void main(String[] a) throws Exception { call(new Ad()); }
 }
-`, "unmarshal(Object", false, adapter},
+`, `unmarshal\([\w.]*Object `, false, adapter},
 		{"17", "Cm", comparing("Cm"), "Object arg0, ", true, adapter},
 		{"10", "Cn", comparing("Cn"), "Object arg0, ", true, adapter},
 		{"t8", "Ov", `import javax.lang.model.element.*;
@@ -718,9 +718,10 @@ abstract class BaseOv extends AbstractElementVisitor9<Object, String> {
 public class Ov extends BaseOv implements Comparable<Ov> {
   public Object visitRecordComponent(RecordComponentElement e, String p) { System.out.print(p); return p; }
   public int compareTo(Ov o) { return 0; }
-  public static void main(String[] a) { ElementVisitor<Object, String> r = new Ov(); r.visitRecordComponent(null, "x"); }
+  static Object call(ElementVisitor<Object, String> r) { return r.visitRecordComponent(null, "x"); }
+  public static void main(String[] a) { call(new Ov()); }
 }
-`, "visitRecordComponent(RecordComponentElement arg0, Object", false, ""},
+`, `visitRecordComponent\([\w.]*RecordComponentElement arg0, [\w.]*Object `, false, ""},
 	} {
 		release := []string{"--release", c.release}
 		if c.release == "t8" {
@@ -749,7 +750,7 @@ public class Ov extends BaseOv implements Comparable<Ov> {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(text, c.bridge) != c.written {
+		if regexp.MustCompile(c.bridge).MatchString(text) != c.written {
 			t.Errorf("%s: want the bridge %s written %v:\n%s", c.name, c.bridge, c.written, text)
 		}
 		if err := os.MkdirAll(again, 0o755); err != nil {

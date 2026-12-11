@@ -1806,95 +1806,95 @@ shared by the nested classes) the lines go into the text as comments,
 `/*@2:3,4*/` (method 2, lines 3 and 4) in front of the statement, so they
 survive everything that moves text around after the body is written -
 hoisting, retyping, nesting a class into its outer one - and
-`ExtractLineMarkers` takes them out again: the text that is left is exactly the
-unmarked one. A marker counts wherever it stands on a line outside a string
-literal, and where two claim the same line of a method the later one wins: a
-statement that writes a lambda or an anonymous class claims their lines
-coarsely, and the markers inside put them on their own lines. Block lambdas
-and the methods of an anonymous class are marked inside; its constructor and
-initializer blocks are not, since the heuristics that read them back would see
-the markers. Enum constants carry the lines of `<clinit>` that build them (a
-line several are built on, the first's), and so does an interface's field,
-whose initializer is the statement of its `<clinit>` that assigns it: an
-interface declares no static initializer, so one that assigns its fields and
-nothing else is written as their initializers, and the markers in front of
-each statement go in front of its value. (A value that names nothing but
-literals is what javac folded an initializer to, `DEBUG ? f() : 0` to `0`;
-written as it is, the field would be a constant variable whose reads javac
-inlines and that no longer initialize the interface, so it is written
-`true ? 0 : (Integer) null`, no constant and the same bytecode. Of
-`ON && false` javac leaves a test of ON for nothing, `if (ON) {}`, and then
-`false`, and of `ON || true` the test `if (!ON) {}` and then `true`: test
-and constant are the one initializer `ON && false`, or `!ON || true`, which
-read ON as javac's did, and the test's markers go in front of it.) A body
-refused whole maps every line to its throw, a refused part its lines to the
-part's throw, and so do the lambdas and the local and anonymous classes
-created in them, which the text writes nowhere (`madeLines`, following what
-those create in turn; a top-level class named like one, `Made$1`, is none).
-A class's supertypes are written raw, so a generic one's methods take the
-erased types, which only javac's bridge overrides (`compareTo(Object)` beside
+`ExtractLineMarkers` takes them out again: the text that is left is exactly
+the unmarked one. A marker counts wherever it stands on a line outside a
+string literal, and where two claim the same line of a method the later one
+wins: a statement that writes a lambda or an anonymous class claims their
+lines coarsely, and the markers inside put them on their own lines. Block
+lambdas and the methods of an anonymous class are marked inside; its
+constructor and initializer blocks are not, since the heuristics that read
+them back would see the markers. Enum constants carry the lines of `<clinit>`
+that build them (a line several are built on, the first's), and so does an
+interface's field, whose initializer is the statement of its `<clinit>` that
+assigns it: an interface declares no static initializer, so one that assigns
+its fields and nothing else is written as their initializers, and the markers
+in front of each statement go in front of its value. (A value that names
+nothing but literals is what javac folded an initializer to, `DEBUG ? f() : 0`
+to `0`; written as it is, the field would be a constant variable whose reads
+javac inlines and that no longer initialize the interface, so it is written
+`true ? 0 : (Integer) null`, no constant and the same bytecode. Of `ON &&
+false` javac leaves a test of ON for nothing, `if (ON) {}`, and then `false`,
+and of `ON || true` the test `if (!ON) {}` and then `true`: test and constant
+are the one initializer `ON && false`, or `!ON || true`, which read ON as
+javac's did, and the test's markers go in front of it.) A body refused whole
+maps every line to its throw, a refused part its lines to the part's throw,
+and so do the lambdas and the local and anonymous classes created in them,
+which the text writes nowhere (`madeLines`, following what those create in
+turn; a top-level class named like one, `Made$1`, is none). A class's
+supertypes are written raw, so a generic one's methods take the erased types,
+which only javac's bridge overrides (`compareTo(Object)` beside
 `compareTo(File)`): a bridge for a supertype the class names with type
 arguments is written as a method of its own (`writtenBridge`); a raw type is
-raw all the way up, so that is any bridge but one a supertype written as it
-is (`File`, `Delayed`, an enum's interface) reaches: that one stays generic,
-javac writes its bridges itself, and a written one would clash with them.
-What reaches it is read through the siblings (`declaresAbove`): a method a
-subclass inherits whose signature gives a parameter a type variable
-(`takesTypeVariable`), as only such a one makes javac write a bridge; a
-plain interface's `m(String)` asks for one instead, and a package-private
-method is inherited only through classes of the class's own package, all
-the way up. Of a type they do not read, the JDK's have their supertypes in
-`jdkNames`, though not their type arguments: one reaches the method where
-it or a type above it has one of the name and erased parameters that
-takes a type variable in the class's release, as jdknames.txt lists them
-off ct.sym with the names (`Comparable` above `Calendar`, `ArrayList`'s
-`addFirst` from 21 on, `Comparator<Order>`,
-`Function<String[], Integer>`, `EnumMap.put(Enum, Object)`), and not
-otherwise (`Runnable`, `Number`, `Supplier<String>` for a `handle(String)`).
-A library's type, which is any `jdkNames` does not list (`com.sun.*` and
-`jdk.*` among them), is taken to reach it where it or its type arguments
-name the type the bridge narrows a parameter to, or an array of it, which
-is what a plain type extends a generic one for. Gaps: a type variable
-handed on through a sibling (`Q<T> extends Lib<T>`) is not substituted, a
-library's plain type that names the narrowed type without being generic
-(`Animal` behind `compareTo(Animal)`) keeps the bridge out, a library's
-generic type that names a class the bridge narrows to for another method
-does too (`TreeScanner<String, Void>` beside a `handle(String)`), and a raw
-interface that needs the bridge beside a plain supertype that
-reaches a generic method of the same erasure has no text that compiles,
-with the bridge or without. That is the class compiled against the classes
-it was read beside: a whole program decompiled at once writes those
-supertypes raw too, where the bridges are then missing, for every generic
-method of the JDK's (an enum implementing an interface that extends
-`Comparator<Order>`, classes implementing ones that extend
-`Function<String[], Integer>` or `ListIterator<String>`), a trade for the
-classes decompiled alone. Missing on an interface, the text does not
-compile; missing on a class, it does and runs differently: a call through
-the JDK's type takes the JDK's method, not the override (`addFirst` of a
-class below `ArrayDeque<String>` called through a `Deque<String>`). Writing
-a supertype's type arguments would serve both; the bodies, written against
-erased types, do not take them yet. Not a bridge
-that only narrows the return type, which source overrides as it is. One that
-hands a parameter on uncast, to a wider one, calls a method of the
-superclass: where the head writes that superclass raw, the argument is cast
-to it (`tryAdvance((Object) c)` behind `tryAdvance(Consumer)`), as it is the
-virtual call would take the bridge itself; where it writes it as it is, the
-method is generic (`m(String)` of a `Base<String>` behind an interface's
-`m(String)`), and javac writes the bridge - unless the type argument is not
-the erasure of the interface's parameter (`Base<List<String>>` behind
-`m(List<T>)`), and a bridge that casts to such a method's erased parameter
-(`m((CharSequence) o)` for `Base<String>`'s `m(T extends CharSequence)`)
-still takes the bridge itself: gaps too. The written bridge calls the method
-virtually (javac's calls an inherited one with invokespecial, and a
-subclass that overrides it has a bridge of its own, which the text does not
-write), has none of the annotations javac copied onto it, its parameters'
-neither, and is no bridge to reflection any more.
-Written, it maps the line javac gave it, the class's. A method the text
-leaves out (any other bridge, one of an anonymous class too, `values`, a
+raw all the way up, so that is any bridge but one a supertype written as it is
+(`File`, `Delayed`, an enum's interface) reaches: that one stays generic,
+javac writes its bridges itself, and a written one would clash with them. What
+reaches it is read through the siblings (`declaresAbove`): a method a subclass
+inherits whose signature gives a parameter a type variable
+(`takesTypeVariable`), as only such a one makes javac write a bridge; a plain
+interface's `m(String)` asks for one instead, and a package-private method is
+inherited only through classes of the class's own package, all the way up. Of
+a type they do not read, the JDK's have their supertypes in `jdkNames`, though
+not their type arguments: one reaches the method where it or a type above it
+has one of the name and erased parameters that takes a type variable in the
+class's release, as jdknames.txt lists them off ct.sym with the names
+(`Comparable` above `Calendar`, `ArrayList`'s `addFirst` from 21 on,
+`Comparator<Order>`, `Function<String[], Integer>`, `EnumMap.put(Enum,
+Object)`), and not otherwise (`Runnable`, `Number`, `Supplier<String>` for a
+`handle(String)`). A library's type, which is any `jdkNames` does not list
+(`com.sun.*` and `jdk.*` among them), is taken to reach it where it or its
+type arguments name the type the bridge narrows a parameter to, or an array of
+it, which is what a plain type extends a generic one for. Gaps: a type
+variable handed on through a sibling (`Q<T> extends Lib<T>`) is not
+substituted, a library's plain type that names the narrowed type without being
+generic (`Animal` behind `compareTo(Animal)`) keeps the bridge out, a
+library's generic type that names a class the bridge narrows to for another
+method does too (`TreeScanner<String, Void>` beside a `handle(String)`), and a
+raw interface that needs the bridge beside a plain supertype that reaches a
+generic method of the same erasure has no text that compiles, with the bridge
+or without. That is the class compiled against the classes it was read beside:
+a whole program decompiled at once writes those supertypes raw too, where the
+bridges are then missing, for every generic method of the JDK's (an enum
+implementing an interface that extends `Comparator<Order>`, classes
+implementing ones that extend `Function<String[], Integer>` or
+`ListIterator<String>`), a trade for the classes decompiled alone. Missing on
+an interface, the text does not compile where the method above is abstract,
+which a class below then lacks, but does where it is a default one, which a
+call through the type above then takes (`go(String)` of a `J extends Rd`
+beside `Rd`'s default `go(T)`); missing on a class, it does and runs
+differently: a call through the JDK's type takes the JDK's method, not the
+override (`addFirst` of a class below `ArrayDeque<String>` called through a
+`Deque<String>`). Writing a supertype's type arguments would serve both; the
+bodies, written against erased types, do not take them yet. Not a bridge that
+only narrows the return type, which source overrides as it is. One that hands
+a parameter on uncast, to a wider one, calls a method of the superclass: where
+the head writes that superclass raw, the argument is cast to it
+(`tryAdvance((Object) c)` behind `tryAdvance(Consumer)`), as it is the virtual
+call would take the bridge itself; where it writes it as it is, the method is
+generic (`m(String)` of a `Base<String>` behind an interface's `m(String)`),
+and javac writes the bridge - unless the type argument is not the erasure of
+the interface's parameter (`Base<List<String>>` behind `m(List<T>)`), and a
+bridge that casts to such a method's erased parameter (`m((CharSequence) o)`
+for `Base<String>`'s `m(T extends CharSequence)`) still takes the bridge
+itself: gaps too. The written bridge calls the method virtually (javac's calls
+an inherited one with invokespecial, and a subclass that overrides it has a
+bridge of its own, which the text does not write), has none of the annotations
+javac copied onto it, its parameters' neither, and is no bridge to reflection
+any more. Written, it maps the line javac gave it, the class's. A method the
+text leaves out (any other bridge, one of an anonymous class too, `values`, a
 record accessor, an implicit constructor) has no lines rather than a guess -
 except an anonymous class's constructor, whose lines are the statement that
-creates it (`classLines`, which skips the bridges and
-the other methods javac made up, but not a lambda's).
+creates it (`classLines`, which skips the bridges and the other methods javac
+made up, but not a lambda's).
 
 The formatter counts a comment where it wraps a line, so formatting the marked
 text gives other line breaks, and reflows string literals at other `" + "`
@@ -2071,59 +2071,61 @@ literals, so a new tree spelled either way is hard to forget.
 
 cappu runs without a JDK, and what it decompiles must not depend on the one a
 machine happens to have. A fact it needs about the JDK's own classes - which
-member classes and fields `java.util.AbstractMap` hands down, so that a
-simple name is not written where an inherited one takes it, and which generic
-methods it has, whose bridges javac writes itself - is therefore a table,
-generated from `lib/ct.sym` of a JDK, checked in and embedded (`//go:embed`,
+member classes and fields `java.util.AbstractMap` hands down, so that a simple
+name is not written where an inherited one takes it, and which generic methods
+it has, whose bridges javac writes itself - is therefore a table, generated
+from `lib/ct.sym` of a JDK, checked in and embedded (`//go:embed`,
 `togo/internal/compiler/jdknames.txt`, read once through `sync.OnceValue`).
-ct.sym is javac's own record of the API of the releases `--release` takes,
-its own perhaps not (JDK 21's holds 8 to 20), so one JDK writes the table for
-all of them (JDK 25, 8 to 25), which the jmods of a few JDKs never did: what
-came between them, or before the oldest, was guessed. Four rules keep such a
-table honest. A fact one too many only costs a little, it holds for any
-release: a name too many keeps a name qualified. A class is marked generic
-(`ArrayList<`) where any release gives it type parameters
-(`javax.xml.crypto.NodeSetData` has them from 9). A fact one too many is
-wrong about, it marks with the releases that hold it: a class, and of a class
-a supertype or a generic method, is listed with the releases that have it
-where not all do (`SequencedMap@21-25`, `ScheduledExecutorService@25` above
-ForkJoinPool), and read for the release of the class file asking
-(`jdkRelease`; an older one than the table's as its oldest, a newer one as
-its newest). A class a release does not have is no class of the JDK's for a
-class file of that release where the table tells what it hands down
-(`handedDown`) or what is above it (`reaches`): a library's `javax.xml.bind`
-after 10 is read as any library's type. Its generic methods, which keep a
-bridge out (`declaresAbove`), are read as of another release (`releaseOf`):
-the newest before that has it, whose API the libraries of such a package
-checked have (jaxb-api, jakarta.xml.bind-api 2), or, of a class the JDK gained
-later, which a class file compiled without `--release` names (or against a
-library that has the class), its newest, as the JDK that compiled it had the
-class. The table's test compares it with ct.sym of the JDK of the machine
-(`javaHome`: JAVA_HOME, or the javac on PATH) for every release from 8 up to
-its newest that ct.sym holds, which the table has to know too (a subset check
-for the names, an exact one both ways for the rest, so every leg of the CI
-matrix with a JDK runs it, the legs with JDK 21 up to 20; the mark of type
+ct.sym is javac's own record of the API of the releases `--release` takes, its
+own perhaps not (JDK 21's holds 8 to 20), so one JDK writes the table for all
+of them (JDK 25, 8 to 25), which the jmods of a few JDKs never did: what came
+between them, or before the oldest, was guessed. Four rules keep such a table
+honest. A fact one too many only costs a little, it holds for any release: a
+name too many keeps a name qualified. A class is marked generic (`ArrayList<`)
+where any release gives it type parameters (`javax.xml.crypto.NodeSetData` has
+them from 9). A fact one too many is wrong about, it marks with the releases
+that hold it: a class, and of a class a supertype or a generic method, is
+listed with the releases that have it where not all do (`SequencedMap@21-25`,
+`ScheduledExecutorService@25` above ForkJoinPool), and read for the release of
+the class file asking (`jdkRelease`; an older one than the table's as its
+oldest, a newer one as its newest). A class a release does not have is no
+class of the JDK's for a class file of that release where the table tells what
+it hands down (`handedDown`) or what is above it (`reaches`): a library's
+`javax.xml.bind` after 10 is read as any library's type. Its generic methods,
+which keep a bridge out (`declaresAbove`), are read as of another release
+(`releaseOf`): the newest before that has it, whose API the libraries of such
+a package checked have (jaxb-api, jakarta.xml.bind-api 2), or, of a class the
+JDK gained later, which a class file compiled without `--release` names (or
+against a library that has the class), its newest, as the JDK that compiled it
+had the class. The table's test compares it with ct.sym of the JDK of the
+machine (`javaHome`: JAVA_HOME, or the javac on PATH) for every release from 8
+up to its newest that ct.sym holds, which the table has to know too (a subset
+check for the names, an exact one both ways for the rest, so every leg of the
+CI matrix with a JDK runs it, the legs with JDK 21 up to 20; the mark of type
 parameters, which a class may gain in a release an older JDK's ct.sym lacks,
 only where ct.sym holds every release the table lists the class in, so in
 practice only on the leg with the newest JDK); a newer release is logged, as a
 JDK newer than the table is no error. `UPDATE_BASELINES=1` writes it anew from
 a JDK whose ct.sym holds every release it does; without a JDK, it is checked
 to read back as it is written and to merge from its releases into itself
-(`TestJdkNamesWriteAndReadBack`). And the code refuses to answer names from it
-for a class file newer than its newest release, as it does for a class the
-table does not list; of its methods it reads the newest, where a method that
-release lacks writes a bridge that clashes rather than silently leaving one
-out. Still open: a library of a package the JDK dropped whose class has a
-generic method the JDK's last one lacks, whose bridge is then written and
-clashes; a class file of release 7 or older reads 8, whose generic methods
-(`Map.getOrDefault`) keep out a bridge the class file holds, which javac
-compiling for 7 does not write itself; JDK 25's ct.sym holds no release before
-8; a class file compiled with `-target 8` but not `--release` reads 8's API of
-a class 8 has (`AbstractElementVisitor8`), not that of the JDK that compiled
-it, and one of a class the JDK gained later the newest, where that JDK's was
-older (`ElementKindVisitor9` of JDK 11, which lacks `visitTypeAsRecord`): a
-bridge either has is then left out or written where javac does not, which does
-not compile.
+(`TestJdkNamesWriteAndReadBack`). And the code refuses to answer names from
+it, but which of its classes are nested, for a class file newer than its
+newest release, as it does for a class the table does not list; of its methods
+it reads the newest, where a method that release lacks writes a bridge that
+clashes rather than silently leaving one out. Still open: a library of a
+package the JDK dropped whose class has a generic method the JDK's last one
+lacks, whose bridge is then written and clashes; a class file of release 7 or
+older reads 8, whose generic methods (`Map.getOrDefault`) keep out a bridge
+the class file holds, which javac compiling for 7 does not write itself; JDK
+25's ct.sym holds no release before 8; a class file compiled with `-target N`
+but not `--release` reads N's API of a class N has (`AbstractElementVisitor8`
+at 8, `ElementVisitor` at 11, which lacks `visitRecordComponent`), not that of
+the JDK that compiled it, and one of a class the JDK gained later the newest,
+where that JDK's was older (`ElementKindVisitor9` of JDK 11, which lacks
+`visitTypeAsRecord`): a bridge the class file has is then written where javac
+writes it too, which clashes, or left out where javac does not write it, which
+does not compile, or, beside a default method of an interface, compiles and
+calls that one.
 
 ## Nested class names: from InnerClasses, never from the `$`
 
