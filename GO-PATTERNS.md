@@ -1603,15 +1603,17 @@ one for no type (`((Outer) H.F).new In()`), not for a constructor's
 which names the class raw already, nor where this class may not name the
 outer class (a private one): there the instance is left as the original
 class files name it. javac erases the members a class with type parameters
-declares, reached through a raw type of it, what a method returns
-too, not those a class or an interface above without type parameters
-declares (`G<T> extends Base`, `Types.memberType`); the text names a
-receiver raw where it is a variable, a `new`, a cast or a raw value
-(`namedRaw`). So is what a call returns that takes an argument by unchecked
-conversion (JLS 15.12.2.6), where the parameter, or the bound of a
-type variable of the method's own, has type arguments other than `?` or
-`? extends Object` alone (not `List<?>`): a class with type parameters
-either returns is raw (`((Outer) H.gen()).in().put((Object) "s")`,
+declares, reached through a raw type of it, what a method returns too,
+not those a class or an interface above without type parameters declares
+(`G<T> extends Base`, `Types.memberType`); where the siblings read none
+that declares it, a class of the JDK's with them (`ArrayList.stream()`).
+The text names a receiver raw where it is a variable it declares erased, a
+`new` but an anonymous one, which names its type arguments, a cast that names
+none or a raw value (`namedRaw`). So is what a call returns that takes an
+argument by unchecked conversion (JLS 15.12.2.6), where the parameter, or
+the bound of a type variable of the method's own, has type arguments other
+than `?` or `? extends Object` alone (not `List<?>`): a class with type
+parameters either returns is raw (`((Outer) H.gen()).in().put((Object) "s")`,
 `W.wrap(((Outer) v).new In()).put((Object) "s")`), but for an argument
 that is a generic method's call, which javac infers from the parameter. A
 member of a class this file writes is of the type the text declares, erased
@@ -1705,7 +1707,10 @@ binds its calls of the members it inherits as through a raw one
 (`this.put(arg0)`); a conditional of raw `new`s is not taken as raw
 (`(c ? o.new In<SB>() : o2.new In<SB>()).put(sb)`), nor an array of a
 class with type parameters a raw receiver returns (`raw.boxes()[0]`) or
-the text passes by unchecked conversion; and a parameter of a type variable
+the text passes by unchecked conversion; a call through an anonymous
+`new`, or a variable one types, whose type arguments the text names, is not
+erased in a whole program (`new Gen<Integer>() {}.bs().put("s")`), which
+a cast of the instance raw would be; and a parameter of a type variable
 of the class, which the receiver's type arguments give (`take(T)` of a
 `Holder<Outer<String>.In>`), is not taken to have type arguments, where
 the text casts the instance passed raw beside the original class files.
@@ -1713,10 +1718,9 @@ These do not compile: a package-private overload of a class above the owner,
 which a caller of another package does not reach, taken to take the call
 (`o.m((Object) sb)` beside a package-private `m(Object)` of `a.Base`, called
 from `b`); an anonymous class of an inner class whose outer instance source
-names (`o.new Inner(sb) {}`), written with that instance as an argument; a
-local variable declared with type arguments, taken as raw (`var1.put((Object)
-arg0)`); and a parameter written raw where source gave it type arguments,
-beside which two overloads become ambiguous.
+names (`o.new Inner(sb) {}`), written with that instance as an argument;
+and a parameter written raw where source gave it type arguments, beside
+which two overloads become ambiguous.
 
 javac names the type of the instance source wrote as a member's owner, and a
 package-private member is none of a subclass in another package, which may

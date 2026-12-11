@@ -5246,7 +5246,8 @@ func (d *bodyDecompiler) parameterized(class string) bool {
 // it, as Types.memberType does: one a class javac takes as parameterized
 // declares, not one a class or an interface without type parameters above
 // declares (`G<T> extends Base`); where several interfaces declare it, all of
-// them.
+// them; where none the siblings read does, a class of the JDK's the lookup
+// reaches with type parameters (`ArrayList.stream()`).
 func (d *bodyDecompiler) rawSource(owner, name, descriptor string, static bool) (bool, bool, bool, bool) {
 	method := strings.HasPrefix(descriptor, "(")
 	caller := d.classFile.ThisClass
@@ -5314,7 +5315,7 @@ func (d *bodyDecompiler) rawSource(owner, name, descriptor string, static bool) 
 	}
 	var found []candidate
 	var interfaces []string
-	abstract := false
+	abstract, jdkGeneric := false, false
 	packages := map[string]bool{}
 	for class, seen := owner, map[string]bool{}; class != "" && !seen[class]; {
 		seen[class] = true
@@ -5323,6 +5324,7 @@ func (d *bodyDecompiler) rawSource(owner, name, descriptor string, static bool) 
 			if _, jdk := jdkNames()[class]; !jdk && !abstract && method {
 				return false, false, false, false
 			}
+			jdkGeneric = d.parameterized(class)
 			break
 		}
 		inherited := len(packages) == 0 || len(packages) == 1 && packages[packageOf(class)]
@@ -5352,6 +5354,7 @@ func (d *bodyDecompiler) rawSource(owner, name, descriptor string, static bool) 
 		class := interfaces[0]
 		one, ok := read(class)
 		if seen[class] || !ok {
+			jdkGeneric = jdkGeneric || !ok && d.parameterized(class)
 			continue
 		}
 		seen[class] = true
@@ -5372,7 +5375,7 @@ func (d *bodyDecompiler) rawSource(owner, name, descriptor string, static bool) 
 		inText, inSource, inferred, erased := raw(one.class, one.read, one.member)
 		text, source, cast, erasable, some = text && inText, source && inSource, cast || inferred, erasable && erased, true
 	}
-	return some && text, some && source, some && text && cast, some && erasable
+	return some && text, some && source, some && text && cast, some && erasable || !some && jdkGeneric
 }
 
 // inferredFromNothing reports whether a method's Signature returns a
@@ -5762,23 +5765,27 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 }
 
 // namedRaw reports whether the text names the type of a value without type
-// arguments: a raw value (expr.Raw), a variable, which the text declares
-// erased, a `new`, but one through an outer instance, which construct tells,
-// or a cast that names none.
+// arguments: a raw value (expr.Raw), a variable the text declares erased, not
+// one an anonymous class types (`Gen<Integer> var1 = new Gen<Integer>() {}`),
+// a `new`, but an anonymous one, which names its type arguments, or one
+// through an outer instance, which construct tells, or a cast that names none.
 func (d *bodyDecompiler) namedRaw(value expr) bool {
-	_, variable := d.byName[value.Text]
-	return value.Raw || variable || value.Allocated && !value.Qualified || value.Cast && !strings.Contains(value.Type, "<")
+	held, variable := d.byName[value.Text]
+	return value.Raw || variable && !strings.Contains(held.Type, "<") ||
+		value.Allocated && !value.Qualified && value.Anonymous == "" || value.Cast && !strings.Contains(value.Type, "<")
 }
 
 // takesTypeArguments reports whether the parameter at of the method that
-// owner or a class or an interface above it declares is of a class with type
-// arguments, as its Signature says, or of a type variable of the method's own
-// bounded by one (`<X extends Outer<String>.In> m(X x)`); not of `?` alone or
-// `? extends Object`, which javac takes a raw value for with no unchecked
-// warning, and erases nothing (`List<?>`). The first of owner's superclass
-// chain that declares it is the one, then the interfaces'. A type variable of
-// the class is of the type arguments of a receiver, which the text does not
-// know.
+// owner, a class or an interface above it, or this class, as source declared
+// it, declares is of a class with type arguments, as its Signature says,
+// or of a type variable of the method's own bounded by one, also through
+// another (`<Y extends Outer<String>.In, X extends Y> m(X x)`); not of `?`
+// alone or `? extends Object`, which javac takes a raw value for with no
+// unchecked warning, and erases nothing (`List<?>`). The first of owner's
+// superclass chain that declares it is the one, then the interfaces'; a class
+// of the chain the siblings do not read, but Object, may declare it, which
+// leaves it unknown, taken as not. A type variable of the class is of the
+// type arguments of a receiver, which the text does not know.
 func (d *bodyDecompiler) takesTypeArguments(owner, name, descriptor string, at int) bool {
 	count := len(descriptorParameters(descriptor))
 	read := func(class string) (*ClassFile, bool) {
@@ -5796,18 +5803,22 @@ func (d *bodyDecompiler) takesTypeArguments(owner, name, descriptor string, at i
 		}
 		signature := SignatureOf(class.Methods[i].Attributes, class.Pool)
 		param, _ := signatureParameter(signature, at, count)
-		if strings.HasPrefix(param, "T") {
-			_, bounds, _ := typeParameters(signature)
-			param = bounds[param[1:len(param)-1]]
-		} else if !strings.HasPrefix(param, "L") {
-			return true, false
+		_, bounds, _ := typeParameters(signature)
+		for depth := 0; strings.HasPrefix(param, "T") && depth < 8; depth++ {
+			bound, own := bounds[param[1:len(param)-1]]
+			if !own {
+				break
+			}
+			param = strings.TrimLeft(bound, ":")
 		}
-		return true, strings.Contains(unboundedWildcards.ReplaceAllString(param, ""), "<")
+		return true, strings.HasPrefix(param, "L") && strings.Contains(unboundedWildcards.ReplaceAllString(param, ""), "<")
 	}
 	var interfaces []string
 	for class, depth := owner, 0; class != "" && depth < 64; depth++ {
 		one, ok := read(class)
-		if !ok {
+		if !ok && class != "java/lang/Object" {
+			return false
+		} else if !ok {
 			break
 		}
 		if found, takes := declared(one); found {
