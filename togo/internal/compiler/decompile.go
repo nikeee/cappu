@@ -6320,15 +6320,16 @@ func (d *bodyDecompiler) overloadTakes(overload Member, descriptor string) bool 
 }
 
 // related reports whether one value may be passed to parameters of both
-// descriptor types, as far as the siblings and the JDK's names tell: one is
-// the other or below it, a type on the way is not known, or one is an
-// interface the siblings read and the other no final class they read, which a
-// class of the JDK's, whose table does not tell, is taken for: a lambda fits
-// two functional interfaces. A primitive type is related to any but boolean
-// beside another primitive, and to any reference type, wider than boxing
-// reaches, which bindsApart needs beside the JDK's methods it does not know;
-// an array to an array of a related reference element type, and to Object,
-// Cloneable and Serializable.
+// descriptor types, as far as the siblings and the JDK's names tell, or is
+// taken to: one is the other or below it, a type on the way is not known, or
+// one is an interface the siblings read and the other no final class they
+// read, which a class of the JDK's, whose table does not tell, is taken for:
+// a lambda fits two functional interfaces. A primitive type is related to
+// any but boolean beside another primitive, and to any reference type, also
+// boolean, wider than boxing reaches (`int` to `String`, `byte[]` to `int`),
+// which bindsApart needs beside the JDK's methods it does not know; an array
+// to an array of a related reference element type, and to Object, Cloneable
+// and Serializable.
 func (d *bodyDecompiler) related(one, other string) bool {
 	if one == other {
 		return true

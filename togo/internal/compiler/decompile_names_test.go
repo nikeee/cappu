@@ -998,7 +998,9 @@ func TestDecompileRefusesAnAnonymousClassNamingItsOwnType(t *testing.T) {
 // a conditional or a switch of one is read as it is. Through a `var` of
 // one, a conditional or an assignment of it or a capture, a field or method
 // the class declares apart is read through a cast that does not compile,
-// not silently through the type it extends, also a JDK one.
+// not silently through the type it extends, also a JDK one, and beside a
+// static method of the interface it implements (Cn's), without which the
+// JDK's `accept(int)` takes the call.
 func TestDecompileCastsTheInstanceToTheOwnerOfAMember(t *testing.T) {
 	sources := map[string]string{
 		"Ev.java": `package a;
@@ -1186,6 +1188,8 @@ public class Run {
   interface Si { static int read(Object o) { return -1; } }
   static abstract class In6 extends java.io.InputStream implements Si { public int read() { return 0; } }
   static class Ps extends java.io.PrintStream { Ps() { super(System.out, true); } public void print(Act a) {} }
+  interface Cn extends java.util.function.IntConsumer { static void accept(Object o) {} }
+  static String got = "";
   static abstract class Bf implements Runnable { public void run() {} public String go(Act a) { a.act(); return "B"; } }
   static class Va implements Comparable<Va> { public int compareTo(Va o) { return 0; } public String m(Object a, Object... rest) { return "Va"; } }
   static class Q {}
@@ -1209,10 +1213,12 @@ public class Run {
     var in6 = new In6() { public int read(byte[] b) { return 42; } };
     var ps = new Ps() { public void print(short s) {} };
     ps.print((short) 5);
+    var cn = new Cn() { public void accept(int i) { got = "int"; } public void accept(short s) { got = "short"; } };
+    cn.accept((short) 1);
     return in.read(new byte[2]) + va.m("y") + q.q() + c.r() + c2.p(1) + c2.s("z") + pb.read(new byte[1])
         + ct.t("x") + cu.u("x") + in2.read(Thread.currentThread()) + f.go((Runnable) () -> {}) + va3.m("a", "b", "c")
         + in4.read(Thread.currentThread()) + pi.go(Thread.currentThread()) + ib.read(Thread.currentThread())
-        + in5.read(Thread.currentThread()) + pj.go(Thread.currentThread()) + in6.read(new byte[2]);
+        + in5.read(Thread.currentThread()) + pj.go(Thread.currentThread()) + in6.read(new byte[2]) + got;
   }
 }
 `, "Ib.java": `public abstract class Ib extends java.io.InputStream {
@@ -1231,7 +1237,7 @@ public abstract class PBase extends java.io.InputStream {
 	}
 	wantText(t, text, "((JM$1) ", "((JM$2) ", "((JM$3) ", "((JM$5) ", "((JM$6) ", "((JM$7) ", "((JM$10) ",
 		"((JM$11) ", "((JM$12) ", "((JM$13) ", "((JM$14) ", "((JM$16) ",
-		"((JM$18) ", "((JM$19) ", "((JM$20) ", "((JM$21) ")
+		"((JM$18) ", "((JM$19) ", "((JM$20) ", "((JM$21) ", "((JM$22) ")
 	wantNoText(t, text, "((JM$4) ", "((JM$8) ", "((JM$9) ", "((JM$15) ", "((JM$17) ")
 	// Of the classes read, an interface is related to any class but a final
 	// one, and two classes only through their supertypes.
@@ -1256,7 +1262,8 @@ public abstract class PBase extends java.io.InputStream {
 
 // One value may be passed to parameters of both types where one is the
 // other or below it, a type on the way is not known, or both are primitive
-// but one boolean, or one is primitive and the other a reference; arrays
+// but one boolean, or one is primitive, also boolean, and the other a
+// reference; arrays
 // where their reference elements are, and to Object, Cloneable and
 // Serializable. An overload of as many parameters may take a call, and a
 // varargs one of as many or fewer before its array, also of none.
@@ -1268,7 +1275,8 @@ func TestDecompileRelatesParameterTypes(t *testing.T) {
 	}{
 		{"I", "J", true}, {"Z", "I", false}, {"Z", "Z", true}, {"I", "Ljava/lang/Integer;", true},
 		{"I", "Ljava/lang/String;", true}, {"I", "Ljava/lang/Number;", true}, {"Ljava/lang/Object;", "J", true},
-		{"[B", "I", true}, {"[Ljava/lang/String;", "[Ljava/lang/Object;", true},
+		{"[B", "I", true}, {"[Ljava/lang/String;", "[Ljava/lang/Object;", true}, {"Z", "Ljava/lang/Object;", true},
+		{"Ljava/lang/Short;", "Z", true},
 		{"[Ljava/lang/String;", "[Ljava/lang/Integer;", false}, {"[I", "[J", false}, {"[I", "Ljava/lang/Object;", true},
 		{"[I", "Ljava/lang/Cloneable;", true}, {"Ljava/io/Serializable;", "[I", true}, {"Ljava/lang/Number;", "[I", false},
 		{"Ljava/lang/String;", "Ljava/lang/Integer;", false}, {"Ljava/lang/String;", "Ljava/lang/CharSequence;", true},
