@@ -1602,11 +1602,16 @@ one for no type (`((Outer) H.F).new In()`), not for a constructor's
 `super(..)`, whose class's declaration names the type, nor for a checkcast,
 which names the class raw already, nor where this class may not name the
 outer class (a private one): there the instance is left as the original
-class files name it. javac erases the members of a raw receiver, what
-a call through it returns too, and what a call returns that takes an
-argument by unchecked conversion (JLS 15.12.2.6), where the parameter has
-type arguments other than `?` alone (not `List<?>`): a class with type
-parameters either returns is raw (`((Outer) H.gen()).in().put((Object) "s")`,
+class files name it. javac erases the members a class with type parameters
+declares, reached through a raw type of it, what a method returns
+too, not those a class or an interface above without type parameters
+declares (`G<T> extends Base`, `Types.memberType`); the text names a
+receiver raw where it is a variable, a `new`, a cast or a raw value
+(`namedRaw`). So is what a call returns that takes an argument by unchecked
+conversion (JLS 15.12.2.6), where the parameter, or the bound of a
+type variable of the method's own, has type arguments other than `?` or
+`? extends Object` alone (not `List<?>`): a class with type parameters
+either returns is raw (`((Outer) H.gen()).in().put((Object) "s")`,
 `W.wrap(((Outer) v).new In()).put((Object) "s")`), but for an argument
 that is a generic method's call, which javac infers from the parameter. A
 member of a class this file writes is of the type the text declares, erased
@@ -1660,12 +1665,9 @@ local, reading no LocalVariableTypeTable, or a `val$x` or `this$0` a
 class decompiled on its own declares raw, passed beside overloads that
 take it by unchecked conversion only and neither of whose parameters is
 below the other's (`GenR(Set<T>)` beside `GenR(Collection<Integer>)`,
-for a `HashSet`), which javac finds ambiguous; such a variable passed
-where no overload needs a cast, which javac then erases the result
-of (`m(var1).put(sb)` of a `Bag<StringBuilder> m(List<String>)` binds
-`put(CharSequence)`); a class a sibling names raw above it
-(`GRaw extends Gen`, `RawSub extends Outer.In`), whose type variables are
-taken to narrow the overloads of a call through the sibling; a cast to
+for a `HashSet`), which javac finds ambiguous; a class a sibling names raw
+above it (`GRaw extends Gen`, `RawSub extends Outer.In`), whose type variables
+are taken to narrow the overloads of a call through the sibling; a cast to
 a protected class that a class nested in a subclass, decompiled on its own,
 may no longer write, which it then leaves out. Decompiled whole, the classes
 beside are written erased, and a call of their `put(T)` then binds
@@ -1700,8 +1702,13 @@ candidate, and a class of the JDK's in the chain is taken to declare nothing;
 an anonymous class of a generic class's inner class, decompiled
 on its own, which names it raw (`class Use$3 extends Outer.In`),
 binds its calls of the members it inherits as through a raw one
-(`this.put(arg0)`); and a conditional of raw `new`s is not taken
-as raw (`(c ? o.new In<SB>() : o2.new In<SB>()).put(sb)`).
+(`this.put(arg0)`); a conditional of raw `new`s is not taken as raw
+(`(c ? o.new In<SB>() : o2.new In<SB>()).put(sb)`), nor an array of a
+class with type parameters a raw receiver returns (`raw.boxes()[0]`) or
+the text passes by unchecked conversion; and a parameter of a type variable
+of the class, which the receiver's type arguments give (`take(T)` of a
+`Holder<Outer<String>.In>`), is not taken to have type arguments, where
+the text casts the instance passed raw beside the original class files.
 These do not compile: a package-private overload of a class above the owner,
 which a caller of another package does not reach, taken to take the call
 (`o.m((Object) sb)` beside a package-private `m(Object)` of `a.Base`, called
