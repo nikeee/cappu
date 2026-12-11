@@ -1592,7 +1592,9 @@ table know may declare a method: then it is not taken as raw, before an
 abstract one is found; a field there would be ambiguous beside an interface's,
 which is taken. A member javac added has no Signature to tell: a bridge that
 makes a method public is passed for the method it calls above, and a captured
-`val$x` or a `this$0` is taken to have type arguments. Which classes are
+`val$x` or a `this$0` is taken to have type arguments, but in a class
+decompiled on its own, which declares them raw
+(`rawSynthetic`: `final Outer this$0`). Which classes are
 generic the siblings say, or the JDK's table (`ArrayList<`). A class the file
 names nowhere else is imported all the same (`ClassFile.castSignatures`): a
 qualified `java.lang.Integer` in the text would keep `withSimpleNames` from
@@ -1622,7 +1624,8 @@ where source needed no cast; a top-level class with a `$` the siblings do not
 read, named in a cast by a class without InnerClasses, which writes it as a
 member class (`My.Item`); a generic call javac follows with a `checkcast`
 (`s(id(l))`), which is of the parameter's raw type and gets no cast; a
-variable of a generic class declared raw, as without a LocalVariableTable,
+variable of a generic class declared raw, as cappu declares
+every local, reading no LocalVariableTypeTable,
 passed beside overloads that take it by unchecked conversion only and
 neither of whose parameters is below the other's
 (`GenR(Set<T>)` beside `GenR(Collection<Integer>)`, for a
@@ -1643,7 +1646,14 @@ above is taken to narrow an overload too; an anonymous class's type arguments
 are not put in for an overload's type variable on a call of its members (`new
 Gen<Object>() {}.put((Object) sb)` loses its cast), nor is a type variable of
 the called method its own told from one of its class (`<U> m(U)` beside
-`m(CharSequence)` loses it); and the interfaces are walked breadth first, not
+`m(CharSequence)` loses it, also a static one of the outer class a nested
+class decompiled on its own calls, which that class does not write); an
+anonymous class's `new` whose parameter names a type variable of the
+constructor (`<Y extends CharSequence> GenX(List<Y>)` beside
+`GenX(Collection<Integer>)`), cast raw, or whose argument is an array
+beside a varargs overload (`new List[] {l}` beside
+`GenV(Collection<Integer>...)`), not cast, which javac finds ambiguous;
+and the interfaces are walked breadth first, not
 as one overrides another (`K`'s `m(Object)` of a `K extends J<Object>` is
 taken after `J`'s `m(T)`), and an interface's static method, which is not
 inherited, may be taken for the called one; what `get()` of a

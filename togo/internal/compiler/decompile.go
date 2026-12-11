@@ -5131,7 +5131,8 @@ func (d *bodyDecompiler) parameterized(class string) bool {
 // a field there would be ambiguous beside an interface's. One javac added
 // has no Signature to tell: a bridge that makes a method public is passed
 // for the method it calls above, and a captured `val$x` or a `this$0`,
-// declared nowhere else, is taken to have type arguments.
+// declared nowhere else, is taken to have type arguments, but where the class
+// is decompiled on its own, which declares them raw (rawSynthetic).
 func (d *bodyDecompiler) rawSource(owner, name, descriptor string, static bool) bool {
 	method := strings.HasPrefix(descriptor, "(")
 	caller := d.classFile.ThisClass
@@ -5255,6 +5256,21 @@ func (d *bodyDecompiler) rawSource(owner, name, descriptor string, static bool) 
 		all = true
 	}
 	return all
+}
+
+// rawSynthetic reports a field javac added to this class (`this$0`,
+// `val$x`), which has no Signature, read where the class is at the top of its
+// file: the text declares it, of the raw type its descriptor names.
+func (d *bodyDecompiler) rawSynthetic(field MemberRef) bool {
+	if field.Owner != d.classFile.ThisClass || d.classFile.around != nil || !strings.HasPrefix(field.Descriptor, "L") {
+		return false
+	}
+	for _, one := range d.classFile.Fields {
+		if one.Name == field.Name && one.Descriptor == field.Descriptor {
+			return one.Flags&accSynthetic != 0 && d.parameterized(field.Descriptor[1:len(field.Descriptor)-1])
+		}
+	}
+	return false
 }
 
 // superConstructor tells, of the constructor of an anonymous class read
@@ -12761,7 +12777,7 @@ func (d *bodyDecompiler) step(
 		}
 		read := primary(at(d.qualified(target, field.Owner, field.Name, ""), precPrimary)+"."+field.Name, fieldType)
 		read.ReadOf = target.Shared
-		read.Raw = d.rawSource(field.Owner, field.Name, field.Descriptor, false)
+		read.Raw = d.rawSource(field.Owner, field.Name, field.Descriptor, false) || d.rawSynthetic(field)
 		d.push(read)
 		return nil
 	}

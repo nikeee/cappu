@@ -2438,11 +2438,14 @@ func TestDecompileCastsAnAnonymousNewForTheErasureOfAnOverload(t *testing.T) {
 
 // A nested class whose own file lost its InnerClasses and EnclosingMethod is
 // written all the same in the file of the class it is named for, where that
-// class's InnerClasses lists it: its private overloads are seen, and its
-// type variables erased, as of a class written here (Wo19$1's `priv`,
-// `ipriv` and `m(T)`, Wo19$In's private `m`, Wo19$G's `G(U)`). A nested class
-// decompiled on its own is at the top of its file, and writes no class
-// around it: Sn19's G is generic there.
+// class's InnerClasses lists it: the private overloads of the classes it
+// writes are seen, and their type variables erased, as of a class written
+// here (Wo19's `priv`, `ipriv` and `m(T)` and Wo19$1's own `p`, called in
+// Wo19$1, Wo19$In's private `m`, also in Wo19$2, Wo19$G's `G(U)`), also
+// four deep (Wo19$A$B$C$1).
+// A nested class decompiled on its own is at the top of its file, and writes
+// no class around it: Sn19's G is generic there, and Al19$1's `this$0` and
+// Al19$2's `val$o` are declared raw.
 func TestDecompileWritesANestedClassItsOuterClassLists(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
@@ -2465,11 +2468,45 @@ func TestDecompileWritesANestedClassItsOuterClassLists(t *testing.T) {
   }
   @SuppressWarnings("unchecked")
   String go(String s) {
-    return new Object() { public String toString() { return priv((Object) s) + ipriv((Object) s) + m((T) "x") + m("y"); } }
-      + new In().m((Object) s) + new G<StringBuilder>((CharSequence) new StringBuilder()) { }.s
-      + new G<StringBuilder>(new StringBuilder()) { }.s;
+    return new Object() {
+        private String p(Object o) { return "pobj "; }
+        private String p(String o) { return "pstr "; }
+        public String toString() { return priv((Object) s) + ipriv((Object) s) + m((T) "x") + m("y") + p((Object) s); }
+      }
+      + new Object() { public String toString() { return new In().m((Object) s); } }.toString() + new In().m((Object) s) + new G<StringBuilder>((CharSequence) new StringBuilder()) { }.s
+      + new G<StringBuilder>(new StringBuilder()) { }.s + A.B.C.f(s);
   }
+  static class A { static class B { static class C {
+    static String f(String s) {
+      return new Object() {
+        private String p(Object o) { return "pobj "; }
+        private String p(String o) { return "pstr "; }
+        public String toString() { return priv((Object) s) + p((Object) s); }
+      }.toString();
+    }
+  } } }
   public static void main(String[] a) { System.out.println(new Wo19<Integer>().go("x")); }
+}
+`, "Wp19.java": `public class Wp19 {
+  static String go(String s) {
+    return new Object() {
+      private String p(Object o) { return "pobj "; }
+      private String p(String o) { return "pstr "; }
+      public String toString() { return p((Object) s); }
+    }.toString();
+  }
+  public static void main(String[] a) { System.out.println(go("x")); }
+}
+`, "Al19.java": `public class Al19<T> {
+  String m(T t) { return "t "; }
+  String m(String s) { return "s "; }
+  @SuppressWarnings("unchecked")
+  String go() { return new Object() { public String toString() { return m((T) "x") + m("y"); } }.toString(); }
+  @SuppressWarnings({"unchecked", "rawtypes"})
+  static String go(Al19<Integer> o) {
+    return new Object() { public String toString() { return o.m((Integer) (Object) 1) + ((Al19) o).m((Object) "x") + o.m("y"); } }.toString();
+  }
+  public static void main(String[] a) { System.out.println(new Al19<Integer>().go() + go(new Al19<Integer>())); }
 }
 `, "Sn19.java": `public class Sn19 {
   public static class G<T> {
@@ -2501,7 +2538,7 @@ func TestDecompileWritesANestedClassItsOuterClassLists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantText(t, text, "priv((Object) ", "ipriv((Object) ", ".m((Object) ")
+	wantText(t, text, "priv((Object) ", "ipriv((Object) ", "p((Object) ", "new Wo19.In().m((Object) ")
 	alone := filepath.Join(t.TempDir(), "alone")
 	compileWithJavacOn(t, alone, "Wo19", text, classes)
 	if actual := runJava(t, alone+string(os.PathListSeparator)+classes, "Wo19"); actual != expected {
@@ -2518,6 +2555,38 @@ func TestDecompileWritesANestedClassItsOuterClassLists(t *testing.T) {
 	compileWithJavacOn(t, alone, "Sn19$In", text, classes)
 	if actual := runJava(t, alone+string(os.PathListSeparator)+classes, "Sn19"); actual != expected {
 		t.Errorf("the class decompiled on its own runs differently: %q vs %q\n%s", actual, expected, text)
+	}
+	// Only the outer class lost its InnerClasses: the anonymous class's own
+	// tell it is nested, and its private overloads are seen.
+	expected = runJava(t, classes, "Wp19")
+	at = filepath.Join(classes, "Wp19.class")
+	if err := os.WriteFile(at, bytes.Replace(readFile(t, at), []byte("InnerClasses"), []byte("InnerClassez"), 1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if text, err = DecompileWith(readFile(t, at), SiblingsBeside(at, "Wp19")); err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, text, "p((Object) ")
+	alone = filepath.Join(t.TempDir(), "outer")
+	compileWithJavacOn(t, alone, "Wp19", text, classes)
+	if actual := runJava(t, alone+string(os.PathListSeparator)+classes, "Wp19"); actual != expected {
+		t.Errorf("the decompiled class runs differently: %q vs %q\n%s", actual, expected, text)
+	}
+	// Decompiled on its own, an anonymous class declares the fields javac
+	// added raw (`final Al19 this$0`, `val$o`): the calls through them are
+	// cast for the erasure.
+	expected = runJava(t, classes, "Al19")
+	alone = filepath.Join(t.TempDir(), "synthetic")
+	for _, name := range []string{"Al19$1", "Al19$2"} {
+		at = filepath.Join(classes, name+".class")
+		if text, err = DecompileWith(readFile(t, at), SiblingsBeside(at, name)); err != nil {
+			t.Fatal(err)
+		}
+		wantText(t, text, `.m((Object) "x")`)
+		compileWithJavacOn(t, alone, name, text, classes)
+	}
+	if actual := runJava(t, alone+string(os.PathListSeparator)+classes, "Al19"); actual != expected {
+		t.Errorf("the classes decompiled on their own run differently: %q vs %q", actual, expected)
 	}
 }
 
