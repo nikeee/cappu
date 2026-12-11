@@ -1716,9 +1716,10 @@ did not (`new Gen<Integer>() {}.bs().put("s")`, `var1.put(arg0)` of a
 would mend; a member a class of the JDK's declares, reached through a raw
 receiver, also a variable the text declares erased, is taken as not erased
 (`var1.stream()` of a `List<String>`, `((ArrayList) H.genL()).stream()`);
-an unchecked call of an interface's default method is taken as checked
-where a class of the chain the siblings do not read, and jdkClass does
-not take as the JDK's (a library's, `com.sun.net.httpserver.Filter`),
+an unchecked call of an interface's default method is taken as checked where
+a class of the chain the siblings do not read, and neither jdkClass nor the
+table for the class's release takes as the JDK's (a library's, or one of the
+JDK's under com/sun/, where JNA's are too: `com.sun.net.httpserver.Filter`),
 may declare the method; and a parameter of a type variable of the
 class, which the receiver's type arguments give (`take(T)` of a
 `Holder<Outer<String>.In>`), is not taken to have type arguments, where
@@ -1727,11 +1728,15 @@ These do not compile: a package-private overload of a class above the owner,
 which a caller of another package does not reach, taken to take the call
 (`o.m((Object) sb)` beside a package-private `m(Object)` of `a.Base`, called
 from `b`); an anonymous class of an inner class whose outer instance source
-names (`o.new Inner(sb) {}`), written with that instance as an
-argument; a local variable declared with type arguments, taken as raw
-where it is an outer instance (`var1.new In().put((Object) "s")`);
-and a parameter written raw where source gave it type
-arguments, beside which two overloads become ambiguous.
+names (`o.new Inner(sb) {}`), written with that instance as an argument;
+a local variable declared with type arguments, taken as raw where it is
+an outer instance (`var1.new In().put((Object) "s")`); a parameter written
+raw where source gave it type arguments, beside which two overloads become
+ambiguous; and a library's class under jdk/ or sun/ in the chain the siblings
+do not read (`jdk.graal.compiler`), taken as the JDK's, which declares
+the method an interface's default takes with type arguments with a raw
+parameter (`w(List)` beside `w(List<String>)`): its call, which needs
+no unchecked conversion, is taken to need one.
 
 javac names the type of the instance source wrote as a member's owner, and a
 package-private member is none of a subclass in another package, which may

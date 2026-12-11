@@ -2836,7 +2836,8 @@ public class Use22 extends Base22 {
 // (IC24), a type variable's bound through another (m2), and the lookup
 // stops at a class of the chain the siblings do not read (Bh24, hidden from
 // Pu24), but the JDK's (Ct24 extends Thread, Cj24 jdk.jfr.Event, Ca24 an
-// ArrayList), and takes `Map<?, ? extends Object>` as no type arguments.
+// ArrayList, Co24 org.xml.sax's DefaultHandler, Ch8 JAXB's XmlAdapter at
+// release 8), and takes `Map<?, ? extends Object>` as no type arguments.
 func TestDecompileCastsAnOuterInstanceRawThatAWholeProgramErases(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
@@ -2892,6 +2893,8 @@ func TestDecompileCastsAnOuterInstanceRawThatAWholeProgramErases(t *testing.T) {
 		"Cj24.java": `public class Cj24 extends jdk.jfr.Event implements IB24 { }
 `,
 		"Ca24.java": `public class Ca24 extends java.util.ArrayList<String> implements IB24 { }
+`,
+		"Co24.java": `public class Co24 extends org.xml.sax.helpers.DefaultHandler implements IB24 { }
 `,
 		"Si24.java": `public class Si24 extends Outer24<String> { public String go() { return W24.wInX(new In() { }).put("s"); } }
 `,
@@ -3044,7 +3047,7 @@ public class H24 {
       + Ap24.make().m(H24.rawOuter().ls())
       + new Cc24().wrapD(new Sub24().new In()).put("s") + W24.m2(new Sub24().new In()).put("s")
       + new Ct24().wrapD(new Sub24().new In()).put("s") + new Cj24().wrapD(new Sub24().new In()).put("s")
-      + new Ca24().wrapD(new Sub24().new In()).put("s") + anon();
+      + new Ca24().wrapD(new Sub24().new In()).put("s") + new Co24().wrapD(new Sub24().new In()).put("s") + anon();
   }
   @SuppressWarnings({"rawtypes", "unchecked"}) static String anon() {
     return W24.wout(new Outer24() { }).put((Object) "s");
@@ -3082,6 +3085,7 @@ public class H24 {
 		`new Ct24().wrapD(((Outer24) new Sub24()).new In()).put((Object) "s")`, `}).put((Object) "s");`,
 		`new Cj24().wrapD(((Outer24) new Sub24()).new In()).put((Object) "s")`,
 		`new Ca24().wrapD(((Outer24) new Sub24()).new In()).put((Object) "s")`,
+		`new Co24().wrapD(((Outer24) new Sub24()).new In()).put((Object) "s")`,
 		`var0.box().put((Object) "s") + new Outer24().box().put((Object) "s") + W24.wrap(var1).put((Object) "s")`)
 	// A constructor's `super(..)` takes no cast of the instance, nor does an
 	// instance cast raw already.
@@ -3154,6 +3158,20 @@ public class H24 {
 			t.Errorf("the classes decompiled on their own run differently: %q vs %q", actual, expected)
 		}
 	}
+	// A class of the JDK's that only an older release has is the JDK's for a
+	// class compiled for that release: JAXB's XmlAdapter at 8, which the JDK
+	// no longer runs, so only the text is told.
+	_, old := decompileProgram(t, map[string]string{"Box8.java": `public class Box8<T> { public String put(T t) { return "T"; } public String put(CharSequence c) { return "C"; } }
+`, "IB8.java": `public interface IB8 { default Box8<String> w(java.util.List<String> l) { return new Box8<>(); } }
+`, "Ch8.java": `public class Ch8 extends javax.xml.bind.annotation.adapters.XmlAdapter<String, String> implements IB8 {
+  public String unmarshal(String v) { return v; }
+  public String marshal(String v) { return v; }
+}
+`, "Use8.java": `@SuppressWarnings({"rawtypes", "unchecked"}) public class Use8 {
+  static String go(java.util.List l) { return new Ch8().w(l).put((Object) "s"); }
+}
+`}, "--release", "8")
+	wantText(t, old["Use8"], `new Ch8().w(arg0).put((Object) "s")`)
 }
 
 // A Signature that is not one gives the anonymous class's `new` no type

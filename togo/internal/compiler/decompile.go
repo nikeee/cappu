@@ -5775,16 +5775,17 @@ func (d *bodyDecompiler) namedRaw(value expr) bool {
 
 // takesTypeArguments reports whether the parameter at of the method that
 // owner, a class or an interface above it, or this class, as source declared
-// it, declares is of a class with type arguments, as its Signature says, or
-// of a type variable of the method's own bounded by one, also through another
-// (`<Y extends Outer<String>.In, X extends Y> m(X x)`); not of `?` alone or
-// `? extends Object`, which javac takes a raw value for with no unchecked
-// warning, and erases nothing (`List<?>`). The first of owner's superclass
-// chain that declares it is the one, then the interfaces'; a class of the
-// chain the siblings do not read may declare it, which leaves it unknown,
-// taken as not, but one of the JDK's (jdkClass), taken to declare nothing
-// (`Thread`, `jdk.jfr.Event`). A type variable of the class is of the type
-// arguments of a receiver, which the text does not know.
+// it, declares is of a class with type arguments, as its Signature says,
+// or of a type variable of the method's own bounded by one, also through
+// another (`<Y extends Outer<String>.In, X extends Y> m(X x)`); not of `?`
+// alone or `? extends Object`, which javac takes a raw value for with no
+// unchecked warning, and erases nothing (`List<?>`). The first of owner's
+// superclass chain that declares it is the one, then the interfaces'; a
+// class of the chain the siblings do not read may declare it, which leaves
+// it unknown, taken as not, but one of the JDK's, as jdkClass or the table
+// for the class's release tells (JAXB's `XmlAdapter` at 8), taken to declare
+// nothing (`Thread`, `jdk.jfr.Event`). A type variable of the class is of
+// the type arguments of a receiver, which the text does not know.
 func (d *bodyDecompiler) takesTypeArguments(owner, name, descriptor string, at int) bool {
 	count := len(descriptorParameters(descriptor))
 	read := func(class string) (*ClassFile, bool) {
@@ -5815,7 +5816,8 @@ func (d *bodyDecompiler) takesTypeArguments(owner, name, descriptor string, at i
 	var interfaces []string
 	for class, depth := owner, 0; class != "" && depth < 64; depth++ {
 		one, ok := read(class)
-		if !ok && !jdkClass(class) {
+		entry, listed := jdkNames()[class]
+		if jdk := jdkClass(class) || listed && inReleases(entry.in, jdkRelease(d.classFile.Major)); !ok && !jdk {
 			return false
 		} else if !ok {
 			break
