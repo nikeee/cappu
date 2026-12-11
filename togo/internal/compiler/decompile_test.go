@@ -2560,6 +2560,74 @@ func TestDecompileReadsAClassWithADollarBesideAsNotWrittenHere(t *testing.T) {
 	}
 }
 
+// A `new` of an inner class of a generic class through an instance is of
+// that instance's type, which the text names raw or with its type arguments:
+// a call of a sibling (`Outer22.make()`) or a field a sibling declares
+// (`H22.F`, Base22's `f`) has them, and the member's type variable narrows
+// its overloads; a field of this file is written erased, raw, and so is a
+// raw one (`own`, `raw`), and so is `this` of Sub22, written `extends
+// Outer22`, and javac erases the members, the constructors too: there a cast
+// keeps the overload source bound. An anonymous class names its type
+// arguments (`new Outer22<String>() {}.new In()`). (Written whole, Outer22
+// is erased, and the calls with type arguments bind `put(CharSequence)`.)
+func TestDecompileReadsAnInnerClassThroughItsOuterInstance(t *testing.T) {
+	if !hasTool("javac") || !hasTool("java") {
+		t.Skip("no JDK (javac/java)")
+	}
+	sources := map[string]string{
+		"Outer22.java": `public class Outer22<T> {
+  public class In {
+    public final String s;
+    public In() { s = ""; }
+    public In(T t) { s = "cT "; }
+    public In(CharSequence c) { s = "cC "; }
+    public String put(T t) { return "T "; }
+    public String put(CharSequence c) { return "C "; }
+  }
+  public static Outer22<String> make() { return new Outer22<>(); }
+}
+`,
+		"Base22.java": `public class Base22 { protected Outer22<String> f = new Outer22<>(); }
+`,
+		"H22.java": `public class H22 { public static Outer22<String> F = new Outer22<>(); }
+`,
+		"Use22.java": `public class Use22 extends Base22 {
+  static Outer22<String> own = new Outer22<>();
+  @SuppressWarnings("rawtypes") static Outer22 raw = new Outer22<String>();
+  String go() {
+    return Outer22.make().new In().put("s") + f.new In().put("s") + H22.F.new In().put("s")
+      + Outer22.make().new In("s").s + own.new In("s").s + raw.new In((Object) "s").s
+      + own.new In().put("s") + raw.new In().put((Object) "s") + new Outer22<String>() { }.new In().put("s");
+  }
+  public static void main(String[] a) { System.out.println(new Use22().go()); }
+}
+`,
+		"Sub22.java": `public class Sub22 extends Outer22<String> {
+  String go() { return new In().put("s"); }
+  public static void main(String[] a) { System.out.println(new Sub22().go()); }
+}
+`,
+	}
+	classes, decompiled := decompileProgram(t, sources)
+	text := decompiled["Use22"]
+	wantText(t, text, `Outer22.make().new In().put("s")`, `this.f.new In().put("s")`, `H22.F.new In().put("s")`,
+		`Outer22.make().new In("s")`, `own.new In((Object) "s")`, `raw.new In((Object) "s")`,
+		`own.new In().put((Object) "s")`, `raw.new In().put((Object) "s")`)
+	expected := runJava(t, classes, "Use22")
+	alone := filepath.Join(t.TempDir(), "alone")
+	compileWithJavacOn(t, alone, "Use22", text, classes)
+	if actual := runJava(t, alone+string(os.PathListSeparator)+classes, "Use22"); actual != expected {
+		t.Errorf("the decompiled class runs differently: %q vs %q\n%s", actual, expected, text)
+	}
+	text = decompiled["Sub22"]
+	wantText(t, text, `this.new In().put((Object) "s")`)
+	expected = runJava(t, classes, "Sub22")
+	compileWithJavacOn(t, alone, "Sub22", text, classes)
+	if actual := runJava(t, alone+string(os.PathListSeparator)+classes, "Sub22"); actual != expected {
+		t.Errorf("the decompiled class runs differently: %q vs %q\n%s", actual, expected, text)
+	}
+}
+
 // A Signature that is not one gives the anonymous class's `new` no type
 // arguments, and crashes nothing: a primitive as a type argument
 // (`LGenC18<I>;`), or a class type that ends only past the end

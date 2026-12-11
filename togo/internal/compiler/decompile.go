@@ -143,6 +143,9 @@ type expr struct {
 	// Allocated is set on a `new` of a class: it is of the class it names, not
 	// of what a generic method's call returns.
 	Allocated bool
+	// Qualified is set on a `new` through an instance (`o.new In()`), which is
+	// of that instance's type: Raw tells whether the text names it raw.
+	Qualified bool
 	// Raw is set on a call or a field read whose declaration names a class
 	// with type parameters without type arguments (rawSource): passed where a
 	// parameter has some, source passed it by unchecked conversion, and javac
@@ -4688,10 +4691,10 @@ func skipSignatureType(signature string, at int) int {
 // type variable. No type variable narrows an overload of a class this file
 // writes, erased, nor of one above it but an anonymous class, which names its
 // superclass's type arguments, nor of owner where raw says the text names it
-// raw (a `new` of it, a variable, a raw value source, a constructor:
-// callArguments), also an inner class of a parameterized one
-// (`parameterized`), but a constructor's, whose outer instance gives the type
-// arguments (`o.new In(..)`). Of an anonymous class's `new`, which names the
+// raw (a `new` of it, a variable, a raw value source, a constructor of a class
+// with type parameters: callArguments), also an inner class of a parameterized
+// one (`parameterized`), through an outer instance the text names raw
+// (`rawInText`). Of an anonymous class's `new`, which names the
 // type arguments of its superclass (arguments, of each type variable the
 // erasure of a class or an array it is given), an overload's type variable
 // takes what they say (`new GenC<StringBuilder>((CharSequence) sb) {}` beside
@@ -4737,7 +4740,7 @@ func (d *bodyDecompiler) overloadedBeside(owner string, raw bool, arguments map[
 		inherited := len(packages) == 0 || len(packages) == 1 && packages[packageOf(class)]
 		packages[packageOf(class)] = true
 		if class == owner && raw && (strings.HasPrefix(SignatureOf(declaring.Attributes, declaring.Pool), "<") ||
-			name != "<init>" && d.parameterized(class)) {
+			d.parameterized(class)) {
 			erased[class] = true
 		}
 		for _, one := range declaring.Methods {
@@ -5063,6 +5066,16 @@ func (d *bodyDecompiler) innerOfGeneric(dotted string) bool {
 	return false
 }
 
+// rawInText reports whether the text names the class of the value raw: a
+// variable, which this file declares erased, `this` of a class it writes, a
+// `new` but of an anonymous class, or a raw value source (rawSource, also a
+// `new` through an instance it names raw).
+func (d *bodyDecompiler) rawInText(value expr) bool {
+	_, variable := d.byName[value.Text]
+	return value.Raw || variable || value.Text == "this" || strings.HasSuffix(value.Text, ".this") ||
+		value.Allocated && !value.Qualified && value.Anonymous == ""
+}
+
 // parameterized is javac's isParameterized of a class this file or the
 // siblings read, which a raw type of it erases the members of: the class has
 // type parameters, or is an inner class, not static, of one javac takes as
@@ -5093,8 +5106,9 @@ func (d *bodyDecompiler) parameterized(class string) bool {
 // rawSource reports whether the method or field of owner, as the siblings
 // read it, is declared of a class with type parameters, or an inner class of
 // one (parameterized), without type arguments (`ArrayList raw()`), not of one
-// that
-// has some, a type variable or a class without type parameters. javac names
+// that has some, a type variable or a class without type
+// parameters. A member of a class this file writes is
+// declared as the text declares it, erased. javac names
 // the type of the receiver as the owner, so the member may be one owner
 // inherits, which the classes above it declare: the first a class of owner's
 // superclass chain declares where it is a field or a method not abstract;
@@ -5163,7 +5177,7 @@ func (d *bodyDecompiler) rawSource(owner, name, descriptor string, static bool) 
 	}
 	raw := func(class string, one *ClassFile, member Member) bool {
 		typ := descriptor[strings.LastIndexByte(descriptor, ')')+1:]
-		if signature := SignatureOf(member.Attributes, one.Pool); signature != "" &&
+		if signature := SignatureOf(member.Attributes, one.Pool); signature != "" && !d.writtenHere(class) &&
 			(!erased[class] || member.Flags&accStatic != 0 || !d.parameterized(class)) {
 			signature, _, _ = strings.Cut(signature, "^")
 			typ = signature[strings.LastIndexByte(signature, ')')+1:]
@@ -5350,19 +5364,34 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 			binds, bindsDescriptor, bindsAt, arguments = super, superDescriptor, at, d.superTypeArguments(owner, super)
 		}
 	}
-	// The constructor a call binds is told as erased: a `new` names no type
-	// arguments, and an anonymous class's are put in for an overload's type
-	// variables (overloadedBeside).
-	receiverIsCall, rawOwner := false, name == "<init>"
+	// The constructor a call binds is told as erased where its class has type
+	// parameters: a `new` names no type arguments, and an anonymous class's
+	// are put in for an overload's type variables (overloadedBeside). One of
+	// an inner class of a parameterized class is of its outer instance's
+	// type, the first argument, raw where the text names that raw.
+	receiverIsCall, rawOwner := false, false
+	if name == "<init>" {
+		read, ok := d.classFile, binds == d.classFile.ThisClass
+		if !ok {
+			read, ok = SiblingClass(d.classFile.Siblings, binds)
+		}
+		rawOwner = !ok || strings.HasPrefix(SignatureOf(read.Attributes, read.Pool), "<")
+		if outer := len(d.stack) - len(params); !rawOwner && binds == owner && outer >= 0 && len(params) > 0 &&
+			params[0].Type == strings.ReplaceAll(enclosingOf(owner), "/", ".") {
+			rawOwner = d.rawInText(d.stack[outer])
+		}
+	}
 	receiverAt := len(d.stack) - len(params) - 1
 	if hasReceiver && receiverAt >= 0 {
 		receiver := d.stack[receiverAt]
 		receiverIsCall = receiver.Effects && receiver.Pending == 0 && (!receiver.Allocated ||
 			strings.Contains(receiver.Type, "<") || !strings.HasPrefix(receiver.Text, "new ") && d.innerOfGeneric(receiver.Type))
 		// The text names the owner raw where the receiver is a `new` of it, a
-		// variable of it or a raw value source of it.
+		// variable of it or a raw value source of it, also a `new` through an
+		// instance the text names raw (construct).
 		_, variable := d.byName[receiver.Text]
-		rawOwner = (receiver.Raw || variable || receiver.Allocated) && d.internalOf(receiver.Type) == owner
+		rawOwner = (receiver.Raw || variable || receiver.Allocated && !receiver.Qualified) &&
+			d.internalOf(receiver.Type) == owner
 	}
 	rawReceiver := false
 	args := make([]string, len(params))
@@ -7388,6 +7417,8 @@ func (d *bodyDecompiler) construct(target MemberRef) error {
 	}
 	if anonBody != "" {
 		value.Anonymous = target.Owner
+	} else if qualifier != "" {
+		value.Qualified, value.Raw = true, d.rawInText(*outer) && d.parameterized(target.Owner)
 	}
 	// An enum constant's `new` carries the name and the ordinal javac added in
 	// front of what source wrote.

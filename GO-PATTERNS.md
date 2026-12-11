@@ -1574,8 +1574,12 @@ generic `Outer`), and one above that, a member not static of a class javac
 takes as parameterized is erased (`Types.memberType`): one with type
 parameters, or an inner class, not static, of a class javac takes as
 parameterized (`In` above an `Outer.B` named raw, also two deep), as its
-InnerClasses tell; so does a raw receiver of it, but not a `new` of an inner
-class, whose outer instance gives the type arguments (`o.new In(..)`). Not one
+InnerClasses tell; so does a raw receiver of it, and a `new` of an inner
+class, its constructors too, through an outer instance the text names raw
+(`own.new In(..)` of a field of this file, which it writes erased, `this` of a
+class it writes, a variable), not through one with type arguments
+(`Outer.make().new In(..)`). A member of a class this file writes is
+of the type the text declares, erased. Not one
 the access does not reach: one
 static where the access is not, or the other way, a private one above the
 owner, an interface's static method, a package-private one where a class below
@@ -1622,7 +1626,9 @@ variable of a generic class declared raw, as without a LocalVariableTable,
 passed beside overloads that take it by unchecked conversion only and
 neither of whose parameters is below the other's
 (`GenR(Set<T>)` beside `GenR(Collection<Integer>)`, for a
-`HashSet`), which javac finds ambiguous; a cast to
+`HashSet`), which javac finds ambiguous; a class a sibling names raw above it
+(`GRaw extends Gen`, `RawSub extends Outer.In`), whose type variables are
+taken to narrow the overloads of a call through the sibling; a cast to
 a protected class that a class nested in a subclass, decompiled on its own,
 may no longer write, which it then leaves out. Decompiled whole, the classes
 beside are written erased, and a call of their `put(T)` then binds
