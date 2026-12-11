@@ -1704,7 +1704,11 @@ stores is passed on too where the superclass is an inner class of a class
 above (`new BIn(..) {}` in a `Sub extends Base`). A call that loads anything
 else is not read, and the `new` is not cast. A member the class declares apart
 (`bindsApart`) is read through a cast to the binary name that does not
-compile, rather than silently through that type: a field, a method that
+compile, rather than silently through that type, once: an instance javac cast
+to the class already keeps that cast (`id(new Sx() {..})`, also as the arms of
+a conditional), which compiles beside the original class files while the file
+names the class once (a second `R$1`, or one in an argument of an overloaded
+call, javac does not find): a field, a method that
 overrides none above it, and one beside a method above it the call sees, not a
 private one but of the type the text names in this nest, also of its own
 descriptor, which the call then binds, nor a package-private one of another
@@ -1717,8 +1721,8 @@ to have the method a public or protected one overrides. As the JDK's methods
 are not known, and the call binds one of them where that guess is wrong
 (`print(short)` beside a `PrintStream`, which takes it as `print(int)`), an
 interface's static method counts too, also of the member's own descriptor,
-though it is not inherited, and a
-primitive is related to any reference type, wider than boxing reaches: cast
+though it is not inherited, and a primitive is related to any
+reference type, wider than boxing reaches: cast
 where source needed none, rather than bound to another method silently. An
 override of a generic method counts as apart too: a whole program decompiled
 at once writes that method erased, and the override is none there. Still open:
@@ -1727,8 +1731,8 @@ public method of the class beside an overload of the name only a JDK supertype
 has, taken to override it, which the call binds silently where no overload
 above the siblings read is one `overloadTakes` counts: none of the name
 (`print(short)` of a `PrintStream`), one of another number of parameters but a
-varargs one of as many or fewer before its array, whatever its
-array takes (`print(Act, int)`; `print(String...)`
+varargs one of as many or fewer before its array, whatever its array
+takes (`print(Act, int)`, but `print(String...)`
 beside `print(Integer)` is counted), a private or
 another package's package-private one, which the call does not see, and one of
 a parameter type `related` does not relate (another primitive beside a

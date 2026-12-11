@@ -6302,9 +6302,12 @@ func (d *bodyDecompiler) receiverCallee(mnemonic string, target MemberRef, iface
 // an arm of a conditional or a switch (anonymousOf), and `this` in the
 // class: a variable, also one captured, a conditional or an assignment of
 // one. A member the class inherits or overrides binds the same through that
-// type and is read uncast; one it declares apart (bindsApart) gets the cast
-// to the binary name, which does not compile, rather than silently reading
-// the other. Through `this`, a field of this class's superclass is
+// type and is read uncast; one it declares apart (bindsApart) gets the cast to
+// the binary name, which does not compile, rather than silently reading the
+// other, but where javac cast the instance to the class already (castTo:
+// `id(new Sx() {..})`, also as the arms of a conditional), whose one cast
+// compiles beside the original class files where the file names the class
+// once. Through `this`, a field of this class's superclass is
 // `super.f`, which reaches a protected one of another package too.
 func (d *bodyDecompiler) qualified(instance expr, owner, name, descriptor string) expr {
 	typ := typeName(owner, d.scope())
@@ -6317,7 +6320,7 @@ func (d *bodyDecompiler) qualified(instance expr, owner, name, descriptor string
 	}
 	cast := expr{Text: "(" + typ + ") " + at(instance, precUnary), Prec: precUnary, Type: typ}
 	if d.anonymousClass(owner) {
-		if instance.Text == "this" && owner == d.classFile.ThisClass || instance.Cast && instance.Type == typ ||
+		if instance.Text == "this" && owner == d.classFile.ThisClass || castTo(instance, typ) ||
 			!d.bindsApart(owner, name, descriptor) {
 			return instance
 		}
@@ -6333,6 +6336,20 @@ func (d *bodyDecompiler) qualified(instance expr, owner, name, descriptor string
 		return expr{Text: "super", Prec: precPrimary, Type: typ}
 	}
 	return cast
+}
+
+// castTo reports whether instance is of typ by javac's own cast: a checkcast
+// to it, or a conditional each of whose arms is one or null.
+func castTo(instance expr, typ string) bool {
+	if instance.Cast || instance.Arms == nil || instance.Untyped {
+		return instance.Cast && instance.Type == typ
+	}
+	for _, arm := range instance.Arms {
+		if arm.Text != "null" && !castTo(arm, typ) {
+			return false
+		}
+	}
+	return instance.Type == typ
 }
 
 // bindsApart reports whether owner, an anonymous class, declares the field of
