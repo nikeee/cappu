@@ -2161,13 +2161,16 @@ public class Lib<T> {
 // (Q17's); and above a class this file writes, which it names raw (`extends
 // Gen17`), no type variable narrows an overload, also further up (N2's) and
 // of its interfaces (Im's IG17): Gen17's put(T) is put(Object) there, beside
-// which put(CharSequence) binds a StringBuilder. An anonymous class keeps the
-// type arguments of its `new`, which an overload's type variable takes
-// (GenC17(T) beside GenC17(CharSequence), GenL17(T), which takes no list, also
-// of an array), and
-// the constructor its `super(..)` calls is the one called, also where a type
-// variable's argument is not its erasure (Gen217's); of a class this file
-// writes, written erased, the erased one (GenW's).
+// which put(CharSequence) binds a StringBuilder. An anonymous class keeps
+// the type arguments of its `new`, which an overload's type variable takes
+// (GenC17(T) beside GenC17(CharSequence), GenL17(T), which takes no list,
+// also of an array), each its own (Sw17's B, G2L17's B after a bounded A),
+// and a method's, written as its bound (bound's X), also one that names an
+// inner class of a parameterized one (Box17<String>.In), and the constructor
+// its `super(..)` calls is the one called, also where a type variable's
+// argument is not its erasure (Gen217's); of a class this file writes,
+// written erased, the erased one (GenW's), but not of a class beside whose
+// name has a `$` (Use17$Gen).
 func TestDecompileSeesTheOverloadsJavaSeesAbove(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
@@ -2216,6 +2219,29 @@ func TestDecompileSeesTheOverloadsJavaSeesAbove(t *testing.T) {
   public static java.util.ArrayList<StringBuilder> f = new java.util.ArrayList<>();
   public static java.util.ArrayList<StringBuilder[]> g = new java.util.ArrayList<>();
   public static java.util.ArrayList<int[]> h = new java.util.ArrayList<>();
+  public static java.util.ArrayList<Object> o = new java.util.ArrayList<>();
+  public static java.util.ArrayList<Box17<String>.In> bf = new java.util.ArrayList<>();
+  public static java.util.ArrayList<java.util.List<Box17<String>.In>> bg = new java.util.ArrayList<>();
+}
+`,
+		"Box17.java": "public class Box17<A> { public class In {} }\n",
+		"Use17$Gen.java": `public class Use17$Gen<T> {
+  public final String s;
+  public Use17$Gen(T t) { s = "D.t "; }
+  public Use17$Gen(CharSequence c) { s = "D.c "; }
+}
+`,
+		"Sw17.java": `public class Sw17<A, B> {
+  public final String s;
+  public Sw17(B b) { s = "S.b "; }
+  public Sw17(CharSequence c) { s = "S.c "; }
+}
+`,
+		"G2L17.java": `public class G2L17<A extends Comparable<A>, B> {
+  public final String s;
+  public G2L17(java.util.List<B> l) { s = "G.list "; }
+  public G2L17(Iterable<String> i) { s = "G.iter "; }
+  public G2L17(B b) { s = "G.b "; }
 }
 `,
 		"Out17.java": `public class Out17<A> {
@@ -2259,7 +2285,15 @@ func TestDecompileSeesTheOverloadsJavaSeesAbove(t *testing.T) {
         + new GenC17<StringBuilder>((CharSequence) sb) {}.s + new GenL17<StringBuilder>(Hold17.f) {}.s
         + new GenL17<StringBuilder[]>(Hold17.g) {}.s + new GenL17<int[]>(Hold17.h) {}.s
         + new Gen217<StringBuilder>(sb, (CharSequence) "s") {}.s + new GenW<StringBuilder>(sb) {}.s
-        + new GenW<StringBuilder>((CharSequence) sb) {}.s;
+        + new GenW<StringBuilder>((CharSequence) sb) {}.s + new Use17$Gen<StringBuilder>(sb) {}.s
+        + new Use17$Gen<StringBuilder>((CharSequence) sb) {}.s + new Sw17<Object, StringBuilder>((CharSequence) sb) {}.s
+        + new Sw17<Object, StringBuilder>(sb) {}.s + new Sw17<StringBuilder, Object>(sb) {}.s
+        + new GenL17<Object>(Hold17.o) {}.s + new G2L17<String, Object>(Hold17.o) {}.s
+        + new GenL17<Box17<String>.In>(Hold17.bf) {}.s + new GenL17<java.util.List<Box17<String>.In>>(Hold17.bg) {}.s
+        + bound(sb);
+  }
+  static <X extends StringBuilder> String bound(X x) {
+    return new GenC17<X>(x) {}.s + new GenC17<X>((CharSequence) x) {}.s;
   }
   public static void main(String[] a) {
     System.out.println(new Use17().go(new StringBuilder()) + anon(new StringBuilder()) + new Own17().m((Object) "x")
@@ -2286,7 +2320,10 @@ func TestDecompileSeesTheOverloadsJavaSeesAbove(t *testing.T) {
 		"new Use17.S().put((Object) arg0) + new Use17.N2().put((Object) arg0)", "new Use17.Im().m((Object) arg0)", "return this.put(arg0);", "new GenC17<StringBuilder>(arg0) {", "new GenC17<Object>((Object) arg0) {",
 		"new GenC17<StringBuilder>((CharSequence) arg0) {", "new GenL17<StringBuilder>(Hold17.f) {",
 		"new GenL17<StringBuilder[]>(Hold17.g) {", "new GenL17<int[]>(Hold17.h) {", "new Use17.GenW<StringBuilder>((Object) arg0) {",
-		"new Use17.GenW<StringBuilder>(arg0) {",
+		"new Use17.GenW<StringBuilder>(arg0) {", "new Use17$Gen<StringBuilder>(arg0) {",
+		"new Use17$Gen<StringBuilder>((CharSequence) arg0) {", "new Sw17<Object, StringBuilder>((CharSequence) arg0) {",
+		"new GenL17<Object>(Hold17.o) {", "new G2L17<String, Object>(Hold17.o) {", "new GenL17<Box17<String>.In>(Hold17.bf) {",
+		"new GenL17<List<Box17<String>.In>>(Hold17.bg) {",
 		`new Gen217<StringBuilder>(arg0, (CharSequence) "s") {`,
 		`new Own17().m((Object) "x")`, `P17().m((Object) "y")`, `P217().m("z")`, `new Q17().m("q")`,
 		"return var3.put(arg0) + var1.put((Object) arg0) + new GSub17().put((Object) arg0) + GSub17.raw().put((Object) arg0)",
@@ -2331,6 +2368,88 @@ func TestDecompileTakesNoTypeArgumentOfAnOuterClass(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantText(t, text, "(CharSequence) arg0) {")
+}
+
+// A program written whole writes a generic class erased, where an overload
+// whose type variable the `new` of an anonymous class gives an argument takes
+// what its erasure takes (GenB18(T) of a GenB18<T extends CharSequence> is
+// GenB18(CharSequence)): the cast stays for it, and is right beside the
+// class read too.
+func TestDecompileCastsAnAnonymousNewForTheErasureOfAnOverload(t *testing.T) {
+	if !hasTool("javac") || !hasTool("java") {
+		t.Skip("no JDK (javac/java)")
+	}
+	sources := map[string]string{
+		"GenB18.java": `public class GenB18<T extends CharSequence> {
+  public final String s;
+  public GenB18(T t) { s = "B.t "; }
+  public GenB18(Object o) { s = "B.o "; }
+}
+`,
+		"UseB18.java": `public class UseB18 {
+  static String go(StringBuilder sb) { return new GenB18<String>((Object) sb) {}.s + new GenB18<StringBuilder>(sb) {}.s; }
+  public static void main(String[] a) { System.out.println(go(new StringBuilder())); }
+}
+`,
+	}
+	classes, decompiled := decompileProgram(t, sources)
+	wantText(t, decompiled["UseB18"], "new GenB18<String>((Object) arg0) {", "new GenB18<StringBuilder>(arg0) {")
+	expected := runJava(t, classes, "UseB18")
+	alone := filepath.Join(t.TempDir(), "alone")
+	compileWithJavacOn(t, alone, "UseB18", decompiled["UseB18"], classes)
+	if actual := runJava(t, alone+string(os.PathListSeparator)+classes, "UseB18"); actual != expected {
+		t.Errorf("the decompiled class runs differently: %q vs %q", actual, expected)
+	}
+	whole := filepath.Join(t.TempDir(), "whole")
+	if err := os.MkdirAll(whole, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range decompiled {
+		if err := os.WriteFile(filepath.Join(whole, name+".java"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	compileDir(t, whole)
+	if actual := runJava(t, whole, "UseB18"); actual != expected {
+		t.Errorf("the decompiled program runs differently: %q vs %q", actual, expected)
+	}
+}
+
+// A Signature that is not one gives the anonymous class's `new` no type
+// arguments, and crashes nothing: a primitive as a type argument
+// (`LGenC18<I>;`), or a class type that ends only past the end
+// (`LGenC18<I>>LB<;`).
+func TestDecompileTakesNoTypeArgumentOfABrokenSignature(t *testing.T) {
+	if !hasTool("javac") {
+		t.Skip("no JDK (javac)")
+	}
+	classes, _ := decompileProgram(t, map[string]string{
+		"GenC18.java": `public class GenC18<T> {
+  public final String s;
+  public GenC18(T t) { s = "C.t "; }
+  public GenC18(CharSequence c) { s = "C.c "; }
+}
+`,
+		"UseC18.java": `public class UseC18 {
+  static String go(StringBuilder sb) { return new GenC18<StringBuilder>((CharSequence) sb) {}.s; }
+}
+`,
+	})
+	anonymous := filepath.Join(classes, "UseC18$1.class")
+	original := readFile(t, anonymous)
+	for _, broken := range []string{"\x00\x0bLGenC18<I>;", "\x00\x0fLGenC18<I>>LB<;"} {
+		patched := bytes.Replace(original, []byte("\x00\x23LGenC18<Ljava/lang/StringBuilder;>;"), []byte(broken), 1)
+		if bytes.Equal(patched, original) {
+			t.Fatal("no Signature to break")
+		}
+		if err := os.WriteFile(anonymous, patched, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		at := filepath.Join(classes, "UseC18.class")
+		if _, err := DecompileWith(readFile(t, at), SiblingsBeside(at, "UseC18")); err != nil {
+			t.Log(err)
+		}
+	}
 }
 
 // A package-private method of a class above the owner in another package is
@@ -2529,13 +2648,15 @@ func TestDecompileCastsAnArgumentWhereAnInheritedOverloadWouldTakeIt(t *testing.
 // alone: before nestmates (release 11) javac calls a private constructor
 // through one of its own that takes a null last, an enum constant's body
 // among them, which is no argument, also where a type variable's argument is
-// not its erasure (G8's), and not what javac captures. Nor is the enclosing
-// instance javac stores, which it passes on also where the superclass is an
-// inner class of a class above (Base's BIn of a Sub extends Base), there
-// with a null after it. A long before the argument takes two slots, and a
-// file that lost its InnerClasses tells the class anonymous by its name. A local class named `In$1` is no anonymous
-// one, and a member class whose name does not begin with its outer class's
-// is named as it is, without crashing.
+// not its erasure (G8's), and what javac captures is none either (Outer's
+// s). Nor is the outer instance javac passes on first where the superclass
+// is an inner class (O's In of a P extends O, Base's BIn and CIn of a Sub
+// extends Base), before nestmates with a null after the arguments where the
+// constructor is private. A long before the argument takes two slots (B3's),
+// and a file that lost its InnerClasses tells the class anonymous by its
+// name: a local class named `In$1` is no anonymous one, and a member class
+// whose name does not begin with its outer class's is named as it is,
+// without crashing.
 func TestDecompileCastsAnAnonymousNewAsItsSuperCallPassesOn(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")

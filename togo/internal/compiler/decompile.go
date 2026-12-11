@@ -4536,13 +4536,13 @@ func parameterTypeVariable(signature string, at, count int) string {
 	return ""
 }
 
-// typeArguments tells, of the type variables of super, the type an anonymous
-// class gives each in its superclass's signature, erased: a class or an
-// array, not a wildcard or a type variable of a method around it, nor any
+// superTypeArguments tells, of the type variables of super, the type an
+// anonymous class gives each in its superclass's signature, erased: a class
+// or an array, not a type variable of a method or a class around it, nor any
 // where the superclass is an inner class of a parameterized one, whose
 // signature gives the outer class's first. Nil where the classes do not
 // tell, the superclass is named raw, or is not generic.
-func (d *bodyDecompiler) typeArguments(anonymous, super string) map[string]string {
+func (d *bodyDecompiler) superTypeArguments(anonymous, super string) map[string]string {
 	read, ok := SiblingClass(d.classFile.Siblings, anonymous)
 	if !ok {
 		return nil
@@ -4556,8 +4556,19 @@ func (d *bodyDecompiler) typeArguments(anonymous, super string) map[string]strin
 	if open < 0 {
 		return nil
 	}
-	if strings.Contains(superclass[open:], ">.") {
-		return map[string]string{}
+	// A `.` outside the type arguments, not one a type argument has
+	// (`GenL<Box<String>.In>`), goes on to the inner class.
+	for depth, at := 0, open; at < len(superclass); at++ {
+		switch superclass[at] {
+		case '<':
+			depth++
+		case '>':
+			depth--
+		case '.':
+			if depth == 0 {
+				return map[string]string{}
+			}
+		}
 	}
 	declaring, ok := SiblingClass(d.classFile.Siblings, super)
 	if !ok {
@@ -4581,7 +4592,14 @@ func (d *bodyDecompiler) typeArguments(anonymous, super string) map[string]strin
 		}
 		end := at + 1
 		if superclass[at] != '*' {
-			end = skipSignatureType(superclass, strings.IndexAny(superclass[at:], "L[T")+at)
+			next := strings.IndexAny(superclass[at:], "L[T")
+			if next < 0 {
+				return nil
+			}
+			end = skipSignatureType(superclass, next+at)
+		}
+		if end > len(superclass) {
+			return nil
 		}
 		argument := superclass[at:end]
 		element := strings.TrimLeft(argument, "[")
@@ -4675,7 +4693,8 @@ func skipSignatureType(signature string, at int) int {
 // arguments of its superclass (arguments, of each type variable the erasure of
 // a class or an array it is given), an overload's type variable takes what
 // they say (`new GenC<StringBuilder>((CharSequence) sb) {}` beside GenC(T)),
-// but of a class this file writes. The cast names the parameter's type
+// but of a class this file writes, and counts as its erasure too, which the
+// program written whole writes for it. The cast names the parameter's type
 // arguments where it has some (generic): cast to a raw `List`, the argument
 // would take the method by unchecked conversion only, whose result javac then
 // erases, and overloads of the result bind another way (`m((List)
@@ -4687,7 +4706,6 @@ func skipSignatureType(signature string, at int) int {
 // (learnNesting).
 func (d *bodyDecompiler) overloadedBeside(owner string, raw bool, arguments map[string]string, name, descriptor string, at int, takes func(string, bool) bool) (overloaded bool, generic string) {
 	var named string
-	top := func(binary string) string { return strings.SplitN(binary, "$", 2)[0] }
 	params := descriptorParameters(descriptor)
 	called, found := false, false
 	chain, interfaces, erased := []string{owner}, []string(nil), map[string]bool{}
@@ -4713,7 +4731,7 @@ func (d *bodyDecompiler) overloadedBeside(owner string, raw bool, arguments map[
 		if !ok {
 			continue
 		}
-		written := top(class) == top(d.classFile.ThisClass)
+		written := d.writtenHere(class)
 		inherited := len(packages) == 0 || len(packages) == 1 && packages[packageOf(class)]
 		packages[packageOf(class)] = true
 		if class == owner && raw && strings.HasPrefix(SignatureOf(declaring.Attributes, declaring.Pool), "<") {
@@ -4752,8 +4770,12 @@ func (d *bodyDecompiler) overloadedBeside(owner string, raw bool, arguments map[
 			}
 			param, variable := other[at], false
 			if typeVariable := parameterTypeVariable(variables, at, len(other)); typeVariable != "" {
-				param, variable = other[at], true
+				variable = true
 				if argument, given := arguments[typeVariable]; given {
+					// The program written whole writes the class erased, where
+					// the overload takes what its erasure does (`GenB(T)` of a
+					// `GenB<T extends CharSequence>` is `GenB(CharSequence)`).
+					overloaded = overloaded || takes(other[at], false)
 					param, variable = argument, false
 				}
 			}
@@ -4930,22 +4952,33 @@ func (d *bodyDecompiler) internalOf(dotted string) string {
 	}
 }
 
+// writtenHere reports whether this file writes the class: the one at its top,
+// or one nested in it, as each class's own InnerClasses or EnclosingMethod
+// tells, not a top-level class whose name has a `$` (`Use$Gen` beside
+// `Use`).
+func (d *bodyDecompiler) writtenHere(class string) bool {
+	top := func(class string) string {
+		for range 64 {
+			if nested, _ := d.classFile.nestedClass(class); !nested || enclosingOf(class) == "" {
+				break
+			}
+			class = enclosingOf(class)
+		}
+		return class
+	}
+	return top(class) == top(d.classFile.ThisClass)
+}
+
 // inThisFile reports whether owner, a class this file writes, declares a
 // member that matches, or inherits one from such a class; a constructor is
 // never inherited, nor counted for an anonymous or local class: javac writes
 // an anonymous one's, which passes source's arguments on to the superclass's
 // (superConstructor), and adds the captures after a local one's parameters.
 func (d *bodyDecompiler) inThisFile(owner string, constructor bool, matches func(Member) bool) bool {
-	top := func(binary string) string {
-		if cut := strings.IndexByte(binary, '$'); cut >= 0 {
-			return binary[:cut]
-		}
-		return binary
-	}
 	seen := map[string]bool{}
 	var declares func(owner string) bool
 	declares = func(owner string) bool {
-		if seen[owner] || top(owner) != top(d.classFile.ThisClass) {
+		if seen[owner] || !d.writtenHere(owner) {
 			return false
 		}
 		seen[owner] = true
@@ -5276,7 +5309,7 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 	binds, bindsDescriptor, bindsAt, arguments := owner, descriptor, []int(nil), map[string]string(nil)
 	if name == "<init>" {
 		if super, superDescriptor, at, ok := d.superConstructor(owner, descriptor); ok {
-			binds, bindsDescriptor, bindsAt, arguments = super, superDescriptor, at, d.typeArguments(owner, super)
+			binds, bindsDescriptor, bindsAt, arguments = super, superDescriptor, at, d.superTypeArguments(owner, super)
 		}
 	}
 	// The constructor a call binds is told as erased: a `new` names no type
@@ -5376,7 +5409,7 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 			// superclass constructor's, that of a class this file writes
 			// erased, as that class is written.
 			param, paramType := descriptorParameters(descriptor)[i], target
-			if bindsAt != nil && strings.SplitN(binds, "$", 2)[0] == strings.SplitN(d.classFile.ThisClass, "$", 2)[0] {
+			if bindsAt != nil && d.writtenHere(binds) {
 				param, paramType = descriptorParameters(bindsDescriptor)[bound], parameterSlots(bindsDescriptor, true)[bound].Type
 			}
 			typ, writable := sourceTypeName(paramType, d.scope())

@@ -1535,9 +1535,18 @@ constructor's descriptor has in: the constructor called is the one its
 {}` beside `Gen2(T, String)`), and an overload's type variable takes the
 erasure of what they say, a class or an array (`new
 GenC<StringBuilder>((CharSequence) sb) {}` beside `GenC(T)`, `new
-GenL<int[]>(list) {}`), not of a class this file writes, erased, nor where the
-superclass is an inner class of a parameterized one, whose signature names the
-outer class's type arguments first. The cast names the parameter's type
+GenL<int[]>(list) {}`), not of a class this file writes, erased, as its
+InnerClasses or EnclosingMethod tell (`writtenHere`: a top-level `Use$Gen`
+beside `Use` is none), nor where the superclass is an inner class of a
+parameterized one, whose signature names the outer class's type arguments
+first, not where a type argument names one (`new GenL<Box<String>.In>(..)
+{}`). The overload counts as its erasure too, which the program written whole
+writes for it (`GenB(T)` of a `GenB<T extends CharSequence>` is
+`GenB(CharSequence)` there). Written whole, an overload whose type variable
+the `new` narrows below its erasure binds silently another way all the same
+(`new GenC<StringBuilder>(sb) {}` takes `GenC(CharSequence)` beside
+`GenC(Object)`): its cast would not compile beside the class read. The cast
+names the parameter's type
 arguments (`(List<String>) l`): cast raw, the method takes the argument by
 unchecked conversion only, javac erases its result, and a call on that binds
 another way, or two overloads become ambiguous. A value goes through the raw
@@ -1728,12 +1737,11 @@ class beside `go(Callable)` above); a block lambda written as an expression
 (`() -> sb.append("x")`), which a `Callable` overload then takes over a
 `Runnable` one; a variable of a guessed type an anonymous class captures,
 which its `val$` field gives the type source declared (`Object x = "s"`, read
-as a `String`); an anonymous class whose `super(..)` passes on anything but
-its own parameters as they are and javac's null, which is taken to pass on
-each it does not store into a field, and one whose parameter is not of the
-type the superclass's constructor takes (a type variable bounded by `Object &
-Comparable<X>`, passed to `H(Comparable)`), whose `new` is cast for another
-constructor, where its body is not refused; a local class named like an
+as a `String`); an anonymous class whose `super(..)` loads more than its
+parameters, javac's null and the enclosing instance it stores (`new
+In((Object) "x") {}` in an inner class `Mid` of the `O` that declares `In`,
+which reads `Mid`'s `this$0`), whose `new` is not cast, where its body is not
+refused; a local class named like an
 anonymous one (`In$1`) in a file that lost its InnerClasses, which is taken
 for one; a member class whose name has a `$` and digits of its own
 (`Outer$In$1`), which a whole program leaves out of the class it is a member
