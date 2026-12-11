@@ -2827,14 +2827,15 @@ public class Use22 extends Base22 {
 // obj, nor wild's `Outer24<?>.In` or wo's `List<? extends Object>`), also as
 // source read it where source passed one raw (`H24.rawIn()`); not a static
 // call after a raw value (W24.pass, `Outer24.make()`). An anonymous `new`
-// names its type arguments, and so does a variable it types (Pu24's typed),
-// nor is a variable of a class without type parameters raw (Sub24); a class
-// or an interface of the JDK's declares what the siblings do not (`stream()`
-// through a raw ArrayList, `spliterator()` through IS24); the interfaces above
-// an interface are walked (IC24), a type variable's bound through another
-// (m2), and the lookup stops at a class of the chain the siblings do not read
-// (Bh24, hidden from Pu24), and takes `Map<?, ? extends Object>` as no type
-// arguments.
+// names its type arguments, but a raw one (Use24's anon), and so does a
+// variable it types (Pu24's typed), nor is a variable of a class without
+// type parameters raw (Sub24); what a class of the JDK's declares is not
+// erased, as its table does not tell which (`accessFlags()` of Executable,
+// `getClass()` through a List); the interfaces above an interface are walked
+// (IC24), a type variable's bound through another (m2), and the lookup stops
+// at a class of the chain the siblings do not read (Bh24, hidden from Pu24),
+// but the JDK's (Ct24 extends Thread), and takes `Map<?, ? extends Object>`
+// as no type arguments.
 func TestDecompileCastsAnOuterInstanceRawThatAWholeProgramErases(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
@@ -2885,7 +2886,7 @@ func TestDecompileCastsAnOuterInstanceRawThatAWholeProgramErases(t *testing.T) {
 `,
 		"Cc24.java": `public class Cc24 implements IC24 { }
 `,
-		"IS24.java": `public interface IS24<T> extends Iterable<T> { }
+		"Ct24.java": `public class Ct24 extends Thread implements IB24 { }
 `,
 		"Bh24.java": `public class Bh24 { @SuppressWarnings("rawtypes") public Box24<String> wrapD(Outer24.In i) { return new Box24<>(); } }
 `,
@@ -2918,10 +2919,10 @@ func TestDecompileCastsAnOuterInstanceRawThatAWholeProgramErases(t *testing.T) {
   public static Box24<String> wo(java.util.List<? extends Object> l) { return new Box24<>(); }
   public static String pass(Object o, String s) { return s; }
   public static <Y extends Outer24<String>.In, X extends Y> Box24<String> m2(X x) { return new Box24<>(); }
-  public static Box24<String> take(java.util.stream.Stream<String> s) { return new Box24<>(); }
+  public static Box24<String> af(java.util.Set<java.lang.reflect.AccessFlag> s) { return new Box24<>(); }
   public static Box24<String> wout(Outer24<String> o) { return new Box24<>(); }
   public static Box24<String> wm(java.util.Map<?, ? extends Object> m) { return new Box24<>(); }
-  public static Box24<String> sp(java.util.Spliterator<String> s) { return new Box24<>(); }
+  public static <T> Box24<String> c(Class<T> c) { return new Box24<>(); }
 }
 `,
 		"IBox24.java": `public interface IBox24<T> {
@@ -2952,7 +2953,10 @@ func TestDecompileCastsAnOuterInstanceRawThatAWholeProgramErases(t *testing.T) {
     Sub24 sv = new Sub24();
     Outer24<String> ao = new Outer24<String>() { };
     Box24<StringBuilder> tb = new Box24<StringBuilder>() { };
-    return tb.put(new StringBuilder()) + sv.box().put("s") + W24.wout(sv).put("s") + new Outer24<String>() { }.box().put("s") + ao.box().put("s")
+    java.util.List<String> gl = new java.util.ArrayList<>();
+    java.lang.reflect.Constructor<?> pc = Pu24.class.getDeclaredConstructors()[0];
+    return W24.c(gl.getClass()).put("s") + W24.af(pc.accessFlags()).put("s")
+      + tb.put(new StringBuilder()) + sv.box().put("s") + W24.wout(sv).put("s") + new Outer24<String>() { }.box().put("s") + ao.box().put("s")
       + W24.wout(new Outer24<String>() { }).put("s") + W24.wout(ao).put("s");
   }
   @SuppressWarnings("rawtypes") static String ag() {
@@ -2990,8 +2994,6 @@ public class H24 {
   @SuppressWarnings("rawtypes") public static java.util.List rawL() { return new java.util.ArrayList(); }
   @SuppressWarnings("rawtypes") public static Outer24 rawOuter() { return new Outer24<String>(); }
   @SuppressWarnings("rawtypes") public static java.util.Map rawM() { return new java.util.HashMap(); }
-  public static <X> java.util.ArrayList<X> genL() { return new java.util.ArrayList<>(); }
-  public static <X> IS24<X> genIS() { return () -> new java.util.ArrayList<X>().iterator(); }
   public static <X extends String> IBox24<X> iboxS() { return new IBox24<X>() { }; }
   public static <X extends IBox24<String>> X ib() { return (X) new IBox24<String>() { }; }
   public static Sub24 S = new Sub24();
@@ -3032,8 +3034,11 @@ public class H24 {
       + new Der24().wrap(new Sub24().new In()).put("s") + new Gb24<String>().wrapD(new Sub24().new In()).put("s")
       + local() + ((Outer24<String>) o).box().put("s") + Outer24.make().wrapN(null).put("s") + ((Box24<String>) b).put("s")
       + Ap24.make().m(H24.rawOuter().ls())
-      + new Cc24().wrapD(new Sub24().new In()).put("s") + W24.take(H24.<String>genL().stream()).put("s")
-      + W24.m2(new Sub24().new In()).put("s") + W24.sp(H24.<String>genIS().spliterator()).put("s");
+      + new Cc24().wrapD(new Sub24().new In()).put("s") + W24.m2(new Sub24().new In()).put("s")
+      + new Ct24().wrapD(new Sub24().new In()).put("s") + anon();
+  }
+  @SuppressWarnings({"rawtypes", "unchecked"}) static String anon() {
+    return W24.wout(new Outer24() { }).put((Object) "s");
   }
   static String local() {
     Outer24<String> lo = new Outer24<>();
@@ -3064,9 +3069,8 @@ public class H24 {
 		`((Outer24) o).box().put((Object) "s")`, `((Outer24) Outer24.make()).wrapN((Object) null).put((Object) "s")`,
 		`((Box24) b).put((Object) "s")`, `.m((List) H24.rawOuter().ls())`,
 		`new Cc24().wrapD(((Outer24) new Sub24()).new In()).put((Object) "s")`,
-		`W24.take(((ArrayList) H24.genL()).stream()).put((Object) "s")`,
 		`W24.m2(((Outer24) new Sub24()).new In()).put((Object) "s")`,
-		`W24.sp(((IS24) H24.genIS()).spliterator()).put((Object) "s")`,
+		`new Ct24().wrapD(((Outer24) new Sub24()).new In()).put((Object) "s")`, `}).put((Object) "s");`,
 		`var0.box().put((Object) "s") + new Outer24().box().put((Object) "s") + W24.wrap(var1).put((Object) "s")`)
 	// A constructor's `super(..)` takes no cast of the instance, nor does an
 	// instance cast raw already.
@@ -3125,7 +3129,8 @@ public class H24 {
 				`W24.pass(H24.rawIn(), W24.obj("o").put("s")) + W24.pass(H24.rawIn(), Outer24.make().box().put("s"))`,
 				`var0.bb().put("s")`, `var1.new In("s").bs().put("s") + W24.wm(H24.rawM()).put("s")`,
 				`new Ch24().wrapD(((Outer24) new Sub24()).new In()).put("s")`,
-				`return var2.put(new StringBuilder()) + var0.box().put("s") + W24.wout(var0).put("s")`, `}.box().put("s") + var1.box().put("s")`,
+				`.getClass()).put("s") + W24.af(`, `.accessFlags()).put("s")`,
+				`.put(new StringBuilder()) + var0.box().put("s") + W24.wout(var0).put("s")`, `}.box().put("s") + var1.box().put("s")`,
 				`}).put("s") + W24.wout(var1).put("s")`}
 		}
 		wantText(t, strings.ReplaceAll(text, "java.lang.", ""), want...)
