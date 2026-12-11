@@ -1737,12 +1737,14 @@ ambiguous; and a call of `w`, where a library's class declares
 that class, in the chain the siblings do not read, is taken as the JDK's,
 which `takesTypeArguments` takes to declare none of the methods it looks
 for: the call, which needs no unchecked conversion, is taken to need one,
-and its result as erased (`w(l).put((Object) "s")`). Such a library's class
-is one jdkClass takes, under jdk/ or sun/ (`jdk.graal.compiler`) or in a
-package of the JDK's (a library's class in `javax.xml.stream`), or a copy
-of a class the table lists of a package the JDK dropped, with more than the
-JDK's copy has (a made-up `XmlAdapter` with `w(List)`), where javac binds
-the copy, not the JDK's (javac from 11 compiling for 8 without `--release`).
+and its result as erased (`w(l).put((Object) "s")`). Such a library's
+class is one jdkClass takes, under jdk/ or sun/ (`jdk.graal.compiler`)
+or in a package of the JDK's (a library's class in `javax.xml.stream`,
+which javac binds only for 8 or older), or, through the table, a copy
+of a class the table lists of a package the JDK dropped, with more than
+the JDK's copy has (a made-up `XmlAdapter` with `Box<String> w(List)`),
+where javac binds the copy, not the JDK's, as for a class compiled for
+11 or later, or for 8 or older without `--release` by javac from 11.
 
 javac names the type of the instance source wrote as a member's owner, and a
 package-private member is none of a subclass in another package, which may
@@ -2245,9 +2247,9 @@ have (jaxb-api 2.2.12 has 8's), or, of a class the
 JDK gained later, which a class file compiled without `--release` names (or
 against a library that has the class), its newest, as the JDK that compiled it
 had the class. The lookup that tells whether a call is unchecked
-(`takesTypeArguments`) takes a library's copy the siblings do not
-read of a class the table lists, for a class file of any release,
-as the JDK's, declaring none of the methods it looks for. The
+(`takesTypeArguments`) takes a library's copy of a class the table lists,
+which the siblings do not read, for a class file of any release, as
+the JDK's, declaring none of the methods it looks for. The
 table's test compares it with ct.sym of the JDK of the machine
 (`javaHome`: JAVA_HOME, or the javac on PATH) for every release from 8
 up to its newest that ct.sym holds, which the table has to know too (a subset
