@@ -1154,7 +1154,8 @@ public class Run {
 	// Runnable), or one of a reference type beside a primitive (Ps's), as the
 	// JDK's methods are not known: Ps's PrintStream takes `print((short) 5)`
 	// as `print(int)`; an instance javac cast to the anonymous class is not
-	// cast again (`id(new Sx() {..})`). Not one beside overloads the call may
+	// cast again (`id(new Sx() {..})`, also as an arm of a conditional, nested
+	// too, whose other arms are null). Not one beside overloads the call may
 	// not take: of an unrelated parameter type, of more or fewer parameters, a
 	// private one of another top-level class (Ib's of the package), a
 	// package-private one of another package.
@@ -1235,6 +1236,8 @@ public class Run {
     rx.run();
     id(new Sx() { public void accept(int i) {} public void accept(short s) {} }).accept((short) 1);
     (ps == null ? null : id(new Sx() { public void accept(int i) {} public void accept(short s) {} })).accept((short) 1);
+    (ps == null ? null : in == null ? null : id(new Sx() { public void accept(int i) {} public void accept(short s) {} })).accept((short) 1);
+    (ps != null ? id(new Sx() { public void accept(int i) {} public void accept(short s) {} }) : in == null ? null : null).accept((short) 1);
     return in.read(new byte[2]) + va.m("y") + q.q() + c.r() + c2.p(1) + c2.s("z") + pb.read(new byte[1])
         + ct.t("x") + cu.u("x") + in2.read(Thread.currentThread()) + f.go((Runnable) () -> {}) + va3.m("a", "b", "c")
         + in4.read(Thread.currentThread()) + pi.go(Thread.currentThread()) + ib.read(Thread.currentThread())
@@ -1259,7 +1262,8 @@ public abstract class PBase extends java.io.InputStream {
 		"((JM$11) ", "((JM$12) ", "((JM$13) ", "((JM$14) ", "((JM$16) ",
 		"((JM$18) ", "((JM$19) ", "((JM$20) ", "((JM$21) ", "((JM$22) ", "((JM$23) ", "((JM$24) ", "((JM$25) ",
 		"((JM$26) ", "((JM$27) ", ": (JM$28) ")
-	wantNoText(t, text, "((JM$4) ", "((JM$8) ", "((JM$9) ", "((JM$15) ", "((JM$17) ", "(JM$27) (JM$27)", "((JM$28) (")
+	wantNoText(t, text, "((JM$4) ", "((JM$8) ", "((JM$9) ", "((JM$15) ", "((JM$17) ", "(JM$27) (JM$27)", "((JM$28) (",
+		"((JM$29) (", "((JM$30) (")
 	// Of the classes read, an interface is related to any class but a final
 	// one, and two classes only through their supertypes.
 	d := &bodyDecompiler{classFile: &ClassFile{Major: 69, Siblings: SiblingsBeside(at, "JM")}}

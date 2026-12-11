@@ -6320,11 +6320,11 @@ func (d *bodyDecompiler) receiverCallee(mnemonic string, target MemberRef, iface
 // one. A member the class inherits or overrides binds the same through that
 // type and is read uncast; one it declares apart (bindsApart) gets the cast to
 // the binary name, which does not compile, rather than silently reading the
-// other, but where javac cast the instance to the class already (castTo:
-// `id(new Sx() {..})`, also as the arms of a conditional), whose one cast
-// compiles beside the original class files where the file names the class
-// once. Through `this`, a field of this class's superclass is
-// `super.f`, which reaches a protected one of another package too.
+// other, but not where javac cast the instance to the class already (castTo:
+// `id(new Sx() {..})`, also as an arm of a conditional whose other arms are
+// null), whose one cast compiles beside the original class files where javac
+// resolves the name once. Through `this`, a field of this class's superclass
+// is `super.f`, which reaches a protected one of another package too.
 func (d *bodyDecompiler) qualified(instance expr, owner, name, descriptor string) expr {
 	typ := typeName(owner, d.scope())
 	class := d.internalOf(instance.Type)
@@ -6355,17 +6355,36 @@ func (d *bodyDecompiler) qualified(instance expr, owner, name, descriptor string
 }
 
 // castTo reports whether instance is of typ by javac's own cast: a checkcast
-// to it, or a conditional each of whose arms is one or null.
+// to it, or a conditional one of whose arms is one, the others null, also as
+// conditionals of such.
 func castTo(instance expr, typ string) bool {
 	if instance.Cast || instance.Arms == nil || instance.Untyped {
 		return instance.Cast && instance.Type == typ
 	}
+	cast := false
 	for _, arm := range instance.Arms {
-		if arm.Text != "null" && !castTo(arm, typ) {
+		switch {
+		case castTo(arm, typ):
+			cast = true
+		case !nullsOnly(arm):
 			return false
 		}
 	}
-	return instance.Type == typ
+	return cast
+}
+
+// nullsOnly reports whether value is `null` or a conditional of nulls only,
+// which the text types as Object.
+func nullsOnly(value expr) bool {
+	if value.Arms == nil {
+		return value.Text == "null"
+	}
+	for _, arm := range value.Arms {
+		if !nullsOnly(arm) {
+			return false
+		}
+	}
+	return true
 }
 
 // bindsApart reports whether owner, an anonymous class, declares the field of

@@ -1714,11 +1714,7 @@ stores is passed on too where the superclass is an inner class of a class
 above (`new BIn(..) {}` in a `Sub extends Base`). A call that loads anything
 else is not read, and the `new` is not cast. A member the class declares apart
 (`bindsApart`) is read through a cast to the binary name that does not
-compile, rather than silently through that type, once: an instance javac cast
-to the class already keeps that cast (`id(new Sx() {..})`, also as the arms of
-a conditional), which compiles beside the original class files while the file
-names the class once (a second `R$1`, or one in an argument of an overloaded
-call, javac does not find): a field, a method that
+compile, rather than silently through that type: a field, a method that
 overrides none above it, and one beside a method above it the call sees, not a
 private one but of the type the text names in this nest, also of its own
 descriptor, which the call then binds, nor a package-private one of another
@@ -1733,10 +1729,21 @@ are not known, and the call binds one of them where that guess is wrong
 interface's static method counts too, also of the member's own descriptor,
 though it is not inherited, and a primitive is related to any
 reference type, wider than boxing reaches: cast
-where source needed none, rather than bound to another method silently. An
-override of a generic method counts as apart too: a whole program decompiled
+where source needed none, rather than bound to another method silently. The
+cast is written once: an instance javac cast to the class already keeps that
+cast (`castTo`: `id(new Sx() {..})`, also as an arm of a conditional whose
+other arms are null). That one cast compiles beside the original class files
+where javac resolves the binary name once: not a second `R$1`, nor one in an
+argument of a call, a cast or a conditional, which javac attributes more than
+once, overloaded or not (a concatenation it attributes once), nor where the
+value is of the class javac writes anew for the text
+(`singletonList(new Object() {..}).get(0)`). An override of a generic method
+counts as apart too: a whole program decompiled
 at once writes that method erased, and the override is none there. Still open:
-a `var` declared by `-g` as the anonymous type, which does not compile; a
+a `var` declared by `-g` as the anonymous type, which does not compile; an
+instance javac cast to the class already that is a lambda's parameter, a
+variable, the receiver of an accessor before nestmates,
+a switch's arm or an assignment, cast again; a
 public method of the class beside an overload of the name only a JDK supertype
 has, taken to override it, which the call binds silently where no overload
 above the siblings read is one `overloadTakes` counts: none of the name
