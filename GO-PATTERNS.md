@@ -1586,7 +1586,9 @@ call whose type argument javac infers from nothing in the text,
 superclass chain up to the outer class names it raw as the text does, where a
 class this file writes, but an anonymous one, names its superclass erased),
 not through one with type arguments (`Outer.make().new In(..)`, a variable of
-a `Sub extends Outer<String>` the file does not write). A member of a class
+a `Sub extends Outer<String>` the file does not write). A `new` of an inner
+class with type parameters of its own is raw through any instance: the text
+gives it none (`o.new In()` of a `Plain.In<T>`). A member of a class
 this file writes is of the type the text declares, erased
 (`expr.Raw`). Not one the access does not reach: one
 static where the access is not, or the other way, a private one above the
@@ -1602,8 +1604,8 @@ which is taken. A member javac added has no Signature to tell: a bridge that
 makes a method public is passed for the method it calls above, and a captured
 `val$x` or a `this$0` is taken to have type arguments, but in a class
 decompiled on its own, which declares them raw (`rawSynthetic`:
-`final Outer this$0`), as a receiver or an outer instance: passed, they are
-cast as source typed them (`expr.Unchecked`). Which classes are
+`final Outer this$0`), as a receiver or an outer instance: passed beside
+overloads, they are cast to the parameter's type. Which classes are
 generic the siblings say, or the JDK's table (`ArrayList<`). A class the file
 names nowhere else is imported all the same (`ClassFile.castSignatures`): a
 qualified `java.lang.Integer` in the text would keep `withSimpleNames` from
@@ -1637,8 +1639,12 @@ variable of a generic class declared raw, as cappu declares
 every local, reading no LocalVariableTypeTable,
 passed beside overloads that take it by unchecked conversion only and
 neither of whose parameters is below the other's
-(`GenR(Set<T>)` beside `GenR(Collection<Integer>)`, for a
-`HashSet`), which javac finds ambiguous; a class a sibling names raw above it
+(`GenR(Set<T>)` beside `GenR(Collection<Integer>)`, for a `HashSet`),
+which javac finds ambiguous; such a variable, or a `val$x` or
+`this$0` a class decompiled on its own declares raw, passed to a
+method without overloads, which javac then erases the result of
+(`m(this.val$l).put(sb)` of a `Bag<StringBuilder> m(List<String>)`
+binds `put(CharSequence)`); a class a sibling names raw above it
 (`GRaw extends Gen`, `RawSub extends Outer.In`), whose type variables are
 taken to narrow the overloads of a call through the sibling; a cast to
 a protected class that a class nested in a subclass, decompiled on its own,
@@ -1705,9 +1711,10 @@ type where the body hides the field or the member is private or
 package-private (`((Base) new Base() { int p = 3; }).p` reads Base's). Of an
 anonymous owner the expression source wrote was of it, which the text has as
 the type the class extends but for the `new` itself, also as the arm of a
-conditional or a switch beside `null` (`anonymousOf`), and `this` in the
-class: a `var`, also one an inner class captured, or a conditional or an
-assignment of one. An anonymous owner is one InnerClasses lists so, or, where
+conditional or a switch whose other values are null or conditionals
+of nulls (`anonymousOf`), and `this` in the class: a `var`, also
+one an inner class captured, or a conditional or an assignment of
+one. An anonymous owner is one InnerClasses lists so, or, where
 a file has lost them, one whose name ends in a `$` and digits and whose own
 file keeps an EnclosingMethod (a top-level `Made$1` is none). A member the
 class inherits or overrides binds the same through that type and is read as it
@@ -1745,21 +1752,26 @@ where source needed none, rather than bound to another method silently.
 An override of a generic method counts as apart too: a whole program
 decompiled at once writes that method erased, and the override is none
 there. The cast is written once: an instance javac cast to the class
-already keeps that cast (`castTo`: `id(new Sx() {..})`, also as an arm
-of a conditional whose other arms are null or conditionals of nulls).
-That one cast compiles beside the original class files where javac
-resolves the binary name once: not a second `R$1`, nor one inside an
-argument of a call or a `new` that is itself a call, a conditional, a
-parenthesized expression or a lambda, overloaded or not, nor in an arm
-of a conditional with a target type (an assignment's, a return's, an
-argument's, a boolean one too), which javac attributes more than once
-(an argument that is a cast or a concatenation it attributes once), nor
-where the value is of the class javac writes anew for the text
-(`singletonList(new Object() {..}).get(0)`). Still open: a `var`
-declared by `-g` as the anonymous type, which does not compile; an
-instance javac cast to the class already that is a lambda's parameter,
-a variable, a switch's arm or an assignment, cast again; the receiver
-of an accessor before nestmates, one cast of which javac crashes on; a
+already keeps that cast (`castTo`: `id(new Sx() {..})`, also as an arm of
+a conditional whose other arms are null or conditionals of nulls). That
+one cast compiles beside the original class files where javac resolves the
+binary name once: not a second `R$1`, nor one inside an argument of a call
+or a `new` that is itself a call without type arguments, a conditional,
+a parenthesized expression, a lambda, a method reference or a switch,
+overloaded or not, nor in an arm of a conditional with a target type (an
+assignment's, a return's, an argument's, a boolean one too) or that is a
+condition (of an `if`, a loop, an `assert` or a conditional), which javac
+attributes more than once (an argument that is a cast, a concatenation
+or a call with type arguments, and a compound assignment, it attributes
+once), nor where the value is of the class javac writes anew for the text
+(`singletonList(new Object() {..}).get(0)`). Still open: a `var` declared
+by `-g` as the anonymous type, which does not compile; an instance javac
+cast to the class already that is a lambda's parameter, a variable, a
+switch's arm or an assignment, cast again; a `new` beside a switch of nulls
+in a conditional (`c ? new B() {..} : switch (k) { default -> null; }`),
+which is cast and does not compile; the receiver of an accessor before
+nestmates: javac crashes on one cast of it, and the text casts a `new`
+of the class twice (`((R$1) (R$1) new R.B() {..}).own(1)`); a
 public method of the class beside an overload of the name only a JDK supertype
 has, taken to override it, which the call binds silently where no overload
 above the siblings read is one `overloadTakes` counts: none of the name

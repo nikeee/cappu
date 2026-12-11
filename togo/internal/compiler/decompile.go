@@ -5070,15 +5070,16 @@ func (d *bodyDecompiler) innerOfGeneric(dotted string) bool {
 	return false
 }
 
-// rawInText reports whether the text names the class of the value raw, as
-// an instance of outer, the class around an inner class: a raw value source
-// (rawSource, also a `new` through an instance it names raw); a variable,
-// which this file declares erased, or a `new` but of an anonymous class, of
-// a parameterized class; or one of these, `this`, `X.this` or the read of
-// javac's `this$0` the text writes so, of a class whose superclass chain up
-// to outer names a parameterized class raw as the text names it: a class
-// this file writes, but an anonymous one, names its superclass erased, any
-// other as its Signature says (`Sub extends Outer<String>` is not raw).
+// rawInText reports whether the text names the class of the value raw, as an
+// instance of outer, the class around an inner class: a raw value source
+// (rawSource, also a `new` through an instance it names raw or of a class with
+// type parameters of its own); a variable, which this file declares erased, or
+// a `new` but of an anonymous class, of a parameterized class; or one of
+// these, `this`, `X.this` or the read of javac's `this$0` the text writes so,
+// of a class whose superclass chain up to outer names a parameterized class
+// raw as the text names it: a class this file writes, but an anonymous one,
+// names its superclass erased, any other as its Signature says
+// (`Sub extends Outer<String>` is not raw).
 func (d *bodyDecompiler) rawInText(value expr, outer string) bool {
 	_, variable := d.byName[value.Text]
 	named := variable || value.Allocated && !value.Qualified && value.Anonymous == ""
@@ -5487,7 +5488,8 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 			strings.Contains(receiver.Type, "<") || !strings.HasPrefix(receiver.Text, "new ") && d.innerOfGeneric(receiver.Type))
 		// The text names the owner raw where the receiver is a `new` of it, a
 		// variable of it or a raw value source of it, also a `new` through an
-		// instance the text names raw (construct).
+		// instance the text names raw or of a class with type parameters of its
+		// own (construct).
 		_, variable := d.byName[receiver.Text]
 		rawOwner = (receiver.Raw || variable || receiver.Allocated && !receiver.Qualified) &&
 			d.internalOf(receiver.Type) == owner
@@ -7554,7 +7556,16 @@ func (d *bodyDecompiler) construct(target MemberRef) error {
 	if anonBody != "" {
 		value.Anonymous = target.Owner
 	} else if qualifier != "" {
-		value.Qualified, value.Raw = true, d.rawInText(*outer, enclosingOf(target.Owner)) && d.parameterized(target.Owner)
+		// The text gives the class no type arguments (`o.new In()`): the
+		// `new` is raw where the class has type parameters of its own, or is
+		// an inner class of a parameterized one made through an instance the
+		// text names raw.
+		read, ok := d.classFile, target.Owner == d.classFile.ThisClass
+		if !ok {
+			read, ok = SiblingClass(d.classFile.Siblings, target.Owner)
+		}
+		value.Qualified, value.Raw = true, ok && strings.HasPrefix(SignatureOf(read.Attributes, read.Pool), "<") ||
+			d.rawInText(*outer, enclosingOf(target.Owner)) && d.parameterized(target.Owner)
 	}
 	// An enum constant's `new` carries the name and the ordinal javac added in
 	// front of what source wrote.
@@ -11017,8 +11028,8 @@ func (d *bodyDecompiler) trySwitchExpression(selector expr, bodies []int, keysOf
 
 // anonymousOf is the anonymous class of a conditional's or a switch's values
 // where one is a `new` of it and every other is null or a conditional of nulls
-// (nullsOnly): source's value is of that class, as the `new` is: the
-// expression's Anonymous.
+// (nullsOnly): source's value is of that class, as the `new` is
+// (expr.Anonymous), not of the type it extends.
 func anonymousOf(values ...expr) string {
 	anonymous := ""
 	for _, value := range values {

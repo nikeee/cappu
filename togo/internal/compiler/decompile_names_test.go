@@ -1246,6 +1246,7 @@ public class Run {
     var eo = new Object() { public boolean equals(String x) { return true; } };
     if (!(ps != null ? id(eo) : eo).equals("x") || !(ps != null ? id(eo) : in != null ? eo : null).equals("x")
         || !(ps != null ? id(eo) : in == null ? null : eo).equals("x")) throw new AssertionError();
+    (ps == null ? (in == null ? null : null) : (in != null ? new Sx() { public void accept(int i) {} public void accept(short s) {} } : null)).accept((short) 1);
     return in.read(new byte[2]) + va.m("y") + q.q() + c.r() + c2.p(1) + c2.s("z") + pb.read(new byte[1])
         + ct.t("x") + cu.u("x") + in2.read(Thread.currentThread()) + f.go((Runnable) () -> {}) + va3.m("a", "b", "c")
         + in4.read(Thread.currentThread()) + pi.go(Thread.currentThread()) + ib.read(Thread.currentThread())
@@ -1269,10 +1270,10 @@ public abstract class PBase extends java.io.InputStream {
 	wantText(t, text, "((JM$1) ", "((JM$2) ", "((JM$3) ", "((JM$5) ", "((JM$6) ", "((JM$7) ", "((JM$10) ",
 		"((JM$11) ", "((JM$12) ", "((JM$13) ", "((JM$14) ", "((JM$16) ",
 		"((JM$18) ", "((JM$19) ", "((JM$20) ", "((JM$21) ", "((JM$22) ", "((JM$23) ", "((JM$24) ", "((JM$25) ",
-		"((JM$26) ", "((JM$27) ", ": (JM$28) ", "((JM$23) (", ": var23)).equals(", "? var23 : null)).equals(",
+		"((JM$26) ", "((JM$27) ", ": (JM$28) ", "((JM$23) (", "(JM$32) id(var23) : var23)).equals(", "? var23 : null)).equals(",
 		"? null : var23)).equals(")
 	wantNoText(t, text, "((JM$4) ", "((JM$8) ", "((JM$9) ", "((JM$15) ", "((JM$17) ", "(JM$27) (JM$27)", "((JM$28) (",
-		"((JM$29) (", "((JM$30) (", "((JM$31) (")
+		"((JM$29) (", "((JM$30) (", "((JM$31) (", "((JM$33) (")
 	// Of the classes read, an interface is related to any class but a final
 	// one, and two classes only through their supertypes.
 	d := &bodyDecompiler{classFile: &ClassFile{Major: 69, Siblings: SiblingsBeside(at, "JM")}}

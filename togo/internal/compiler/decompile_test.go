@@ -2647,7 +2647,11 @@ func TestDecompileReadsAClassWithADollarBesideAsNotWrittenHere(t *testing.T) {
 // (`(List<String>) (List) this.names`), which keeps javac from erasing the
 // call, and read raw where it is a receiver (E22's `b`, R22's `b()`). (Written
 // whole, Outer22 and Sb22 are erased, and the calls with type arguments bind
-// `put(CharSequence)`, the constructors through Sb22 `In(CharSequence)`.)
+// `put(CharSequence)`, the constructors through Sb22 `In(CharSequence)`.) A
+// `new` of an inner class with type parameters of its own, which the text
+// never gives it, is raw through any instance (Pl22's `In<T>`), also where
+// Pl22$1 is decompiled on its own; Sub22$1's `this$0`, declared there of a
+// class that names its superclass with type arguments, is not.
 func TestDecompileReadsAnInnerClassThroughItsOuterInstance(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
@@ -2680,6 +2684,11 @@ func TestDecompileReadsAnInnerClassThroughItsOuterInstance(t *testing.T) {
 `,
 		"Sb22.java": `public class Sb22 extends Outer22<String> { }
 `,
+		"Pl22.java": `public class Pl22 {
+  public class In<T> { public String put(T t) { return "T "; } public String put(CharSequence c) { return "C "; } }
+  String go() { return new Object() { public String toString() { return Pl22.this.new In<String>().put("s"); } }.toString(); }
+}
+`,
 		"Sc22.java": `public class Sc22 extends Sb22 {
   String go() { return new In("s").s; }
   public static void main(String[] a) { System.out.println(new Sc22().go()); }
@@ -2707,6 +2716,7 @@ public class Use22 extends Base22 {
   String go() {
     Outer22<String> o = Outer22.make();
     Sb22 v = new Sb22();
+    Pl22 p = new Pl22();
     return Outer22.make().new In().put("s") + f.new In().put("s") + H22.F.new In().put("s")
       + Outer22.make().new In("s").s + own.new In("s").s + raw.new In((Object) "s").s
       + own.new In().put("s") + raw.new In().put((Object) "s") + new Outer22<String>() { }.new In().put("s")
@@ -2714,7 +2724,7 @@ public class Use22 extends Base22 {
       + new Outer22<String>().new In("s").s + H22.F.new In().new In2("s").s2
       + new Outer22<String>() { String g() { return new In("s").s; } }.g() + new Sb22() { String g() { return new In("s").s; } }.g()
       + M22.m((List<String>) names).put("s") + M22.m((List<String>) names()).put("s")
-      + E22.A.b.put("s") + new R22(new Box22<>()).b().put("s");
+      + E22.A.b.put("s") + new R22(new Box22<>()).b().put("s") + p.new In<String>().put("s") + p.go();
   }
   public static void main(String[] a) { System.out.println(new Use22().go()); }
 }
@@ -2735,7 +2745,8 @@ public class Use22 extends Base22 {
 		`own.new In().put((Object) "s")`, `raw.new In().put((Object) "s")`, `H22.gen().new In().put((Object) "s")`,
 		`H22.of("s").new In().put("s")`, `var1.new In((Object) "s")`, `var2.new In("s")`, `new Sb22().new In("s")`, `new Outer22().new In((Object) "s")`,
 		`H22.F.new In().new In2("s")`, `return this.new In("s").s;`, `(List<String>) (List) this.names`,
-		`(List<String>) (List) names()`, `A.b.put((Object) "s")`, `.b().put((Object) "s")`)
+		`(List<String>) (List) names()`, `A.b.put((Object) "s")`, `.b().put((Object) "s")`,
+		`var3.new In().put((Object) "s")`)
 	expected := runJava(t, classes, "Use22")
 	alone := filepath.Join(t.TempDir(), "alone")
 	compileWithJavacOn(t, alone, "Use22", text, classes)
@@ -2756,6 +2767,23 @@ public class Use22 extends Base22 {
 	compileWithJavacOn(t, alone, "Sc22", text, classes)
 	if actual := runJava(t, alone+string(os.PathListSeparator)+classes, "Sc22"); actual != expected {
 		t.Errorf("the decompiled class runs differently: %q vs %q\n%s", actual, expected, text)
+	}
+	nested := filepath.Join(t.TempDir(), "nested")
+	for _, one := range []struct{ name, want string }{
+		{"Sub22$1", `this.this$0.new In().put("s")`}, {"Pl22$1", `this.this$0.new In().put((Object) "s")`},
+	} {
+		at := filepath.Join(classes, one.name+".class")
+		text, err := DecompileWith(readFile(t, at), SiblingsBeside(at, one.name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantText(t, text, one.want)
+		compileWithJavacOn(t, nested, one.name, text, classes)
+	}
+	for _, main := range []string{"Sub22", "Use22"} {
+		if actual, expected := runJava(t, nested+string(os.PathListSeparator)+classes, main), runJava(t, classes, main); actual != expected {
+			t.Errorf("the classes decompiled on their own run differently: %q vs %q", actual, expected)
+		}
 	}
 }
 
@@ -3107,11 +3135,10 @@ func TestDecompileCastsAnAnonymousNewAsItsSuperCallPassesOn(t *testing.T) {
 // itself, also a private one. A member javac added has no Signature: a bridge
 // that makes a method public is read for the method above it (Pub13's r()),
 // and a captured variable is taken to have type arguments, also where Use13$1
-// is decompiled on its own, declaring it raw: passed, it is cast as source
-// typed it. A null passed to an
-// inner class of a static class, or of one of the JDK's without type
-// parameters, is written beside a lambda, and a top-level class with a `$` in
-// its name is named by it.
+// is decompiled on its own, declaring it raw: passed beside overloads, it is
+// cast to the parameter's type. A null passed to an inner class of a static
+// class, or of one of the JDK's without type parameters, is written beside a
+// lambda, and a top-level class with a `$` in its name is named by it.
 func TestDecompileTellsARawSourceFromOneWithTypeArguments(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
