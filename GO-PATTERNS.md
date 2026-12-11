@@ -1530,15 +1530,19 @@ class, which names its superclass's type arguments (`extends Gen` of a `Use
 extends Gen<StringBuilder>`); the owner's own generic class as a `new`, a
 variable or a raw value source names it; and a constructor, as a `new` names
 its class raw. An anonymous class's `new` names its type arguments, which its
-constructor's descriptor has in, and so tells the constructor called as the
-erased one (`new GenC<Object>((Object) sb) {}`), while an overload's type
-variable takes what they say (`new GenC<StringBuilder>((CharSequence) sb) {}`
-beside `GenC(T)`). The cast names the parameter's type arguments
-(`(List<String>) l`): cast raw, the method takes the argument by unchecked
-conversion only, javac erases its result, and a call on that binds another
-way, or two overloads become ambiguous. A value goes through the raw type
-first (`(Collection<String>) (Collection) List.of()`), as a cast types it on
-its own, not by the parameter. The cast is raw where the parameter names a
+constructor's descriptor has in: the constructor called is the one its
+`super(..)` calls, erased (`new Gen2<StringBuilder>(sb, (CharSequence) "s")
+{}` beside `Gen2(T, String)`), and an overload's type variable takes the
+erasure of what they say, a class or an array (`new
+GenC<StringBuilder>((CharSequence) sb) {}` beside `GenC(T)`, `new
+GenL<int[]>(list) {}`), not of a class this file writes, erased, nor where the
+superclass is an inner class of a parameterized one, whose signature names the
+outer class's type arguments first. The cast names the parameter's type
+arguments (`(List<String>) l`): cast raw, the method takes the argument by
+unchecked conversion only, javac erases its result, and a call on that binds
+another way, or two overloads become ambiguous. A value goes through the raw
+type first (`(Collection<String>) (Collection) List.of()`), as a cast types it
+on its own, not by the parameter. The cast is raw where the parameter names a
 class this class may not name, also one nested in a parameterized one
 (`Api<String>.Priv`, which `signatureClasses` names `Api$Priv`), and where the
 value is a call or a field the siblings read declared of a generic class
@@ -1620,7 +1624,15 @@ taken as the one called; a generic method not abstract above an abstract one
 (`T o()` above `ArrayList o()`), whose descriptor is another, not seen; an
 interface the siblings do not read between an abstract method and an
 interface's it overrides leaves the latter a candidate, and a class of the
-JDK's in the chain is taken to declare nothing.
+JDK's in the chain is taken to declare nothing. These do not compile: a
+package-private overload of a class above the owner, which a caller of another
+package does not reach, taken to take the call (`o.m((Object) sb)` beside a
+package-private `m(Object)` of `a.Base`, called from `b`); an anonymous class
+of an inner class whose outer instance source names (`o.new Inner(sb) {}`),
+written with that instance as an argument; a local variable declared with type
+arguments, taken as raw (`var1.put((Object) arg0)`); and a parameter written
+raw where source gave it type arguments, beside which two overloads become
+ambiguous.
 
 javac names the type of the instance source wrote as a member's owner, and a
 package-private member is none of a subclass in another package, which may
@@ -1659,61 +1671,64 @@ not passed on and is read back by name, nor is the enclosing instance where
 the superclass takes none, which javac, for a release of 18 or later, hands
 the class also where nothing reads it. Before nestmates (11) javac calls a
 private constructor through one of its own that takes a null last, also for an
-enum constant's body: there each parameter javac does not store into a field
-is passed on. A member the class declares apart (`bindsApart`) is read through
-a cast to the binary name that does not compile, rather than silently through
-that type: a field, a method that overrides none above it, and one beside a
-method above it the call sees, not a private one but of the type the text
-names in this nest, also of its own descriptor, which the call then binds, nor
-a package-private one of another package, that it may take instead
-(`overloadTakes`: one of as many parameters, or a varargs one of as many or
-fewer before its array, each related to the call's, `related`: an interface
-the siblings read to any class but a final one they read, as a lambda fits two
-functional interfaces, a primitive to any reference type), also where a
-supertype is the JDK's, which is otherwise taken to have the method a public
-or protected one overrides. As the JDK's methods are not known, and the call
-binds one of them where that guess is wrong (`print(short)` beside a
-`PrintStream`, which takes it as `print(int)`), an interface's static method
-counts too, though it is not inherited, and a primitive is related to any
-reference type, wider than boxing reaches: cast where source needed none,
-rather than bound to another method silently. An override of a generic method
-counts as apart too: a whole program decompiled at once writes that method
-erased, and the override is none there. Still open: a `var` declared by `-g`
-as the anonymous type, which does not compile; a public method of the class
-beside an overload of the name only a JDK supertype has, taken to override it,
-which the call binds silently where no type above the siblings read declares a
-method of the name (`print(short)` of a `PrintStream`); an interface's static
-method above, or a reference type beside a primitive, counted, which casts
-where source needed none (`read(byte[])` beside a static `read(Object)` of an
-interface), also a static method of the interface the text names, which the
-call without the cast does not compile against either; an overload above it
-wider only erased (`read(T)` of a `G<String>` beside a JDK `read(byte[])`),
-taken to take the call, which then does not compile, also a varargs one of
-fewer parameters before its array beside an override of a JDK method
-(`read(byte[], int...)` beside `read(byte[])`), and one of another parameter
-type beside such an override (`read(Object)`, also a private one, beside
-`read(byte[])`); a JDK class, which the table does not tell from an interface
-or a final class, taken as related to an interface the siblings read
-(`println(String)` beside a `println(Act)` above), which casts where source
-needed none; interfaces the siblings do not read, taken as unrelated, which a
-lambda or method reference that returns a value passed beside them binds
-silently (`go(Runnable)` of the class beside `go(Callable)` above); a block
-lambda written as an expression (`() -> sb.append("x")`), which a `Callable`
-overload then takes over a `Runnable` one; a variable of a guessed type an
-anonymous class captures, which its `val$` field gives the type source
-declared (`Object x = "s"`, read as a `String`); an anonymous class whose
-`super(..)` passes on anything but its own parameters as they are and javac's
-null, which is taken to pass on each it does not store into a field, and one
-whose parameter is not of the type the superclass's constructor takes (a type
-variable bounded by `Object & Comparable<X>`, passed to `H(Comparable)`),
-whose `new` is cast for another constructor, where its body is not refused; a
-local class named like an anonymous one (`In$1`) in a file that lost its
-InnerClasses, which is taken for one; a member class whose name has a `$` and
-digits of its own (`Outer$In$1`), which a whole program leaves out of the
-class it is a member of, and which the text names by its binary name where it
-is static, which does not compile once javac reads that class; and an
-interface constant `hidden` cannot read, a JDK interface's
-(`SwingConstants.TOP`) when a class below the owner implements it.
+enum constant's body: that null is no argument. The enclosing instance javac
+stores is passed on too where the superclass is an inner class of a class
+above (`new BIn(..) {}` in a `Sub extends Base`). A call that loads anything
+else is not read, and the `new` is not cast. A member the class declares apart
+(`bindsApart`) is read through a cast to the binary name that does not
+compile, rather than silently through that type: a field, a method that
+overrides none above it, and one beside a method above it the call sees, not a
+private one but of the type the text names in this nest, also of its own
+descriptor, which the call then binds, nor a package-private one of another
+package, that it may take instead (`overloadTakes`: one of as many parameters,
+or a varargs one of as many or fewer before its array, each related to the
+call's, `related`: an interface the siblings read to any class but a final one
+they read, as a lambda fits two functional interfaces, a primitive to any
+reference type), also where a supertype is the JDK's, which is otherwise taken
+to have the method a public or protected one overrides. As the JDK's methods
+are not known, and the call binds one of them where that guess is wrong
+(`print(short)` beside a `PrintStream`, which takes it as `print(int)`), an
+interface's static method counts too, though it is not inherited, and a
+primitive is related to any reference type, wider than boxing reaches: cast
+where source needed none, rather than bound to another method silently. An
+override of a generic method counts as apart too: a whole program decompiled
+at once writes that method erased, and the override is none there. Still open:
+a `var` declared by `-g` as the anonymous type, which does not compile; a
+public method of the class beside an overload of the name only a JDK supertype
+has, taken to override it, which the call binds silently where no type above
+the siblings read declares a method of the name (`print(short)` of a
+`PrintStream`); an interface's static method above, or a reference type beside
+a primitive, counted, which casts where source needed none (`read(byte[])`
+beside a static `read(Object)` of an interface), also a static method of the
+interface the text names, which the call without the cast does not compile
+against either; an overload above it wider only erased (`read(T)` of a
+`G<String>` beside a JDK `read(byte[])`), taken to take the call, which then
+does not compile, also a varargs one of fewer parameters before its array
+beside an override of a JDK method (`read(byte[], int...)` beside
+`read(byte[])`), and one of another parameter type beside such an override
+(`read(Object)`, also a private one, beside `read(byte[])`); a JDK class,
+which the table does not tell from an interface or a final class, taken as
+related to an interface the siblings read (`println(String)` beside a
+`println(Act)` above), which casts where source needed none; interfaces the
+siblings do not read, taken as unrelated, which a lambda or method reference
+that returns a value passed beside them binds silently (`go(Runnable)` of the
+class beside `go(Callable)` above); a block lambda written as an expression
+(`() -> sb.append("x")`), which a `Callable` overload then takes over a
+`Runnable` one; a variable of a guessed type an anonymous class captures,
+which its `val$` field gives the type source declared (`Object x = "s"`, read
+as a `String`); an anonymous class whose `super(..)` passes on anything but
+its own parameters as they are and javac's null, which is taken to pass on
+each it does not store into a field, and one whose parameter is not of the
+type the superclass's constructor takes (a type variable bounded by `Object &
+Comparable<X>`, passed to `H(Comparable)`), whose `new` is cast for another
+constructor, where its body is not refused; a local class named like an
+anonymous one (`In$1`) in a file that lost its InnerClasses, which is taken
+for one; a member class whose name has a `$` and digits of its own
+(`Outer$In$1`), which a whole program leaves out of the class it is a member
+of, and which the text names by its binary name where it is static, which does
+not compile once javac reads that class; and an interface constant `hidden`
+cannot read, a JDK interface's (`SwingConstants.TOP`) when a class below the
+owner implements it.
 
 The same bar holds for any rule that writes what used to be refused, since
 the bodies it lets through bring every gap they hold into the sweep. A null

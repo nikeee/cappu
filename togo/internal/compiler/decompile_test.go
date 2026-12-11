@@ -2162,8 +2162,12 @@ public class Lib<T> {
 // Gen17`), no type variable narrows an overload, also further up (N2's) and
 // of its interfaces (Im's IG17): Gen17's put(T) is put(Object) there, beside
 // which put(CharSequence) binds a StringBuilder. An anonymous class keeps the
-// type arguments of its `new`, which tell the constructor it calls, and which
-// an overload's type variable takes (GenC17(T) beside GenC17(CharSequence)).
+// type arguments of its `new`, which an overload's type variable takes
+// (GenC17(T) beside GenC17(CharSequence), GenL17(T), which takes no list, also
+// of an array), and
+// the constructor its `super(..)` calls is the one called, also where a type
+// variable's argument is not its erasure (Gen217's); of a class this file
+// writes, written erased, the erased one (GenW's).
 func TestDecompileSeesTheOverloadsJavaSeesAbove(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
@@ -2201,6 +2205,33 @@ func TestDecompileSeesTheOverloadsJavaSeesAbove(t *testing.T) {
   public GenC17(CharSequence c) { s = "C.c "; }
 }
 `,
+		"GenL17.java": `public class GenL17<T> {
+  public final String s;
+  public GenL17(java.util.List<T> l) { s = "L.list "; }
+  public GenL17(Iterable<String> i) { s = "L.iter "; }
+  public GenL17(T t) { s = "L.t "; }
+}
+`,
+		"Hold17.java": `public class Hold17 {
+  public static java.util.ArrayList<StringBuilder> f = new java.util.ArrayList<>();
+  public static java.util.ArrayList<StringBuilder[]> g = new java.util.ArrayList<>();
+  public static java.util.ArrayList<int[]> h = new java.util.ArrayList<>();
+}
+`,
+		"Out17.java": `public class Out17<A> {
+  public class In<T> {
+    public final String s;
+    public In(T t) { s = "O.t "; }
+    public In(CharSequence c) { s = "O.c "; }
+  }
+}
+`,
+		"Gen217.java": `public class Gen217<T> {
+  public final String s;
+  public Gen217(T t, CharSequence c) { s = "2.cs "; }
+  public Gen217(T t, String c) { s = "2.str "; }
+}
+`,
 		"Q17.java": `public class Q17 {
   public String m(Object o) { return "Q.obj "; }
   private String m(String s) { return "Q.str "; }
@@ -2213,6 +2244,11 @@ func TestDecompileSeesTheOverloadsJavaSeesAbove(t *testing.T) {
   static class P17 extends BaseP17 { private String m(String s) { return "P.str "; } }
   static class P217 extends P17 {}
   static class Im implements IG17<StringBuilder> {}
+  static class GenW<T> {
+    final String s;
+    GenW(T t) { s = "W.t "; }
+    GenW(CharSequence c) { s = "W.c "; }
+  }
   String go(StringBuilder sb) {
     return put(sb) + this.put(sb) + new N<StringBuilder>().put(sb) + new S().put(sb) + new N2().put(sb)
         + new Im().m(sb);
@@ -2220,7 +2256,10 @@ func TestDecompileSeesTheOverloadsJavaSeesAbove(t *testing.T) {
   static String anon(StringBuilder sb) {
     return new Gen17<StringBuilder>() { String go(StringBuilder b) { return put(b); } }.go(sb)
         + new GenC17<StringBuilder>(sb) {}.s + new GenC17<Object>((Object) sb) {}.s
-        + new GenC17<StringBuilder>((CharSequence) sb) {}.s;
+        + new GenC17<StringBuilder>((CharSequence) sb) {}.s + new GenL17<StringBuilder>(Hold17.f) {}.s
+        + new GenL17<StringBuilder[]>(Hold17.g) {}.s + new GenL17<int[]>(Hold17.h) {}.s
+        + new Gen217<StringBuilder>(sb, (CharSequence) "s") {}.s + new GenW<StringBuilder>(sb) {}.s
+        + new GenW<StringBuilder>((CharSequence) sb) {}.s;
   }
   public static void main(String[] a) {
     System.out.println(new Use17().go(new StringBuilder()) + anon(new StringBuilder()) + new Own17().m((Object) "x")
@@ -2245,7 +2284,10 @@ func TestDecompileSeesTheOverloadsJavaSeesAbove(t *testing.T) {
 	}
 	wantText(t, text, "return this.put((Object) arg0) + this.put((Object) arg0) + new Use17.N().put((Object) arg0)",
 		"new Use17.S().put((Object) arg0) + new Use17.N2().put((Object) arg0)", "new Use17.Im().m((Object) arg0)", "return this.put(arg0);", "new GenC17<StringBuilder>(arg0) {", "new GenC17<Object>((Object) arg0) {",
-		"new GenC17<StringBuilder>((CharSequence) arg0) {",
+		"new GenC17<StringBuilder>((CharSequence) arg0) {", "new GenL17<StringBuilder>(Hold17.f) {",
+		"new GenL17<StringBuilder[]>(Hold17.g) {", "new GenL17<int[]>(Hold17.h) {", "new Use17.GenW<StringBuilder>((Object) arg0) {",
+		"new Use17.GenW<StringBuilder>(arg0) {",
+		`new Gen217<StringBuilder>(arg0, (CharSequence) "s") {`,
 		`new Own17().m((Object) "x")`, `P17().m((Object) "y")`, `P217().m("z")`, `new Q17().m("q")`,
 		"return var3.put(arg0) + var1.put((Object) arg0) + new GSub17().put((Object) arg0) + GSub17.raw().put((Object) arg0)",
 		"+ var2.put(arg0) + GSub17.make().put(arg0)",
@@ -2257,10 +2299,46 @@ func TestDecompileSeesTheOverloadsJavaSeesAbove(t *testing.T) {
 	}
 }
 
+// An anonymous class of an inner class of a parameterized class names the
+// outer class's type arguments before its superclass's: none of them is the
+// argument of an overload's type variable (In(T) beside In(CharSequence)), so
+// the cast stays. The text itself does not compile yet (the `new` names
+// `Out17<String>.In` and passes the outer instance as an argument): only the
+// cast is checked.
+func TestDecompileTakesNoTypeArgumentOfAnOuterClass(t *testing.T) {
+	if !hasTool("javac") || !hasTool("java") {
+		t.Skip("no JDK (javac/java)")
+	}
+	sources := map[string]string{
+		"Out17.java": `public class Out17<A> {
+  public class In<T> {
+    public final String s;
+    public In(T t) { s = "O.t "; }
+    public In(CharSequence c) { s = "O.c "; }
+  }
+}
+`,
+		"Use.java": `public class Use {
+  static String go(StringBuilder sb) { return new Out17<String>().new In<StringBuilder>((CharSequence) sb) {}.s; }
+  public static void main(String[] a) { System.out.println(go(new StringBuilder())); }
+}
+`,
+	}
+	classes, _ := decompileProgram(t, sources)
+	at := filepath.Join(classes, "Use.class")
+	text, err := DecompileWith(readFile(t, at), SiblingsBeside(at, "Use"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, text, "(CharSequence) arg0) {")
+}
+
 // A package-private method of a class above the owner in another package is
-// not the owner's (JLS 8.4.8), also where the caller may reach it: javac takes
-// I's m(T) as the called method, which the JVM then resolves to Base's
-// m(Object) as source did, and no overload beside it asks for a cast.
+// not the owner's (JLS 8.4.8), also where the caller may reach it, nor of the
+// owner's superclass (Mid2's): javac takes I's m(T) as the called method,
+// which takes a type variable, so that no overload is looked at, and the JVM
+// then resolves it to Base's m(Object) as source did. A protected or public
+// one is inherited from another package (Pb's k, n), and counts.
 func TestDecompileCountsNoOverloadTheOwnerDoesNotInherit(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
@@ -2274,9 +2352,30 @@ public class Own extends p.Mid implements I<StringBuilder> {
   public String m(CharSequence c) { return "O.cs "; }
 }
 `,
+		"Mid2.java": "package p;\npublic class Mid2 { String m(Object o) { return \"M.obj \"; } }\n",
+		"Own2.java": `package q;
+public class Own2 extends p.Mid2 implements I<StringBuilder> {
+  public String m(CharSequence c) { return "O2.cs "; }
+}
+`,
+		"Pb.java": `package q;
+public class Pb {
+  protected String k(Object o) { return "B.prot.obj "; }
+  public String n(Object o) { return "B.pub.obj "; }
+}
+`,
+		"Ow.java": `package p;
+public class Ow extends q.Pb {
+  public String k(CharSequence c) { return "O.k.cs "; }
+  public String n(CharSequence c) { return "O.n.cs "; }
+}
+`,
 		"Use.java": `package p;
-public class Use {
-  public static void main(String[] a) { System.out.println(new q.Own().m(new StringBuilder())); }
+public class Use extends Ow {
+  String go(StringBuilder sb) { return k((Object) sb) + k(sb) + n((Object) sb) + new Ow().n((Object) sb); }
+  public static void main(String[] a) {
+    System.out.println(new q.Own().m(new StringBuilder()) + new q.Own2().m(new StringBuilder()) + new Use().go(new StringBuilder()));
+  }
 }
 `,
 	}
@@ -2286,7 +2385,8 @@ public class Use {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantNoText(t, text, "(Object) ")
+	wantText(t, text, "new Own().m(new StringBuilder()) + new Own2().m(new StringBuilder())",
+		"this.k((Object) arg0) + this.k(arg0) + this.n((Object) arg0) + new Ow().n((Object) arg0)")
 	again := filepath.Join(t.TempDir(), "again")
 	compileWithJavacOn(t, again, "Use", text, classes)
 	if actual, expected := runJava(t, again+string(os.PathListSeparator)+classes, "p.Use"), runJava(t, classes, "p.Use"); actual != expected {
@@ -2320,7 +2420,6 @@ func TestDecompileCastsAnArgumentWhereAnInheritedOverloadWouldTakeIt(t *testing.
   public String m(String s) { return "B.str "; }
   public String k(Object o) { return "B.k "; }
 }
-
 `,
 		"Sub14.java": "public class Sub14 extends Base14 {}\n",
 		"Gen14.java": `public class Gen14<T> {
@@ -2429,11 +2528,14 @@ func TestDecompileCastsAnArgumentWhereAnInheritedOverloadWouldTakeIt(t *testing.
 // overloads also where its own `super(..)` does not pass on its parameters
 // alone: before nestmates (release 11) javac calls a private constructor
 // through one of its own that takes a null last, an enum constant's body
-// among them, and the parameters javac did not store into a field are passed
-// on, not what it captures. A long before the argument takes two slots, and a file that lost its
-// InnerClasses tells the class anonymous by its name. A local class named
-// `In$1` is no anonymous one, and a member class whose name does not begin
-// with its outer class's is named as it is, without crashing.
+// among them, which is no argument, also where a type variable's argument is
+// not its erasure (G8's), and not what javac captures. Nor is the enclosing
+// instance javac stores, which it passes on also where the superclass is an
+// inner class of a class above (Base's BIn of a Sub extends Base), there
+// with a null after it. A long before the argument takes two slots, and a
+// file that lost its InnerClasses tells the class anonymous by its name. A local class named `In$1` is no anonymous
+// one, and a member class whose name does not begin with its outer class's
+// is named as it is, without crashing.
 func TestDecompileCastsAnAnonymousNewAsItsSuperCallPassesOn(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
@@ -2442,7 +2544,13 @@ func TestDecompileCastsAnAnonymousNewAsItsSuperCallPassesOn(t *testing.T) {
   final String made;
   private Outer(Object o) { made = "O.obj "; }
   private Outer(String s) { made = "O.str "; }
+  static class G8<T> {
+    final String made;
+    private G8(T t, CharSequence c) { made = "G.cs "; }
+    private G8(T t, String c) { made = "G.str "; }
+  }
   public static void main(String[] a) {
+    System.out.print(new G8<StringBuilder>(new StringBuilder(), (CharSequence) "s") { }.made);
     String s = "c" + a.length;
     Outer o = new Outer((Object) "w") { public String toString() { return s; } };
     System.out.println(new Outer((Object) "x") { }.made + o.made + o + new B3(2L, (Object) 3) { }.made);
@@ -2465,8 +2573,26 @@ func TestDecompileCastsAnAnonymousNewAsItsSuperCallPassesOn(t *testing.T) {
   public B3(long l, Integer o) { made = "B3.lint"; }
 }
 `}, "--release", "8")
-	wantText(t, text["Outer"], `new Outer((Object) "x") {`, `new Outer((Object) "w") {`, `new B3(2L, (Object) `)
+	wantText(t, text["Outer"], `new Outer((Object) "x") {`, `new Outer((Object) "w") {`, `new B3(2L, (Object) `,
+		`(CharSequence) "s") {`)
 	wantText(t, text["E1"], `A((Object) "x") {`)
+	inner := map[string]string{"O.java": `public class O {
+  class In { String made; private In(Object o) { made = "in.obj "; } private In(String s) { made = "in.str "; } }
+  static class P extends O { In f() { return new In((Object) "x") { }; } }
+  static class Base {
+    class BIn { String made; private BIn(Object o) { made = "b.obj "; } private BIn(String s) { made = "b.str "; } }
+    class CIn { String made; CIn(Object o) { made = "c.obj "; } CIn(String s) { made = "c.str "; } }
+  }
+  static class Sub extends Base {
+    BIn f(String c) { return new BIn((Object) "y") { public String toString() { return c; } }; }
+    CIn g() { return new CIn((Object) "z") { }; }
+  }
+  public static void main(String[] a) { Sub s = new Sub(); System.out.println(new P().f().made + s.f("c").made + s.f("d") + s.g().made); }
+}
+`}
+	for _, release := range []string{"8", "21"} {
+		wantText(t, roundTripAll(t, "O", inner, "--release", release)["O"], `(Object) "x") {`, `(Object) "y") {`, `(Object) "z") {`)
+	}
 	classes, _ := decompileProgram(t, map[string]string{"B.java": `public class B {
   public final String made;
   public B(Object o) { made = "B.obj"; }

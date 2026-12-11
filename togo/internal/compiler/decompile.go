@@ -4516,23 +4516,83 @@ func (d *bodyDecompiler) overloadedInThisFile(owner, name, descriptor string, at
 	})
 }
 
-// parameterTakesTypeVariable reports whether a method's generic signature
-// gives the descriptor's parameter at, of count, a type variable of its
-// class, which the receiver's type arguments may make narrower than its
-// erasure. A type variable the method declares is inferred from the
-// argument, unless it is bounded by one of the class (`<X extends T>`), and
-// one in a type argument never makes the parameter narrower. (An array is
-// cast to anyway: no argument is known to fit one.)
-func parameterTakesTypeVariable(signature string, at, count int) bool {
+// parameterTypeVariable is the type variable of its class a method's generic
+// signature gives the descriptor's parameter at, of count, which the
+// receiver's type arguments may make narrower than its erasure, or "". A type
+// variable the method declares is inferred from the argument, unless it is
+// bounded by one of the class (`<X extends T>`), and one in a type argument
+// never makes the parameter narrower. (An array is cast to anyway: no
+// argument is known to fit one.)
+func parameterTypeVariable(signature string, at, count int) string {
 	param, declared := signatureParameter(signature, at, count)
 	for depth := 0; strings.HasPrefix(param, "T") && depth < 8; depth++ {
-		bound, own := declared[strings.TrimSuffix(param[1:], ";")]
+		name := strings.TrimSuffix(param[1:], ";")
+		bound, own := declared[name]
 		if !own {
-			return true
+			return name
 		}
 		param = bound
 	}
-	return false
+	return ""
+}
+
+// typeArguments tells, of the type variables of super, the type an anonymous
+// class gives each in its superclass's signature, erased: a class or an
+// array, not a wildcard or a type variable of a method around it, nor any
+// where the superclass is an inner class of a parameterized one, whose
+// signature gives the outer class's first. Nil where the classes do not
+// tell, the superclass is named raw, or is not generic.
+func (d *bodyDecompiler) typeArguments(anonymous, super string) map[string]string {
+	read, ok := SiblingClass(d.classFile.Siblings, anonymous)
+	if !ok {
+		return nil
+	}
+	supertypes, ok := supertypeSignatures(read)
+	if !ok || len(supertypes) == 0 {
+		return nil
+	}
+	superclass := supertypes[0]
+	open := strings.IndexByte(superclass, '<')
+	if open < 0 {
+		return nil
+	}
+	if strings.Contains(superclass[open:], ">.") {
+		return map[string]string{}
+	}
+	declaring, ok := SiblingClass(d.classFile.Siblings, super)
+	if !ok {
+		return nil
+	}
+	formal := SignatureOf(declaring.Attributes, declaring.Pool)
+	if !strings.HasPrefix(formal, "<") {
+		return nil
+	}
+	arguments := map[string]string{}
+	for from, at := 1, open+1; from < len(formal) && formal[from] != '>' && at < len(superclass) && superclass[at] != '>'; {
+		colon := strings.IndexByte(formal[from:], ':')
+		if colon < 0 {
+			return nil
+		}
+		name := formal[from : from+colon]
+		for from += colon; from < len(formal) && formal[from] == ':'; {
+			if from++; from < len(formal) && formal[from] != ':' {
+				from = skipSignatureType(formal, from)
+			}
+		}
+		end := at + 1
+		if superclass[at] != '*' {
+			end = skipSignatureType(superclass, strings.IndexAny(superclass[at:], "L[T")+at)
+		}
+		argument := superclass[at:end]
+		element := strings.TrimLeft(argument, "[")
+		if class, ok := classSignatureErasure(element); ok && element[0] == 'L' {
+			arguments[name] = argument[:len(argument)-len(element)] + "L" + class + ";"
+		} else if element != argument && len(element) == 1 {
+			arguments[name] = argument
+		}
+		at = end
+	}
+	return arguments
 }
 
 // signatureParameter is the parameter of a method's generic signature that
@@ -4611,20 +4671,21 @@ func skipSignatureType(signature string, at int) int {
 // writes, erased, nor of one above it but an anonymous class, which names its
 // superclass's type arguments, nor of owner where raw says the text names it
 // raw (a `new` of it, a variable, a raw value source, a constructor:
-// callArguments). An anonymous class's constructor (anonymous) is given the
-// type arguments of its `new` in its descriptor, which so tells the one
-// called as the erased one, while an overload's type variable takes what
-// they say, which the text names (`new GenC<StringBuilder>((CharSequence)
-// sb) {}` beside GenC(T)). The cast names the parameter's type arguments where it has
-// some (generic): cast to a raw `List`, the argument would take the method by
-// unchecked conversion only, whose result javac then erases, and overloads of
-// the result bind another way (`m((List) l).put(sb)`). Not where it names a
-// class this class may not name (`Api<String>.Priv`, a private class nested
-// in a parameterized one): there the cast is raw. The file imports the
-// classes it names (ClassFile.castSignatures), and learns which of them are
-// member classes from the class declaring the method, whose InnerClasses
-// javac lists them in (learnNesting).
-func (d *bodyDecompiler) overloadedBeside(owner string, raw, anonymous bool, name, descriptor string, at int, takes func(string, bool) bool) (overloaded bool, generic string) {
+// callArguments). Of an anonymous class's `new`, which names the type
+// arguments of its superclass (arguments, of each type variable the erasure of
+// a class or an array it is given), an overload's type variable takes what
+// they say (`new GenC<StringBuilder>((CharSequence) sb) {}` beside GenC(T)),
+// but of a class this file writes. The cast names the parameter's type
+// arguments where it has some (generic): cast to a raw `List`, the argument
+// would take the method by unchecked conversion only, whose result javac then
+// erases, and overloads of the result bind another way (`m((List)
+// l).put(sb)`). Not where it names a class this class may not name
+// (`Api<String>.Priv`, a private class nested in a parameterized one): there
+// the cast is raw. The file imports the classes it names
+// (ClassFile.castSignatures), and learns which of them are member classes from
+// the class declaring the method, whose InnerClasses javac lists them in
+// (learnNesting).
+func (d *bodyDecompiler) overloadedBeside(owner string, raw bool, arguments map[string]string, name, descriptor string, at int, takes func(string, bool) bool) (overloaded bool, generic string) {
 	var named string
 	top := func(binary string) string { return strings.SplitN(binary, "$", 2)[0] }
 	params := descriptorParameters(descriptor)
@@ -4668,7 +4729,7 @@ func (d *bodyDecompiler) overloadedBeside(owner string, raw, anonymous bool, nam
 			variables := signature
 			if written || erased[class] {
 				signature = ""
-				if !anonymous {
+				if written || arguments == nil {
 					variables = ""
 				}
 			}
@@ -4686,9 +4747,17 @@ func (d *bodyDecompiler) overloadedBeside(owner string, raw, anonymous bool, nam
 				continue
 			}
 			other := descriptorParameters(one.Descriptor)
-			overloaded = overloaded || len(other) == len(params) && other[at] != params[at] &&
-				strings.IndexByte("L[", other[at][0]) >= 0 &&
-				takes(other[at], parameterTakesTypeVariable(variables, at, len(other)))
+			if len(other) != len(params) || other[at] == params[at] || strings.IndexByte("L[", other[at][0]) < 0 {
+				continue
+			}
+			param, variable := other[at], false
+			if typeVariable := parameterTypeVariable(variables, at, len(other)); typeVariable != "" {
+				param, variable = other[at], true
+				if argument, given := arguments[typeVariable]; given {
+					param, variable = argument, false
+				}
+			}
+			overloaded = overloaded || takes(param, variable)
 		}
 		if name != "<init>" {
 			chain, interfaces = append(chain, declaring.SuperClass), append(interfaces, declaring.Interfaces...)
@@ -5090,15 +5159,13 @@ func (d *bodyDecompiler) rawSource(owner, name, descriptor string, static bool) 
 
 // superConstructor tells, of the constructor of an anonymous class read
 // beside, the superclass constructor the arguments source wrote in its `new`
-// go on to: the class, the descriptor, which javac gives the anonymous one's
-// parameters for them, and which of them each argument is, -1 for one it
-// does not pass on. That is what the constructor's own `super(..)` loads
-// (superArguments): what javac captured, it stores into a field instead,
-// and for a release of 18 or later it hands an anonymous class the
-// enclosing instance also where nothing reads it, and keeps it nowhere.
-// Before nestmates (11) it calls a private constructor through one of its
-// own that takes a null last: there every parameter javac did not store
-// into a field is passed on, as the enclosing instance always was then.
+// go on to: the class, the descriptor, erased as the superclass declares it,
+// and which of them each argument is, -1 for one it does not pass on. That
+// is what the constructor's own `super(..)` loads (superArguments): what
+// javac captured, it stores into a field instead, and for a release of 18
+// or later it hands an anonymous class the enclosing instance also where
+// nothing reads it, and keeps it nowhere. Not where that call loads
+// anything else.
 func (d *bodyDecompiler) superConstructor(owner, descriptor string) (string, string, []int, bool) {
 	if !d.anonymousClass(owner) {
 		return "", "", nil, false
@@ -5107,17 +5174,9 @@ func (d *bodyDecompiler) superConstructor(owner, descriptor string) (string, str
 	if !ok {
 		return "", "", nil, false
 	}
-	loads, ok := superArguments(anonymous, descriptor)
+	loads, called, ok := superArguments(anonymous, descriptor)
 	if !ok {
-		captured, err := capturedFields(anonymous, descriptor)
-		if err != nil {
-			return "", "", nil, false
-		}
-		for _, one := range parameterSlots(descriptor, false) {
-			if _, capture := captured[one.Slot]; !capture {
-				loads = append(loads, one.Slot)
-			}
-		}
+		return "", "", nil, false
 	}
 	params := descriptorParameters(descriptor)
 	at, passed := make([]int, len(params)), make([]string, len(loads))
@@ -5129,25 +5188,27 @@ func (d *bodyDecompiler) superConstructor(owner, descriptor string) (string, str
 	if slices.Contains(passed, "") {
 		return "", "", nil, false
 	}
-	return anonymous.SuperClass, "(" + strings.Join(passed, "") + ")V", at, true
+	return anonymous.SuperClass, called, at, true
 }
 
 // superArguments reads the constructor of the descriptor given that javac
 // wrote for an anonymous class, for its `super(..)`: the slot each argument
-// is loaded from. False where the constructor or that call is not there, or
-// an argument is not a load.
-func superArguments(anonymous *ClassFile, descriptor string) ([]int, bool) {
+// is loaded from, and the descriptor of the constructor called. Before
+// nestmates (11) javac reaches a private one through one of its own, which
+// takes a null last: that is not an argument. False where the constructor or
+// that call is not there, or an argument is not a load.
+func superArguments(anonymous *ClassFile, descriptor string) ([]int, string, bool) {
 	for _, method := range anonymous.Methods {
 		if method.Name != "<init>" || method.Descriptor != descriptor {
 			continue
 		}
 		code, err := ReadCode(method, anonymous.Pool)
 		if err != nil || code == nil {
-			return nil, false
+			return nil, "", false
 		}
 		instructions, err := DecodeInstructions(anonymous, code.Code)
 		if err != nil {
-			return nil, false
+			return nil, "", false
 		}
 		instructions = withoutNullChecks(instructions, anonymous.Pool)
 		for i, one := range instructions {
@@ -5156,24 +5217,28 @@ func superArguments(anonymous *ClassFile, descriptor string) ([]int, bool) {
 			}
 			call, ok := PoolMemberRef(anonymous.Pool, uint16(one.Arg))
 			if !ok || call.Owner != anonymous.SuperClass {
-				return nil, false
+				return nil, "", false
 			}
-			n := len(descriptorParameters(call.Descriptor))
+			params := descriptorParameters(call.Descriptor)
+			if len(params) > 0 && i > 0 && instructions[i-1].Mnemonic == "aconst_null" {
+				params, i = params[:len(params)-1], i-1
+			}
+			n := len(params)
 			if i < n {
-				return nil, false
+				return nil, "", false
 			}
 			var loads []int
 			for _, load := range instructions[i-n : i] {
 				if !isOneOf(opBase(load.Mnemonic), "ilfda", "load") {
-					return nil, false
+					return nil, "", false
 				}
 				loads = append(loads, slotOf(load))
 			}
-			return loads, true
+			return loads, "(" + strings.Join(params, "") + ")V", true
 		}
-		return nil, false
+		return nil, "", false
 	}
-	return nil, false
+	return nil, "", false
 }
 
 // callArguments pops a call's arguments, coerced to the parameter types of
@@ -5193,15 +5258,15 @@ func superArguments(anonymous *ClassFile, descriptor string) ([]int, bool) {
 // javac captured is read back by name, and never cast.
 func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiver bool) ([]string, error) {
 	params := parameterSlots(descriptor, true)
-	binds, bindsDescriptor, bindsAt := owner, descriptor, []int(nil)
+	binds, bindsDescriptor, bindsAt, arguments := owner, descriptor, []int(nil), map[string]string(nil)
 	if name == "<init>" {
 		if super, superDescriptor, at, ok := d.superConstructor(owner, descriptor); ok {
-			binds, bindsDescriptor, bindsAt = super, superDescriptor, at
+			binds, bindsDescriptor, bindsAt, arguments = super, superDescriptor, at, d.typeArguments(owner, super)
 		}
 	}
 	// The constructor a call binds is told as erased: a `new` names no type
-	// arguments, and the descriptor of an anonymous class's constructor has
-	// the ones of its `new` in.
+	// arguments, and an anonymous class's are put in for an overload's type
+	// variables (overloadedBeside).
 	receiverIsCall, rawOwner := false, name == "<init>"
 	receiverAt := len(d.stack) - len(params) - 1
 	if hasReceiver && receiverAt >= 0 {
@@ -5292,7 +5357,14 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 		// it binds the same method.
 		if text == value.Text && text != "null" && !value.Lambda && !primitiveTypeNames[target] &&
 			!primitiveTypeNames[value.Type] && bound >= 0 {
-			typ, writable := sourceTypeName(target, d.scope())
+			// An anonymous class's parameter is of the type its `new` gives the
+			// superclass constructor's, that of a class this file writes
+			// erased, as that class is written.
+			param, paramType := descriptorParameters(descriptor)[i], target
+			if bindsAt != nil && strings.SplitN(binds, "$", 2)[0] == strings.SplitN(d.classFile.ThisClass, "$", 2)[0] {
+				param, paramType = descriptorParameters(bindsDescriptor)[bound], parameterSlots(bindsDescriptor, true)[bound].Type
+			}
+			typ, writable := sourceTypeName(paramType, d.scope())
 			// A variable is of the type it is declared, whatever was last
 			// stored in it. A call that returns Object or an array of it may
 			// be of any type, as a generic method's, not a `new`.
@@ -5309,7 +5381,6 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 			// variable only tentatively of its type is below it all the same,
 			// but may be declared narrower yet, after the call is written:
 			// which overloads take it is not known.
-			param := descriptorParameters(bindsDescriptor)[bound]
 			fits := false
 			if valueType != "" && param[0] == 'L' && !strings.HasSuffix(valueType, "[]") {
 				if class := d.internalOf(valueType); class != "" {
@@ -5329,7 +5400,7 @@ func (d *bodyDecompiler) callArguments(owner, name, descriptor string, hasReceiv
 				overloaded, cast := d.declaredInThisFile(binds, name, bindsDescriptor) &&
 					d.overloadedInThisFile(binds, name, bindsDescriptor, bound, takes), ""
 				if !overloaded {
-					overloaded, cast = d.overloadedBeside(binds, rawOwner, bindsAt != nil, name, bindsDescriptor, bound, takes)
+					overloaded, cast = d.overloadedBeside(binds, rawOwner, arguments, name, bindsDescriptor, bound, takes)
 				}
 				if cast == "" || value.Raw {
 					cast = typ
