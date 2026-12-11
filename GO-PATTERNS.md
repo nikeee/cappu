@@ -1556,83 +1556,83 @@ abstract; else that abstract one, alone where a class above it declares one
 not abstract, which javac takes to implement the interfaces'
 (`Types.implementation`), and else beside the methods of the interfaces above
 but one another of them overrides (`J extends I`), raw only where all are.
-Through a supertype a class names raw (`implements G`), and one above that, a
-member not static of a class with type parameters is erased. Not one the
-access does not reach: one static where the access is not, or the other way, a
-private one above the owner, an interface's static method, a package-private
-one where a class below it is of another package, which does not inherit it,
-or of another package than the caller's, nor a protected one of another
-package the caller is not below. javac's lookup of a field stops at the first
-class that declares one of the name, also one the access does not reach, and
-goes on to the interfaces of the classes below it. A class of the chain
-neither the siblings nor the JDK's table know may declare a method: then it is
-not taken as raw, before an abstract one is found; a field there would be
-ambiguous beside an interface's, which is taken. A member javac added has no
-Signature to tell: a bridge that makes a method public is passed for the
-method it calls above, and a captured `val$x` or a `this$0` is taken to have
-type arguments. Which classes are generic the siblings say, or the JDK's table
-(`ArrayList<`). A class the file names nowhere else is imported all the same
-(`ClassFile.castSignatures`): a qualified `java.lang.Integer` in the text
-would keep `withSimpleNames` from every `java` import. Which of them are
-member classes the class declaring the method says (`learnNesting`, below). An
-overload whose signature gives the parameter a type variable of its class
-counts even where it is wider, erased: `put(T)` of a `Bag<StringBuilder>` is
-narrower than `put(CharSequence)`. Not one in a type argument (`Collection<T>`
-is never below `List<String>`) or the method's own, which is inferred from the
-argument, unless one of the class's bounds it (`<X extends T>`); javac's
-signature of an inner class's constructor leaves out the outer instance in
-front (`signatureParameter`). The file's own classes are written erased with
-raw receivers, where a type variable narrows nothing. Of a library's methods
-the overloads are not known. Still open: a lambda or method reference passed
-beside an overload of another functional interface, a field typed by a type
-variable read through a call, a variable that has held only null retyped to an
-array after a call took it (`m(var1)` of a `String[] var1` beside
-`m(Object)`), and a raw value source the siblings do not tell (a variable, a
-library's call) or this does not read (a call on a raw receiver, `raw.f()` of
-an `ArrayList<T> f()`, a conditional, a field read through an `access$000`, a
-raw `Outer.Inner` of a generic `Outer`, a captured raw variable, a member
-above a class the siblings do not read in the middle of the chain), which the
-cast with type arguments takes as if source had not passed it by unchecked
-conversion; a parameter that names a protected class of a library the siblings
-do not read, which the cast names and does not compile, where source needed no
-cast; a top-level class with a `$` the siblings do not read, named in a cast
-by a class without InnerClasses, which writes it as a member class
-(`My.Item`); a generic call javac follows with a `checkcast` (`s(id(l))`),
-which is of the parameter's raw type and gets no cast; a cast to a protected
-class that a class nested in a subclass, decompiled on its own, may no longer
-write, which it then leaves out. Decompiled whole, the classes beside are
-written erased, and a call of their `put(T)` then binds `put(CharSequence)`;
-decompiled alone, it binds as source did, but through a receiver the text
-names raw as a generic class below the owner, a field of this file's or a
-cast, where a type variable of a class above is taken to narrow an overload,
-and above a class the siblings do not read, where the overloads are not known;
-through `super.put(sb)` of a class this file writes raw, as javac names the
-class above as the owner, and through the result of a method this file writes
-raw (`make().put(sb)`), the type variable of the class above is taken to
-narrow an overload too; an anonymous class's type arguments are not put in for
-an overload's type variable on a call of its members (`new Gen<Object>()
-{}.put((Object) sb)` loses its cast), nor is a type variable of the called
-method its own told from one of its class (`<U> m(U)` beside `m(CharSequence)`
-loses it); and the interfaces are walked breadth first, not as one overrides
-another (`K`'s `m(Object)` of a `K extends J<Object>` is taken after `J`'s
-`m(T)`), and an interface's static method, which is not inherited, may be
-taken for the called one; what `get()` of a `G<ArrayList<String>>` returns is
-cast raw; a raw method of an interface beside a class the siblings do not
-read, taken as not raw; a protected method of another package called on a
-receiver whose class is not below the caller, which javac does not reach,
-taken as the one called; a generic method not abstract above an abstract one
-(`T o()` above `ArrayList o()`), whose descriptor is another, not seen; an
-interface the siblings do not read between an abstract method and an
-interface's it overrides leaves the latter a candidate, and a class of the
-JDK's in the chain is taken to declare nothing. These do not compile: a
-package-private overload of a class above the owner, which a caller of another
-package does not reach, taken to take the call (`o.m((Object) sb)` beside a
-package-private `m(Object)` of `a.Base`, called from `b`); an anonymous class
-of an inner class whose outer instance source names (`o.new Inner(sb) {}`),
-written with that instance as an argument; a local variable declared with type
-arguments, taken as raw (`var1.put((Object) arg0)`); and a parameter written
-raw where source gave it type arguments, beside which two overloads become
-ambiguous.
+Through a supertype a class names raw (`implements G`, `extends Outer.In` of a
+generic `Outer`), and one above that, a member not static of a class javac
+takes as parameterized is erased (`Types.memberType`): one with type
+parameters, or an inner class, not static, of one (`In` above an `Outer.B`
+named raw), as its InnerClasses tell. Not one the access does not reach: one
+static where the access is not, or the other way, a private one above the
+owner, an interface's static method, a package-private one where a class below
+it is of another package, which does not inherit it, or of another package
+than the caller's, nor a protected one of another package the caller is not
+below. javac's lookup of a field stops at the first class that declares one of
+the name, also one the access does not reach, and goes on to the interfaces of
+the classes below it. A class of the chain neither the siblings nor the JDK's
+table know may declare a method: then it is not taken as raw, before an
+abstract one is found; a field there would be ambiguous beside an interface's,
+which is taken. A member javac added has no Signature to tell: a bridge that
+makes a method public is passed for the method it calls above, and a captured
+`val$x` or a `this$0` is taken to have type arguments. Which classes are
+generic the siblings say, or the JDK's table (`ArrayList<`). A class the file
+names nowhere else is imported all the same (`ClassFile.castSignatures`): a
+qualified `java.lang.Integer` in the text would keep `withSimpleNames` from
+every `java` import. Which of them are member classes the class declaring the
+method says (`learnNesting`, below). An overload whose signature gives the
+parameter a type variable of its class counts even where it is wider, erased:
+`put(T)` of a `Bag<StringBuilder>` is narrower than `put(CharSequence)`. Not
+one in a type argument (`Collection<T>` is never below `List<String>`) or the
+method's own, which is inferred from the argument, unless one of the class's
+bounds it (`<X extends T>`); javac's signature of an inner class's constructor
+leaves out the outer instance in front (`signatureParameter`). The file's own
+classes are written erased with raw receivers, where a type variable narrows
+nothing. Of a library's methods the overloads are not known. Still open: a
+lambda or method reference passed beside an overload of another functional
+interface, a field typed by a type variable read through a call, a variable
+that has held only null retyped to an array after a call took it (`m(var1)` of
+a `String[] var1` beside `m(Object)`), and a raw value source the siblings do
+not tell (a variable, a library's call) or this does not read (a call on a raw
+receiver, `raw.f()` of an `ArrayList<T> f()`, a conditional, a field read
+through an `access$000`, a raw `Outer.Inner` of a generic `Outer`, a captured
+raw variable, a member above a class the siblings do not read in the middle of
+the chain), which the cast with type arguments takes as if source had not
+passed it by unchecked conversion; a parameter that names a protected class of
+a library the siblings do not read, which the cast names and does not compile,
+where source needed no cast; a top-level class with a `$` the siblings do not
+read, named in a cast by a class without InnerClasses, which writes it as a
+member class (`My.Item`); a generic call javac follows with a `checkcast`
+(`s(id(l))`), which is of the parameter's raw type and gets no cast; a cast to
+a protected class that a class nested in a subclass, decompiled on its own,
+may no longer write, which it then leaves out. Decompiled whole, the classes
+beside are written erased, and a call of their `put(T)` then binds
+`put(CharSequence)`; decompiled alone, it binds as source did, but through a
+receiver the text names raw as a generic class below the owner, a field of
+this file's or a cast, where a type variable of a class above is taken to
+narrow an overload, and above a class the siblings do not read, where the
+overloads are not known; through `super.put(sb)` of a class this file writes
+raw, as javac names the class above as the owner, and through the result of a
+method this file writes raw (`make().put(sb)`), the type variable of the class
+above is taken to narrow an overload too; an anonymous class's type arguments
+are not put in for an overload's type variable on a call of its members (`new
+Gen<Object>() {}.put((Object) sb)` loses its cast), nor is a type variable of
+the called method its own told from one of its class (`<U> m(U)` beside
+`m(CharSequence)` loses it); and the interfaces are walked breadth first, not
+as one overrides another (`K`'s `m(Object)` of a `K extends J<Object>` is
+taken after `J`'s `m(T)`), and an interface's static method, which is not
+inherited, may be taken for the called one; what `get()` of a
+`G<ArrayList<String>>` returns is cast raw; a raw method of an interface
+beside a class the siblings do not read, taken as not raw; a generic method
+not abstract above an abstract one (`T o()` above `ArrayList o()`), whose
+descriptor is another, not seen; an interface the siblings do not read between
+an abstract method and an interface's it overrides leaves the latter a
+candidate, and a class of the JDK's in the chain is taken to declare nothing.
+These do not compile: a package-private overload of a class above the owner,
+which a caller of another package does not reach, taken to take the call
+(`o.m((Object) sb)` beside a package-private `m(Object)` of `a.Base`, called
+from `b`); an anonymous class of an inner class whose outer instance source
+names (`o.new Inner(sb) {}`), written with that instance as an argument; a
+local variable declared with type arguments, taken as raw (`var1.put((Object)
+arg0)`); and a parameter written raw where source gave it type arguments,
+beside which two overloads become ambiguous.
 
 javac names the type of the instance source wrote as a member's owner, and a
 package-private member is none of a subclass in another package, which may

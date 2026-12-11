@@ -5001,31 +5001,32 @@ func (d *bodyDecompiler) innerOfGeneric(dotted string) bool {
 }
 
 // rawSource reports whether the method or field of owner, as the siblings
-// read it, is declared of a class with type parameters without type
-// arguments (`ArrayList raw()`), not of one that has some, a type variable
-// or a class without type parameters. javac names the type of the receiver
-// as the owner, so the member may be one owner inherits, which the classes
-// above it declare: the first a class of owner's superclass chain declares
-// where it is a field or a method not abstract; else that abstract one,
-// alone where a class above it declares a method not abstract (javac takes
-// that one to implement the interfaces'), and else beside every method of
-// the interfaces above but one another of them overrides (`J extends I`),
-// raw only where all of them are. Not a member the access does not reach:
-// one static where it is not (static), a private one of a class above, an
-// interface's static method, a package-private one where a class below it
-// is of another package, which does not inherit it, or of another package
-// than this class's, nor a protected one of another package where this
-// class is not below its class. javac's lookup of a field stops at the first
-// class that declares one of the name, also one the access does not reach,
-// and goes on to the interfaces of the classes below it. Through a
-// supertype named raw (`implements G`), and one above that, a member not
-// static of a class with type parameters is erased. A class of the chain
-// neither the siblings nor the JDK's table know may declare a method, which
-// leaves it unknown, not raw, before an abstract one is found; a field there
-// would be ambiguous beside an interface's. One javac added has no
-// Signature to tell: a bridge that makes a method public is passed for the
-// method it calls above, and a captured `val$x` or a `this$0`, declared
-// nowhere else, is taken to have type arguments.
+// read it, is declared of a class with type parameters, or an inner class of
+// one (generic), without type arguments (`ArrayList raw()`), not of one that
+// has some, a type variable or a class without type parameters. javac names
+// the type of the receiver as the owner, so the member may be one owner
+// inherits, which the classes above it declare: the first a class of owner's
+// superclass chain declares where it is a field or a method not abstract;
+// else that abstract one, alone where a class above it declares a method not
+// abstract (javac takes that one to implement the interfaces'), and else
+// beside every method of the interfaces above but one another of them
+// overrides (`J extends I`), raw only where all of them are. Not a member
+// the access does not reach: one static where it is not (static), a private
+// one of a class above, an interface's static method, a package-private one
+// where a class below it is of another package, which does not inherit it,
+// or of another package than this class's, nor a protected one of another
+// package where this class is not below its class. javac's lookup of a field
+// stops at the first class that declares one of the name, also one the
+// access does not reach, and goes on to the interfaces of the classes below
+// it. Through a supertype named raw (`implements G`), and one above that, a
+// member not static of a generic class is erased, as javac's
+// Types.memberType erases one of a class it takes as parameterized. A class
+// of the chain neither the siblings nor the JDK's table know may declare a
+// method, which leaves it unknown, not raw, before an abstract one is found;
+// a field there would be ambiguous beside an interface's. One javac added
+// has no Signature to tell: a bridge that makes a method public is passed
+// for the method it calls above, and a captured `val$x` or a `this$0`,
+// declared nowhere else, is taken to have type arguments.
 func (d *bodyDecompiler) rawSource(owner, name, descriptor string, static bool) bool {
 	method := strings.HasPrefix(descriptor, "(")
 	caller := d.classFile.ThisClass
@@ -5059,11 +5060,25 @@ func (d *bodyDecompiler) rawSource(owner, name, descriptor string, static bool) 
 		}
 		return members[at], true, named
 	}
+	// generic is javac's isParameterized of the class named raw, which erases
+	// its members: the class has type parameters, or is an inner class, not
+	// static, of one that has, as its own InnerClasses tell.
 	generic := func(class string) bool {
-		if one, ok := read(class); ok {
-			return strings.HasPrefix(SignatureOf(one.Attributes, one.Pool), "<")
+		for range 64 {
+			one, ok := read(class)
+			if !ok {
+				return jdkNames()[class].generic
+			}
+			if strings.HasPrefix(SignatureOf(one.Attributes, one.Pool), "<") {
+				return true
+			}
+			outer := innerClasses(one)[class].outer
+			if outer == "" || InnerClassFlags(one)[class]&accStatic != 0 {
+				return false
+			}
+			class = outer
 		}
-		return jdkNames()[class].generic
+		return false
 	}
 	erased := map[string]bool{}
 	erase := func(class string, one *ClassFile) {
