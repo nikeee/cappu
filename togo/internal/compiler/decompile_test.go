@@ -2715,12 +2715,21 @@ public class Api16<T> {
 // What javac reaches of a member owner inherits, from the class that calls
 // it: an abstract method below one that is not abstract leaves the
 // interfaces' out (O18's o()), a supertype named raw erases what it has
-// (Or18's G18), a chain is walked to its end however long (Ch18_0), a class
-// the siblings do not read may declare it (U18, hidden), and it reaches no
-// package-private member a class below does not inherit (a.Oa18's) or of
-// another package (b.Rb18's), nor a protected one of another package it is
-// not below (b.Ob18's). A value only a raw type takes is passed where the
-// member is raw.
+// (Or18's G18), and what one above it has (Oh18's H18), a chain is walked to
+// its end however long (Ch18_0), a class the siblings do not read may declare
+// it (U18, hidden), and above an abstract one leaves that one alone (Ov18's
+// o()), and it reaches no package-private member a class below does not
+// inherit (a.Oa18's) or of another package (b.Rb18's), nor a protected one of
+// another package it is not below (b.Ob18's), but one of its own package
+// (a.Pa18's from a.Usea18) and one it may be below through a class not read
+// (c.Usek18, below c.Hc18, hidden), or is below (c.Usei18). A static member
+// keeps its type through a raw supertype (Gs18's F), and so does one of a
+// class without type parameters (Ah18's f()); a field of an interface beside
+// a class not read is the interface's (Iq18's), javac's lookup of a field
+// stops at the first class that declares one of the name (Sz18's private F,
+// b.Oi18's Pi18 F, not static), and a class of the JDK's in the chain
+// declares none (Oj18's Random). A value only a raw type takes is passed
+// where the member is raw.
 func TestDecompileTellsARawSourceAsJavacReachesIt(t *testing.T) {
 	if !hasTool("javac") || !hasTool("java") {
 		t.Skip("no JDK (javac/java)")
@@ -2752,19 +2761,42 @@ public class Api18<T> {
 		"Sr18.java": "public abstract class Sr18 { public abstract " + raw + " o(); }\n",
 		"Or18.java": "@SuppressWarnings({\"rawtypes\", \"unchecked\"}) public abstract class Or18 extends Sr18 implements G18 { public static Or18 make() { return " +
 			fmt.Sprintf(impl, "Or18") + "; } }\n",
+		"H18.java":  "public interface H18<T> { java.util.ArrayList<T> o(); }\n",
+		"Gh18.java": "public interface Gh18<T> extends H18<T> {}\n",
+		"Oh18.java": "@SuppressWarnings({\"rawtypes\", \"unchecked\"}) public abstract class Oh18 implements Gh18 { public static Oh18 make() { return " +
+			fmt.Sprintf(impl, "Oh18") + "; } }\n",
 		"U18.java":  "public class U18 { public " + typed + " d() { return " + nt + "; } }\n",
-		"Iu18.java": "public interface Iu18 { default " + raw + " d() { return " + nr + "; } }\n",
-		"Ou18.java": "public class Ou18 extends U18 implements Iu18 {}\n",
-		"Pa18.java": "package a;\npublic class Pa18 { protected static " + raw + " F = " + nr + "; }\n",
-		"Ib18.java": "package b;\npublic interface Ib18 { " + typed + " F = " + nt + "; }\n",
-		"Ob18.java": "package b;\npublic class Ob18 extends a.Pa18 implements Ib18 {}\n",
-		"Qb18.java": "package b;\npublic class Qb18 { static " + raw + " G = " + nr + "; }\n",
-		"Jb18.java": "package b;\npublic interface Jb18 { " + typed + " G = " + nt + "; }\n",
-		"Rb18.java": "package b;\npublic class Rb18 extends Qb18 implements Jb18 {}\n",
-		"Sx18.java": "package a;\npublic class Sx18 { static " + raw + " F = " + nr + "; " + raw + " d() { return " + nr + "; } }\n",
-		"Mb18.java": "package b;\npublic class Mb18 extends a.Sx18 {}\n",
-		"Ia18.java": "package a;\npublic interface Ia18 { " + typed + " F = " + nt + "; default " + typed + " d() { return " + nt + "; } }\n",
-		"Oa18.java": "package a;\npublic class Oa18 extends b.Mb18 implements Ia18 {}\n",
+		"Sv18.java": "public abstract class Sv18 extends U18 { public abstract " + raw + " o(); }\n",
+		"Ov18.java": "@SuppressWarnings(\"unchecked\") public abstract class Ov18 extends Sv18 { public static Ov18 make() { return " +
+			fmt.Sprintf(impl, "Ov18") + "; } }\n",
+		"Hc18.java":  "package c;\npublic class Hc18 extends a.Pa18 {}\n",
+		"Gs18.java":  "public interface Gs18<T> { " + typed + " F = " + nt + "; }\n",
+		"Os18.java":  "@SuppressWarnings(\"rawtypes\") public class Os18 implements Gs18 {}\n",
+		"Ah18.java":  "public class Ah18 { public " + typed + " f() { return " + nt + "; } }\n",
+		"Bh18.java":  "public class Bh18<T> extends Ah18 {}\n",
+		"Obh18.java": "@SuppressWarnings(\"rawtypes\") public class Obh18 extends Bh18 {}\n",
+		"Iq18.java":  "public interface Iq18 { " + raw + " F = " + nr + "; }\n",
+		"Oq18.java":  "public class Oq18 extends U18 implements Iq18 {}\n",
+		"Sy18.java":  "public class Sy18 { public static " + raw + " F = " + nr + "; }\n",
+		"Sz18.java":  "public class Sz18 extends Sy18 { private static " + typed + " F = " + nt + "; }\n",
+		"Iz18.java":  "public interface Iz18 { " + typed + " F = " + nt + "; }\n",
+		"Oz18.java":  "public class Oz18 extends Sz18 implements Iz18 {}\n",
+		"Oj18.java":  "public class Oj18 extends java.util.Random implements Iu18 {}\n",
+		"Pi18.java":  "package a;\npublic class Pi18 extends Pa18 { protected " + raw + " F = " + nr + "; }\n",
+		"Ii18.java":  "package b;\npublic interface Ii18 { " + typed + " F = " + nt + "; }\n",
+		"Oi18.java":  "package b;\npublic class Oi18 extends a.Pi18 implements Ii18 {}\n",
+		"Iu18.java":  "public interface Iu18 { default " + raw + " d() { return " + nr + "; } }\n",
+		"Ou18.java":  "public class Ou18 extends U18 implements Iu18 {}\n",
+		"Pa18.java":  "package a;\npublic class Pa18 { protected static " + raw + " F = " + nr + "; }\n",
+		"Ib18.java":  "package b;\npublic interface Ib18 { " + typed + " F = " + nt + "; }\n",
+		"Ob18.java":  "package b;\npublic class Ob18 extends a.Pa18 implements Ib18 {}\n",
+		"Qb18.java":  "package b;\npublic class Qb18 { static " + raw + " G = " + nr + "; }\n",
+		"Jb18.java":  "package b;\npublic interface Jb18 { " + typed + " G = " + nt + "; }\n",
+		"Rb18.java":  "package b;\npublic class Rb18 extends Qb18 implements Jb18 {}\n",
+		"Sx18.java":  "package a;\npublic class Sx18 { static " + raw + " F = " + nr + "; " + raw + " d() { return " + nr + "; } }\n",
+		"Mb18.java":  "package b;\npublic class Mb18 extends a.Sx18 {}\n",
+		"Ia18.java":  "package a;\npublic interface Ia18 { " + typed + " F = " + nt + "; default " + typed + " d() { return " + nt + "; } }\n",
+		"Oa18.java":  "package a;\npublic class Oa18 extends b.Mb18 implements Ia18 {}\n",
 		"Use18.java": `import z.*;
 public class Use18 {
   @SuppressWarnings("unchecked")
@@ -2772,8 +2804,11 @@ public class Use18 {
     Object o = Integer.valueOf(1);
     StringBuilder sb = new StringBuilder();
     System.out.println(Api18.make().m(O18.make().o()).put(o) + Api18.make().m(Or18.make().o()).put(o)
+        + Api18.make().m(Oh18.make().o()).put(o) + Api18.make().m(Ov18.make().o()).put(o)
         + Api18.make().m(Ch18_0.F).put(o) + Api18.make().m(Ch18_0.d()).put(o) + Api18.make().m(new Ou18().d()).put(sb)
-        + c.Usec18.go() + a.Usea18.go());
+        + Api18.make().m(Os18.F).put(sb) + Api18.make().m(new Obh18().f()).put(sb) + Api18.make().m(Oq18.F).put(o)
+        + Api18.make().m(Oz18.F).put(sb) + Api18.make().m(new Oj18().d()).put(o)
+        + c.Usec18.go() + a.Usea18.go() + c.Usek18.go() + c.Usei18.go());
   }
 }
 `,
@@ -2786,12 +2821,32 @@ public class Usec18 {
   }
 }
 `,
+		"Usek18.java": `package c;
+import z.*;
+public class Usek18 extends Hc18 {
+  public static String go() {
+    Object o = Integer.valueOf(1);
+    return Api18.make().m(a.Pa18.F).put(o);
+  }
+}
+`,
+		"Usei18.java": `package c;
+import z.*;
+public class Usei18 extends a.Pi18 {
+  public static String go() {
+    Object o = Integer.valueOf(1);
+    StringBuilder sb = new StringBuilder();
+    return Api18.make().m(a.Pa18.F).put(o) + Api18.make().m(b.Oi18.F).put(sb);
+  }
+}
+`,
 		"Usea18.java": `package a;
 import z.*;
 public class Usea18 {
   public static String go() {
+    Object o = Integer.valueOf(1);
     StringBuilder sb = new StringBuilder();
-    return Api18.make().m(Oa18.F).put(sb) + Api18.make().m(new Oa18().d()).put(sb);
+    return Api18.make().m(Oa18.F).put(sb) + Api18.make().m(new Oa18().d()).put(sb) + Api18.make().m(Pa18.F).put(o);
   }
 }
 `,
@@ -2807,15 +2862,19 @@ public class Usea18 {
 	again := filepath.Join(t.TempDir(), "again")
 	for _, caller := range []struct{ binary, want string }{
 		{"Use18", ".m((List) O18.make().o()).put(var1) + Api18.make().m((List) Or18.make().o()).put(var1)" +
+			" + Api18.make().m((List) Oh18.make().o()).put(var1) + Api18.make().m((List) Ov18.make().o()).put(var1)" +
 			" + Api18.make().m((List) Ch18_0.F).put(var1) + Api18.make().m((List) Ch18_0.d()).put(var1)" +
 			" + Api18.make().m((List<String>) (List) new Ou18().d())"},
 		{"c/Usec18", ".m((List<String>) (List) Ob18.F).put(var0) + Api18.make().m((List<String>) (List) Rb18.G)"},
-		{"a/Usea18", ".m((List<String>) (List) Oa18.F).put(var0) + Api18.make().m((List<String>) (List) new Oa18().d())"},
+		{"a/Usea18", ".m((List<String>) (List) Oa18.F).put(var1) + Api18.make().m((List<String>) (List) new Oa18().d())" +
+			".put(var1) + Api18.make().m((List) Pa18.F).put(var0)"},
+		{"c/Usek18", ".m((java.util.List) a.Pa18.F).put(var0)"},
+		{"c/Usei18", ".m((List) Pa18.F).put(var0) + Api18.make().m((List<String>) (List) Oi18.F)"},
 	} {
 		at := filepath.Join(classes, filepath.FromSlash(caller.binary)+".class")
 		beside := SiblingsBeside(at, caller.binary)
 		text, err := DecompileWith(readFile(t, at), func(name string) ([]byte, bool) {
-			if name == "U18" {
+			if name == "U18" || name == "c/Hc18" {
 				return nil, false
 			}
 			return beside(name)

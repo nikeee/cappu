@@ -1553,16 +1553,21 @@ not abstract, which javac takes to implement the interfaces'
 (`Types.implementation`), and else beside the methods of the interfaces above
 but one another of them overrides (`J extends I`), raw only where all are.
 Through a supertype a class names raw (`implements G`), and one above that, a
-member is erased. Not one the call does not reach: a private one above the
-owner, an interface's static method, a package-private one where a class below
-it is of another package, which does not inherit it, or of another package
-than the caller's, nor a protected one of another package the caller is not
-below. A class of the chain neither the siblings nor the JDK's table know may
-declare it: then it is not taken as raw. A member javac added has no Signature
-to tell: a bridge that makes a method public is passed for the method it calls
-above, and a captured `val$x` or a `this$0` is taken to have type arguments.
-Which classes are generic the siblings say, or the JDK's table (`ArrayList<`).
-A class the file names nowhere else is imported all the same
+member not static of a class with type parameters is erased. Not one the
+access does not reach: one static where the access is not, or the other way, a
+private one above the owner, an interface's static method, a package-private
+one where a class below it is of another package, which does not inherit it,
+or of another package than the caller's, nor a protected one of another
+package the caller is not below. javac's lookup of a field stops at the first
+class that declares one of the name, also one the access does not reach, and
+goes on to the interfaces of the classes below it. A class of the chain
+neither the siblings nor the JDK's table know may declare a method: then it is
+not taken as raw, before an abstract one is found; a field there would be
+ambiguous beside an interface's, which is taken. A member javac added has no
+Signature to tell: a bridge that makes a method public is passed for the
+method it calls above, and a captured `val$x` or a `this$0` is taken to have
+type arguments. Which classes are generic the siblings say, or the JDK's table
+(`ArrayList<`). A class the file names nowhere else is imported all the same
 (`ClassFile.castSignatures`): a qualified `java.lang.Integer` in the text
 would keep `withSimpleNames` from every `java` import. Which of them are
 member classes the class declaring the method says (`learnNesting`, below). An
@@ -1607,10 +1612,13 @@ method its own told from one of its class (`<U> m(U)` beside `m(CharSequence)`
 loses it); and the interfaces are walked breadth first, not as one overrides
 another (`K`'s `m(Object)` of a `K extends J<Object>` is taken after `J`'s
 `m(T)`), and an interface's static method, which is not inherited, may be
-taken for the called one; a member typed by a type variable of its class is
-taken as typed where a class below gives it a raw type argument (`T o()` of a
-`G<ArrayList>`), and what `get()` of a `G<ArrayList<String>>` returns is cast
-raw; an interface the siblings do not read between an abstract method and an
+taken for the called one; what `get()` of a `G<ArrayList<String>>` returns is
+cast raw; a raw method of an interface beside a class the siblings do not
+read, taken as not raw; a protected method of another package called on a
+receiver whose class is not below the caller, which javac does not reach,
+taken as the one called; a generic method not abstract above an abstract one
+(`T o()` above `ArrayList o()`), whose descriptor is another, not seen; an
+interface the siblings do not read between an abstract method and an
 interface's it overrides leaves the latter a candidate, and a class of the
 JDK's in the chain is taken to declare nothing.
 

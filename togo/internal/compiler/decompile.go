@@ -4941,18 +4941,23 @@ func (d *bodyDecompiler) innerOfGeneric(dotted string) bool {
 // alone where a class above it declares a method not abstract (javac takes
 // that one to implement the interfaces'), and else beside every method of
 // the interfaces above but one another of them overrides (`J extends I`),
-// raw only where all of them are. Not a member the call does not reach: a
-// private one of a class above, an interface's static method, a
-// package-private one where a class below it is of another package, which
-// does not inherit it, or of another package than this class's, nor a
-// protected one of another package where this class is not below its class.
-// Through a supertype named raw (`implements G`), and one above that, a
-// member is erased. A class of the chain neither the siblings nor the JDK's
-// table know may declare it, which leaves it unknown: not raw. One javac
-// added has no Signature to tell: a bridge that makes a method public is
-// passed for the method it calls above, and a captured `val$x` or a
-// `this$0`, declared nowhere else, is taken to have type arguments.
-func (d *bodyDecompiler) rawSource(owner, name, descriptor string) bool {
+// raw only where all of them are. Not a member the access does not reach:
+// one static where it is not (static), a private one of a class above, an
+// interface's static method, a package-private one where a class below it
+// is of another package, which does not inherit it, or of another package
+// than this class's, nor a protected one of another package where this
+// class is not below its class. javac's lookup of a field stops at the first
+// class that declares one of the name, also one the access does not reach,
+// and goes on to the interfaces of the classes below it. Through a
+// supertype named raw (`implements G`), and one above that, a member not
+// static of a class with type parameters is erased. A class of the chain
+// neither the siblings nor the JDK's table know may declare a method, which
+// leaves it unknown, not raw, before an abstract one is found; a field there
+// would be ambiguous beside an interface's. One javac added has no
+// Signature to tell: a bridge that makes a method public is passed for the
+// method it calls above, and a captured `val$x` or a `this$0`, declared
+// nowhere else, is taken to have type arguments.
+func (d *bodyDecompiler) rawSource(owner, name, descriptor string, static bool) bool {
 	method := strings.HasPrefix(descriptor, "(")
 	caller := d.classFile.ThisClass
 	read := func(class string) (*ClassFile, bool) {
@@ -4961,15 +4966,18 @@ func (d *bodyDecompiler) rawSource(owner, name, descriptor string) bool {
 		}
 		return SiblingClass(d.classFile.Siblings, class)
 	}
-	declared := func(class string, one *ClassFile, inherited bool) (Member, bool) {
+	// declared is the member the access reaches in class, and whether class
+	// declares a field of the name, where javac's lookup of one stops.
+	declared := func(class string, one *ClassFile, inherited bool) (Member, bool, bool) {
 		members := one.Fields
 		if method {
 			members = one.Methods
 		}
 		here := packageOf(class) == packageOf(caller)
+		named := !method && slices.ContainsFunc(members, func(m Member) bool { return m.Name == name && m.Flags&accSynthetic == 0 })
 		at := slices.IndexFunc(members, func(m Member) bool {
 			access := m.Flags & (accPublic | accProtected | accPrivate)
-			if m.Name != name || m.Descriptor != descriptor || m.Flags&accSynthetic != 0 ||
+			if m.Name != name || m.Descriptor != descriptor || m.Flags&accSynthetic != 0 || (m.Flags&accStatic != 0) != static ||
 				access == accPrivate && class != owner || access == 0 && (!inherited || !here) ||
 				method && one.Flags&accInterface != 0 && m.Flags&accStatic != 0 && class != owner {
 				return false
@@ -4978,9 +4986,9 @@ func (d *bodyDecompiler) rawSource(owner, name, descriptor string) bool {
 			return access != accProtected || here || below || !known
 		})
 		if at < 0 {
-			return Member{}, false
+			return Member{}, false, named
 		}
-		return members[at], true
+		return members[at], true, named
 	}
 	generic := func(class string) bool {
 		if one, ok := read(class); ok {
@@ -5000,7 +5008,8 @@ func (d *bodyDecompiler) rawSource(owner, name, descriptor string) bool {
 	}
 	raw := func(class string, one *ClassFile, member Member) bool {
 		typ := descriptor[strings.LastIndexByte(descriptor, ')')+1:]
-		if signature := SignatureOf(member.Attributes, one.Pool); signature != "" && !erased[class] {
+		if signature := SignatureOf(member.Attributes, one.Pool); signature != "" &&
+			(!erased[class] || member.Flags&accStatic != 0 || !generic(class)) {
 			signature, _, _ = strings.Cut(signature, "^")
 			typ = signature[strings.LastIndexByte(signature, ')')+1:]
 		}
@@ -5022,14 +5031,17 @@ func (d *bodyDecompiler) rawSource(owner, name, descriptor string) bool {
 		seen[class] = true
 		one, ok := read(class)
 		if !ok {
-			if _, jdk := jdkNames()[class]; !jdk && !abstract {
+			if _, jdk := jdkNames()[class]; !jdk && !abstract && method {
 				return false
 			}
 			break
 		}
 		inherited := len(packages) == 0 || len(packages) == 1 && packages[packageOf(class)]
 		packages[packageOf(class)] = true
-		member, ok := declared(class, one, inherited)
+		member, ok, named := declared(class, one, inherited)
+		if !ok && named {
+			break
+		}
 		concrete := ok && (!method || one.Flags&accInterface == 0 && member.Flags&accAbstract == 0)
 		switch {
 		case abstract && concrete:
@@ -5055,7 +5067,7 @@ func (d *bodyDecompiler) rawSource(owner, name, descriptor string) bool {
 		}
 		seen[class] = true
 		erase(class, one)
-		if member, ok := declared(class, one, true); ok {
+		if member, ok, _ := declared(class, one, true); ok {
 			found = append(found, candidate{class, one, member})
 		}
 		interfaces = append(interfaces, one.Interfaces...)
@@ -12490,7 +12502,7 @@ func (d *bodyDecompiler) step(
 				return err
 			}
 			value := primary(ref, fieldType)
-			value.Raw = d.rawSource(field.Owner, field.Name, field.Descriptor)
+			value.Raw = d.rawSource(field.Owner, field.Name, field.Descriptor, true)
 			// Only javac's own flag turns an `if` back into an `assert`; a
 			// field source wrote under that name is source's, whatever it is
 			// called.
@@ -12541,7 +12553,7 @@ func (d *bodyDecompiler) step(
 		}
 		read := primary(at(d.qualified(target, field.Owner, field.Name, ""), precPrimary)+"."+field.Name, fieldType)
 		read.ReadOf = target.Shared
-		read.Raw = d.rawSource(field.Owner, field.Name, field.Descriptor)
+		read.Raw = d.rawSource(field.Owner, field.Name, field.Descriptor, false)
 		d.push(read)
 		return nil
 	}
@@ -12948,7 +12960,7 @@ func (d *bodyDecompiler) step(
 			prec = precUnary
 		}
 		d.push(expr{Text: text, Prec: prec, Type: typ, Effects: true, Polymorphic: polymorphic, Cast: cast,
-			Raw: d.rawSource(target.Owner, target.Name, target.Descriptor)})
+			Raw: d.rawSource(target.Owner, target.Name, target.Descriptor, mnemonic == "invokestatic")})
 		return nil
 	}
 
