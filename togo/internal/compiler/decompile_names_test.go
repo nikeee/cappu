@@ -1155,7 +1155,9 @@ public class Run {
 	// JDK's methods are not known: Ps's PrintStream takes `print((short) 5)`
 	// as `print(int)`; an instance javac cast to the anonymous class is not
 	// cast again (`id(new Sx() {..})`, also as an arm of a conditional, nested
-	// too, whose other arms are null). Not one beside overloads the call may
+	// too, whose other arms are null or conditionals of nulls, as a `new` of
+	// the class is not), but beside an arm of the type it extends it is
+	// (`c ? id(eo) : eo`). Not one beside overloads the call may
 	// not take: of an unrelated parameter type, of more or fewer parameters, a
 	// private one of another top-level class (Ib's of the package), a
 	// package-private one of another package.
@@ -1238,6 +1240,12 @@ public class Run {
     (ps == null ? null : id(new Sx() { public void accept(int i) {} public void accept(short s) {} })).accept((short) 1);
     (ps == null ? null : in == null ? null : id(new Sx() { public void accept(int i) {} public void accept(short s) {} })).accept((short) 1);
     (ps != null ? id(new Sx() { public void accept(int i) {} public void accept(short s) {} }) : in == null ? null : null).accept((short) 1);
+    (ps != null ? new Sx() { public void accept(int i) {} public void accept(short s) {} } : in == null ? null : null).accept((short) 1);
+    (ps != null ? id(sx) : sx).accept((short) 1);
+    (ps != null ? id(sx) : in == null ? null : sx).accept((short) 1);
+    var eo = new Object() { public boolean equals(String x) { return true; } };
+    if (!(ps != null ? id(eo) : eo).equals("x") || !(ps != null ? id(eo) : in != null ? eo : null).equals("x")
+        || !(ps != null ? id(eo) : in == null ? null : eo).equals("x")) throw new AssertionError();
     return in.read(new byte[2]) + va.m("y") + q.q() + c.r() + c2.p(1) + c2.s("z") + pb.read(new byte[1])
         + ct.t("x") + cu.u("x") + in2.read(Thread.currentThread()) + f.go((Runnable) () -> {}) + va3.m("a", "b", "c")
         + in4.read(Thread.currentThread()) + pi.go(Thread.currentThread()) + ib.read(Thread.currentThread())
@@ -1261,9 +1269,10 @@ public abstract class PBase extends java.io.InputStream {
 	wantText(t, text, "((JM$1) ", "((JM$2) ", "((JM$3) ", "((JM$5) ", "((JM$6) ", "((JM$7) ", "((JM$10) ",
 		"((JM$11) ", "((JM$12) ", "((JM$13) ", "((JM$14) ", "((JM$16) ",
 		"((JM$18) ", "((JM$19) ", "((JM$20) ", "((JM$21) ", "((JM$22) ", "((JM$23) ", "((JM$24) ", "((JM$25) ",
-		"((JM$26) ", "((JM$27) ", ": (JM$28) ")
+		"((JM$26) ", "((JM$27) ", ": (JM$28) ", "((JM$23) (", ": var23)).equals(", "? var23 : null)).equals(",
+		"? null : var23)).equals(")
 	wantNoText(t, text, "((JM$4) ", "((JM$8) ", "((JM$9) ", "((JM$15) ", "((JM$17) ", "(JM$27) (JM$27)", "((JM$28) (",
-		"((JM$29) (", "((JM$30) (")
+		"((JM$29) (", "((JM$30) (", "((JM$31) (")
 	// Of the classes read, an interface is related to any class but a final
 	// one, and two classes only through their supertypes.
 	d := &bodyDecompiler{classFile: &ClassFile{Major: 69, Siblings: SiblingsBeside(at, "JM")}}

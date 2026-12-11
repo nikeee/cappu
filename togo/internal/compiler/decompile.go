@@ -6405,9 +6405,10 @@ func (d *bodyDecompiler) receiverCallee(mnemonic string, target MemberRef, iface
 // the binary name, which does not compile, rather than silently reading the
 // other, but not where javac cast the instance to the class already (castTo:
 // `id(new Sx() {..})`, also as an arm of a conditional whose other arms are
-// null), whose one cast compiles beside the original class files where javac
-// resolves the name once. Through `this`, a field of this class's superclass
-// is `super.f`, which reaches a protected one of another package too.
+// null or conditionals of nulls), whose one cast compiles beside the original
+// class files where javac resolves the name once. Through `this`, a field of
+// this class's superclass is `super.f`, which reaches a protected one of
+// another package too.
 func (d *bodyDecompiler) qualified(instance expr, owner, name, descriptor string) expr {
 	typ := typeName(owner, d.scope())
 	class := d.internalOf(instance.Type)
@@ -11015,13 +11016,14 @@ func (d *bodyDecompiler) trySwitchExpression(selector expr, bodies []int, keysOf
 }
 
 // anonymousOf is the anonymous class of a conditional's or a switch's values
-// where one is a `new` of it and every other is null: source's value is of
-// that class, as the `new` is (expr.Anonymous).
+// where one is a `new` of it and every other is null or a conditional of nulls
+// (nullsOnly): source's value is of that class, as the `new` is: the
+// expression's Anonymous.
 func anonymousOf(values ...expr) string {
 	anonymous := ""
 	for _, value := range values {
 		switch {
-		case value.Text == "null":
+		case nullsOnly(value):
 		case value.Anonymous != "" && anonymous == "":
 			anonymous = value.Anonymous
 		default:

@@ -1741,21 +1741,25 @@ are not known, and the call binds one of them where that guess is wrong
 interface's static method counts too, also of the member's own descriptor,
 though it is not inherited, and a primitive is related to any
 reference type, wider than boxing reaches: cast
-where source needed none, rather than bound to another method silently. The
-cast is written once: an instance javac cast to the class already keeps that
-cast (`castTo`: `id(new Sx() {..})`, also as an arm of a conditional whose
-other arms are null). That one cast compiles beside the original class files
-where javac resolves the binary name once: not a second `R$1`, nor one in an
-argument of a call, a cast or a conditional, which javac attributes more than
-once, overloaded or not (a concatenation it attributes once), nor where the
-value is of the class javac writes anew for the text
-(`singletonList(new Object() {..}).get(0)`). An override of a generic method
-counts as apart too: a whole program decompiled
-at once writes that method erased, and the override is none there. Still open:
-a `var` declared by `-g` as the anonymous type, which does not compile; an
-instance javac cast to the class already that is a lambda's parameter, a
-variable, the receiver of an accessor before nestmates,
-a switch's arm or an assignment, cast again; a
+where source needed none, rather than bound to another method silently.
+An override of a generic method counts as apart too: a whole program
+decompiled at once writes that method erased, and the override is none
+there. The cast is written once: an instance javac cast to the class
+already keeps that cast (`castTo`: `id(new Sx() {..})`, also as an arm
+of a conditional whose other arms are null or conditionals of nulls).
+That one cast compiles beside the original class files where javac
+resolves the binary name once: not a second `R$1`, nor one inside an
+argument of a call or a `new` that is itself a call, a conditional, a
+parenthesized expression or a lambda, overloaded or not, nor in an arm
+of a conditional with a target type (an assignment's, a return's, an
+argument's, a boolean one too), which javac attributes more than once
+(an argument that is a cast or a concatenation it attributes once), nor
+where the value is of the class javac writes anew for the text
+(`singletonList(new Object() {..}).get(0)`). Still open: a `var`
+declared by `-g` as the anonymous type, which does not compile; an
+instance javac cast to the class already that is a lambda's parameter,
+a variable, a switch's arm or an assignment, cast again; the receiver
+of an accessor before nestmates, one cast of which javac crashes on; a
 public method of the class beside an overload of the name only a JDK supertype
 has, taken to override it, which the call binds silently where no overload
 above the siblings read is one `overloadTakes` counts: none of the name
