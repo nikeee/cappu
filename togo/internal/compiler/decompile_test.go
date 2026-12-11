@@ -3155,8 +3155,8 @@ public class H24 {
 			t.Errorf("the classes decompiled on their own run differently: %q vs %q", actual, expected)
 		}
 	}
-	// A class of a package the JDK has dropped is the JDK's API in any
-	// release, also where a library gives it later: JAXB's XmlAdapter
+	// A class the table lists of a package the JDK has dropped is the
+	// JDK's in any release, also a library's copy: JAXB's XmlAdapter
 	// beside a class compiled for 17.
 	lib, stub := t.TempDir(), filepath.Join(t.TempDir(), "XmlAdapter.java")
 	if err := os.WriteFile(stub, []byte(`package javax.xml.bind.annotation.adapters;

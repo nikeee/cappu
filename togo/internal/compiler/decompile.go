@@ -5784,10 +5784,11 @@ func (d *bodyDecompiler) namedRaw(value expr) bool {
 // class of the chain the siblings do not read may declare it, which leaves
 // it unknown, taken as not, but one of the JDK's, as jdkClass or the table
 // in any release tells, taken to declare nothing (`Thread`, `jdk.jfr.Event`):
-// a library's copy of one the table lists of a package the JDK has dropped
-// too, wherever javac binds the library (JAXB's `XmlAdapter`), which mostly
-// has the API of the JDK's last release that had it. A type variable of the
-// class is of the type arguments of a receiver, which the text does not know.
+// a library's copy of one the table lists of a package the JDK has
+// dropped too (JAXB's `XmlAdapter`), as the JAXB and JAF jars checked
+// have the API of a release that had it. A
+// type variable of the class is of the type arguments of a receiver, which
+// the text does not know.
 func (d *bodyDecompiler) takesTypeArguments(owner, name, descriptor string, at int) bool {
 	count := len(descriptorParameters(descriptor))
 	read := func(class string) (*ClassFile, bool) {

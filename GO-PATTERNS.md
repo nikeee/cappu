@@ -1732,16 +1732,14 @@ names (`o.new Inner(sb) {}`), written with that instance as an argument;
 a local variable declared with type arguments, taken as raw where it is
 an outer instance (`var1.new In().put((Object) "s")`); a parameter written
 raw where source gave it type arguments, beside which two overloads become
-ambiguous; and a call of a method that a library's class in the chain the
-siblings do not read declares with a raw parameter, where an interface's
-default takes type arguments (`w(List)` beside `w(List<String>)`), and that
-class is taken as the JDK's, which declares nothing: the call, which needs
-no unchecked conversion, is taken to need one. Such a class is one under
-jdk/ or sun/ (`jdk.graal.compiler`), or a library's copy of one the table
-lists of a package the JDK dropped, with more than the JDK's API (JAXB's
-`XmlAdapter`), wherever javac binds the library: for a class compiled for
-9 or later, and for one compiled for 8 without `--release` by a JDK from
-11, which has no such package.
+ambiguous; and a call of `w`, where a library's class declares `w(List)`
+and an interface's default `w(List<String>)`, and that class, in the chain
+the siblings do not read, is taken as the JDK's and so as declaring nothing
+the lookup looks for: the call, which needs no unchecked conversion,
+is taken to need one. Such a library's class is one under jdk/ or sun/
+(`jdk.graal.compiler`), or a copy of a class the table lists of a package
+the JDK dropped with more than the JDK's copy has (a made-up `XmlAdapter`
+with `w(List)`), where javac binds the copy, not the JDK's.
 
 javac names the type of the instance source wrote as a member's owner, and a
 package-private member is none of a subclass in another package, which may
@@ -2236,8 +2234,7 @@ the class file asking (`jdkRelease`; an older one than the table's as its
 oldest, a newer one as its newest). A class a release does not have is no
 class of the JDK's for a class file of that release where the table tells what
 it hands down (`handedDown`) or what is above it (`reaches`): a library's
-`javax.xml.bind` after 10 is read as any library's type, and at 9 and 10,
-where javac binds it too, as the JDK's. Its generic methods,
+`javax.xml.bind` after 10 is read as any library's type. Its generic methods,
 which keep a bridge out (`declaresAbove`), are read as of another release
 (`releaseOf`): the newest before that has it, whose API
 jakarta.xml.bind-api 2.3.3 and jakarta.activation-api 1.2.2
@@ -2245,9 +2242,9 @@ have (jaxb-api 2.2.12 has 8's), or, of a class the
 JDK gained later, which a class file compiled without `--release` names (or
 against a library that has the class), its newest, as the JDK that compiled it
 had the class. The lookup that tells whether a call is unchecked
-(`takesTypeArguments`) takes a library's copy of a class the table lists in
-any release as the JDK's, at any release, and as declaring none of the methods
-it looks for. The table's test compares it with ct.sym of the JDK of the
+(`takesTypeArguments`) takes a library's copy of a class the table lists, for
+a class file of any release, as the JDK's, declaring none of the methods it
+looks for. The table's test compares it with ct.sym of the JDK of the
 machine (`javaHome`: JAVA_HOME, or the javac on PATH) for every release from 8
 up to its newest that ct.sym holds, which the table has to know too (a subset
 check for the names, an exact one both ways for the rest, so every leg of the
