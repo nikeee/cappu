@@ -6325,11 +6325,11 @@ func (d *bodyDecompiler) overloadTakes(overload Member, descriptor string) bool 
 // one is an interface the siblings read and the other no final class they
 // read, which a class of the JDK's, whose table does not tell, is taken for:
 // a lambda fits two functional interfaces. A primitive type is related to
-// any but boolean beside another primitive, and to any reference type, also
-// boolean, wider than boxing reaches (`int` to `String`, `byte[]` to `int`),
-// which bindsApart needs beside the JDK's methods it does not know; an array
-// to an array of a related reference element type, and to Object, Cloneable
-// and Serializable.
+// any but boolean beside another primitive, and, also boolean, to any
+// reference type, wider than boxing reaches (`int` to `String`, `byte[]` to
+// `int`), which bindsApart needs beside the JDK's methods it does not know;
+// an array to an array of a related reference element type, and to Object,
+// Cloneable and Serializable.
 func (d *bodyDecompiler) related(one, other string) bool {
 	if one == other {
 		return true

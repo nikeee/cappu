@@ -1698,25 +1698,29 @@ public method of the class beside an overload of the name only a JDK supertype
 has, taken to override it, which the call binds silently where no overload
 above the siblings read is one `overloadTakes` counts: none of the name
 (`print(short)` of a `PrintStream`), one of another number of parameters
-(`print(Act, int)`), a boolean beside another primitive (`print(boolean)`),
-two classes of the JDK's below none of the other (`print(String)` beside
-`print(Integer)`), an array beside a class but Object, Cloneable or
-Serializable (`print(Act)` beside `print(int[])`), and one the call does not
-see, a private or another package's package-private one; an interface's static
-method above, or a reference type beside a primitive, counted, which casts
-where source needed none (`read(byte[])` beside a static `read(Object)` of an
-interface, `write(byte[])` beside a `write(int)` above), also a static method
-of the interface the text names (`accept(1)` beside a static `accept(long)` of
-an `Sk extends IntConsumer`), which counts as the JDK's interface above it is
-not known: without the cast, `accept((short) 1)` of an `accept(short)` the
-class declares binds the JDK's `accept(int)`; an overload above it wider only
-erased (`read(T)` of a `G<String>` beside a JDK `read(byte[])`), taken to take
-the call, which then does not compile, also a varargs one of fewer parameters
-before its array beside an override of a JDK method (`read(byte[], int...)`
-beside `read(byte[])`), and one of another parameter type beside such an
-override (`read(Object)`, also a private one, beside `read(byte[])`); a JDK
-class, which the table does not tell from an interface or a final class, taken
-as related to an interface the siblings read (`println(String)` beside a
+(`print(Act, int)`), one of a parameter type `related` does not relate: a
+boolean beside another primitive (`print(boolean)`), two classes below none of
+the other, of the JDK's or the siblings' (`print(Integer)` beside
+`print(String)`), an interface the siblings read beside a final class they
+read, an array beside a class but Object, Cloneable or Serializable, or beside
+an array of a primitive or unrelated element type (`print(Act)` beside
+`print(int[])`, `print(int[])` beside `print(long[])`), and a private or
+another package's package-private one, which the call does not see; an
+interface's static method above, or a reference type beside a primitive,
+counted, which casts where source needed none (`read(byte[])` beside a static
+`read(Object)` of an interface, `write(byte[])` beside a `write(int)` above),
+also a static method of the interface the text names (`accept(int)` beside a
+static `accept(long)` of an `Sk extends IntConsumer`, called as `accept(1)`),
+which counts as the JDK's interface above it is not known: without the cast,
+`accept((short) 1)` of an `accept(short)` the class declares binds the JDK's
+`accept(int)`; an overload above it wider only erased (`read(T)` of a
+`G<String>` beside a JDK `read(byte[])`), taken to take the call, which then
+does not compile, also a varargs one of fewer parameters before its array
+beside an override of a JDK method (`read(byte[], int...)` beside
+`read(byte[])`), and one of another parameter type beside such an override
+(`read(Object)`, also a private one, beside `read(byte[])`); a JDK class,
+which the table does not tell from an interface or a final class, taken as
+related to an interface the siblings read (`println(String)` beside a
 `println(Act)` above), which casts where source needed none; interfaces the
 siblings do not read, taken as unrelated, which a lambda or method reference
 that returns a value passed beside them binds silently (`go(Runnable)` of the

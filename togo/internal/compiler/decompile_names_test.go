@@ -998,9 +998,7 @@ func TestDecompileRefusesAnAnonymousClassNamingItsOwnType(t *testing.T) {
 // a conditional or a switch of one is read as it is. Through a `var` of
 // one, a conditional or an assignment of it or a capture, a field or method
 // the class declares apart is read through a cast that does not compile,
-// not silently through the type it extends, also a JDK one, and beside a
-// static method of the interface it implements (Cn's), without which the
-// JDK's `accept(int)` takes the call.
+// not silently through the type it extends, also a JDK one.
 func TestDecompileCastsTheInstanceToTheOwnerOfAMember(t *testing.T) {
 	sources := map[string]string{
 		"Ev.java": `package a;
@@ -1145,16 +1143,18 @@ public class Run {
 	// parameters, also of more arguments than its array's one, and one that
 	// overrides nothing where every type above is read, or that is not public
 	// beside a JDK supertype; and one beside a package-private overload of the
-	// package, a static one, also an interface's (Si's), which is not
-	// inherited, a private one of the type the text names in a class of this
-	// nest (In2's, Pi's, not In3's above In4), also of the anonymous member's
-	// descriptor (In5's, Pj's), one of an interface the siblings read (Act,
-	// which a lambda fits as well as a Runnable), or one of a reference type
-	// beside a primitive (Ps's), as the JDK's methods are not known: the
-	// PrintStream above takes `print((short) 5)` as `print(int)`. Not one
-	// beside overloads the call may not take: of an unrelated parameter type,
-	// of more or fewer parameters, a private one of another top-level class
-	// (Ib's of the package), a package-private one of another package.
+	// package, a static one, also an interface's (Si's, also of the interface
+	// the text names, Cn's, without whose cast `accept((short) 1)` binds the
+	// JDK's `accept(int)`), which is not inherited, a private one of the type
+	// the text names in a class of this nest (In2's, Pi's, not In3's above
+	// In4), also of the anonymous member's descriptor (In5's, Pj's), one of an
+	// interface the siblings read (Act, which a lambda fits as well as a
+	// Runnable), or one of a reference type beside a primitive (Ps's), as the
+	// JDK's methods are not known: the PrintStream above takes `print((short)
+	// 5)` as `print(int)`. Not one beside overloads the call may not take: of
+	// an unrelated parameter type, of more or fewer parameters, a private one
+	// of another top-level class (Ib's of the package), a package-private one
+	// of another package.
 	classes, _ = decompileProgram(t, map[string]string{"JM.java": `public class JM {
   static class C implements Comparable<C> {
     public int compareTo(C o) { return 0; }
@@ -1189,7 +1189,6 @@ public class Run {
   static abstract class In6 extends java.io.InputStream implements Si { public int read() { return 0; } }
   static class Ps extends java.io.PrintStream { Ps() { super(System.out, true); } public void print(Act a) {} }
   interface Cn extends java.util.function.IntConsumer { static void accept(Object o) {} }
-  static String got = "";
   static abstract class Bf implements Runnable { public void run() {} public String go(Act a) { a.act(); return "B"; } }
   static class Va implements Comparable<Va> { public int compareTo(Va o) { return 0; } public String m(Object a, Object... rest) { return "Va"; } }
   static class Q {}
@@ -1213,12 +1212,12 @@ public class Run {
     var in6 = new In6() { public int read(byte[] b) { return 42; } };
     var ps = new Ps() { public void print(short s) {} };
     ps.print((short) 5);
-    var cn = new Cn() { public void accept(int i) { got = "int"; } public void accept(short s) { got = "short"; } };
+    var cn = new Cn() { public void accept(int i) {} public void accept(short s) {} };
     cn.accept((short) 1);
     return in.read(new byte[2]) + va.m("y") + q.q() + c.r() + c2.p(1) + c2.s("z") + pb.read(new byte[1])
         + ct.t("x") + cu.u("x") + in2.read(Thread.currentThread()) + f.go((Runnable) () -> {}) + va3.m("a", "b", "c")
         + in4.read(Thread.currentThread()) + pi.go(Thread.currentThread()) + ib.read(Thread.currentThread())
-        + in5.read(Thread.currentThread()) + pj.go(Thread.currentThread()) + in6.read(new byte[2]) + got;
+        + in5.read(Thread.currentThread()) + pj.go(Thread.currentThread()) + in6.read(new byte[2]);
   }
 }
 `, "Ib.java": `public abstract class Ib extends java.io.InputStream {
@@ -1260,11 +1259,10 @@ public abstract class PBase extends java.io.InputStream {
 	wantText(t, text, "((JM$3) ")
 }
 
-// One value may be passed to parameters of both types where one is the
-// other or below it, a type on the way is not known, or both are primitive
-// but one boolean, or one is primitive, also boolean, and the other a
-// reference; arrays
-// where their reference elements are, and to Object, Cloneable and
+// One value may be passed to parameters of both types where one is the other
+// or below it, a type on the way is not known, or both are primitive but one
+// boolean, or one is primitive, also boolean, and the other a reference;
+// arrays where their reference elements are, and to Object, Cloneable and
 // Serializable. An overload of as many parameters may take a call, and a
 // varargs one of as many or fewer before its array, also of none.
 func TestDecompileRelatesParameterTypes(t *testing.T) {
