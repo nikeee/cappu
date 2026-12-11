@@ -1732,11 +1732,12 @@ names (`o.new Inner(sb) {}`), written with that instance as an argument;
 a local variable declared with type arguments, taken as raw where it is
 an outer instance (`var1.new In().put((Object) "s")`); a parameter written
 raw where source gave it type arguments, beside which two overloads become
-ambiguous; and a library's class under jdk/ or sun/ in the chain the siblings
-do not read (`jdk.graal.compiler`), taken as the JDK's, which declares
-the method an interface's default takes with type arguments with a raw
-parameter (`w(List)` beside `w(List<String>)`): its call, which needs
-no unchecked conversion, is taken to need one.
+ambiguous; and a library's class in the chain the siblings do not read, taken
+as the JDK's, under jdk/ or sun/ (`jdk.graal.compiler`) or of a package the
+JDK dropped with more than the JDK's API (an `XmlAdapter` beside a class
+compiled for 11), which declares the method an interface's default takes with
+type arguments with a raw parameter (`w(List)` beside `w(List<String>)`):
+its call, which needs no unchecked conversion, is taken to need one.
 
 javac names the type of the instance source wrote as a member's owner, and a
 package-private member is none of a subclass in another package, which may
@@ -2231,9 +2232,11 @@ the class file asking (`jdkRelease`; an older one than the table's as its
 oldest, a newer one as its newest). A class a release does not have is no
 class of the JDK's for a class file of that release where the table tells what
 it hands down (`handedDown`) or what is above it (`reaches`): a library's
-`javax.xml.bind` after 10 is read as any library's type. Its generic methods,
-which keep a bridge out (`declaresAbove`), are read as of another release
-(`releaseOf`): the newest before that has it, whose API the libraries of such
+`javax.xml.bind` after 10 is read as any library's type; the lookup of
+an unchecked call (`takesTypeArguments`) takes it as the JDK's of any
+release, which declares nothing. Its generic methods, which keep a bridge
+out (`declaresAbove`), are read as of another release (`releaseOf`):
+the newest before that has it, whose API the libraries of such
 a package checked have (jaxb-api, jakarta.xml.bind-api 2), or, of a class the
 JDK gained later, which a class file compiled without `--release` names (or
 against a library that has the class), its newest, as the JDK that compiled it
