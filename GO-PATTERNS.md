@@ -2153,7 +2153,7 @@ where that JDK's was older (`ElementKindVisitor9` of JDK 11, which lacks
 `visitTypeAsRecord`): a bridge the class file has is then written where javac
 writes it too, which clashes, or left out where javac does not write it, which
 does not compile, or, beside a default method of an interface, compiles and
-calls another method: that default one, or the JDK's on a JDK that has it.
+calls another method: that default one, or, on a JDK that has one, the JDK's.
 
 ## Nested class names: from InnerClasses, never from the `$`
 
